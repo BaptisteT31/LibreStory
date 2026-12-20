@@ -21,7 +21,17 @@ The five checks cover fractional frame rates, adjacent cuts, variable frame dura
 - Support offline editing, optional acceleration and an explicit software fallback.
 - Evaluate Windows first while keeping media and timeline interfaces portable.
 
-Read the [architecture proposal](docs/ARCHITECTURE_PROPOSAL.md) and [migration plan](docs/MIGRATION_PLAN.md). All editor capabilities described there are proposals. Early contributions are most useful as small, independently verifiable test cases with synthetic input.
+## Project guide
+
+| Question | Start here |
+|---|---|
+| What is being built first? | [Roadmap and open decisions](ROADMAP.md) |
+| How will the editor work? | [Architecture and proposed decisions](docs/ARCHITECTURE_PROPOSAL.md) · [Technology review](docs/TECHNOLOGY_BENCHMARK.md) |
+| How will editing behavior and files be preserved? | [Migration plan](docs/MIGRATION_PLAN.md) · [Risk register](docs/RISK_REGISTER.md) |
+| How will we judge a prototype? | [Testing strategy](docs/TESTING_STRATEGY.md) · [Performance targets](docs/PERFORMANCE_STRATEGY.md) |
+| What can we redistribute? | [License and provenance](docs/LICENSE_ANALYSIS.md) |
+
+Early contributions are most useful as small, independently verifiable test cases with synthetic input. Open an issue describing the use case and expected result before proposing a change. Keep private recordings and personal data out of reports.
 
 ## License
 
