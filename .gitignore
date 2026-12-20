@@ -1,0 +1,30 @@
+# Private audit evidence and legacy-only tooling
+/local/
+/benchmarks/baseline.py
+/benchmarks/windows.json
+# Generated artifacts
+/build/
+/dist/
+/target/
+/out/
+.venv/
+__pycache__/
+*.py[cod]
+*.exe
+*.dll
+*.pdb
+*.log
+.env
+.env.*
+.vs/
+.idea/
+.DS_Store
+# Keep personal footage and project data outside version control
+/media/
+/saves/
+*.autosave.*
+*.mp4
+*.mkv
+*.mov
+*.wav
+*.webm
