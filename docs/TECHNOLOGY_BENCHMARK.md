@@ -1,6 +1,6 @@
 # LibreStory | Technology benchmark
 
-**20 December 2026 · Comparative engineering review.** The tables describe design trade-offs. No comparative CPU, GPU or memory timings have been collected for candidate stacks. The only implemented public experiment is a [timing oracle](../experiments/timebase.py). A framework cannot pass on reputation alone.
+**20 December 2026 · Comparative engineering review.** The tables describe initial design trade-offs. See [Windows trials](TRIALS.md) for measurements and unresolved gates. A framework cannot pass on reputation alone.
 
 ## Shortlist
 

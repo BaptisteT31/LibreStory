@@ -1,6 +1,6 @@
 # LibreStory | Testing strategy
 
-Only the [timebase experiment](../experiments/timebase.py) is executable in this repository today. Run `python -B experiments/timebase.py` with Python 3.10+. It checks rational arithmetic and half-open lookup. All media, UI, release and native tests below are planned acceptance tests.
+Run `python -B experiments/timebase.py` with Python 3.10+ for rational arithmetic and half-open lookup. Additional [Windows experiments](../experiments/README.md) exercise selected paths. The matrix below describes full acceptance criteria. The [first trial results](TRIALS.md) identify which subsets have evidence.
 
 ## Fixture contract
 

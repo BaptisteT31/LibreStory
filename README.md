@@ -2,7 +2,9 @@
 
 LibreStory is an open-source, Windows-first project to build a desktop non-linear video editor. Its first editing workflow will be cutting a screen recording while keeping the microphone, face camera and captions in sync.
 
-**Stage: architecture research.** This repository contains design proposals and a runnable timing experiment. There is no editor build or installer yet. The desktop toolkit, media backend and GPU path are under evaluation.
+**Stage: architecture research.** This repository contains native C++20 and Rust experiments, three Qt viewport implementations and reproducible media, storage and packaging trials. There is no editor build or installer yet. The desktop toolkit, media backend and GPU path are under evaluation.
+
+Read the [Windows trial results](docs/TRIALS.md) and [reproduction guide](experiments/README.md). The single-machine measurements inform the next prototype. They are not release targets.
 
 ## Try the timing experiment
 
