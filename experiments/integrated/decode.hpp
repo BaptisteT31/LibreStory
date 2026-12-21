@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <string>
 #include <cmath>
+#include <functional>
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -33,6 +34,15 @@ inline void check(int status) {
     }
 }
 
+// Optional observer for seek diagnostics. Timestamps use the stream time base.
+// request/return: a=target, b=previous target or decoded count.
+// seek: a=anchor. packet: a=pts, b=dts, key. output: a=pts, b=packets since flush.
+struct TraceEvent {
+    const char* name;
+    int64_t a=0,b=0;
+    bool key=false;
+};
+
 // One owner per stream. Only the generated 30 fps CFR sources are supported.
 struct Decoder {
     AVFormatContext* file = nullptr;
@@ -41,6 +51,13 @@ struct Decoder {
     AVPacket* packet = av_packet_alloc();
     int stream = -1, last = -1;
     int seeks=0, decoded=0, retries=0;
+    // Frames returned after a flush before any new packet was submitted.
+    int stale=0;
+    int count=0;
+    std::function<void(const TraceEvent&)> trace;
+    void note(const char* name,int64_t a=0,int64_t b=0,bool key=false) const {
+        if (trace) trace({name,a,b,key});
+    }
     Decoder() = default;
     Decoder(const Decoder&) = delete;
     ~Decoder() {
@@ -49,7 +66,7 @@ struct Decoder {
         avcodec_free_context(&codec);
         avformat_close_input(&file);
     }
-    void open(const char* path, AVBufferRef* device = nullptr) {
+    void open(const char* path, AVBufferRef* device = nullptr, int threads = 4) {
         if (!frame || !packet) throw std::bad_alloc();
         check(avformat_open_input(&file, path, nullptr, nullptr));
         check(avformat_find_stream_info(file, nullptr));
@@ -61,8 +78,10 @@ struct Decoder {
         auto* track = file->streams[stream];
         require(!av_cmp_q(av_guess_frame_rate(file, track, nullptr), {30,1})
                 && track->start_time == 0, "Invalid source clock");
+        count=int(track->nb_frames);
+        require(count>0,"Unknown frame count");
         check(avcodec_parameters_to_context(codec, track->codecpar));
-        codec->thread_count = device ? 1 : 4;
+        codec->thread_count = device ? 1 : threads;
         if (device) {
             codec->hw_device_ctx = av_buffer_ref(device);
             if (!codec->hw_device_ctx) throw std::bad_alloc();
@@ -75,13 +94,18 @@ struct Decoder {
         check(avcodec_open2(codec, decoder, nullptr));
     }
     AVFrame* at(int index) {
-        require(index >= 0 && index < 240, "Source range");
+        require(index >= 0 && index < count, "Source range");
         if (index == last) return frame;
         auto pts = av_rescale_q(index, {1,30}, file->streams[stream]->time_base);
+        note("request",pts,last);
+        const int before=decoded;
+        int packets=-1; // Negative while continuing without a flush.
         auto seek=[&](int64_t anchor) {
+            note("seek",anchor);
             check(av_seek_frame(file,stream,anchor,AVSEEK_FLAG_BACKWARD));
             avcodec_flush_buffers(codec);
             ++seeks;
+            packets=0;
         };
         bool retried=false;
         if (index < last || index > last + 32) seek(pts);
@@ -95,7 +119,10 @@ struct Decoder {
                     continue;
                 }
                 check(read);
-                int sent = packet->stream_index == stream ? avcodec_send_packet(codec, packet) : 0;
+                bool video=packet->stream_index==stream;
+                if (video) note("packet",packet->pts,packet->dts,packet->flags&AV_PKT_FLAG_KEY);
+                int sent = video ? avcodec_send_packet(codec, packet) : 0;
+                if (video && packets>=0) ++packets;
                 av_packet_unref(packet);
                 check(sent);
                 continue;
@@ -104,10 +131,12 @@ struct Decoder {
             ++decoded;
             auto actual=frame->best_effort_timestamp;
             require(actual!=AV_NOPTS_VALUE,"Missing frame timestamp");
+            note("output",actual,packets);
+            stale+=packets==0;
             if (actual>pts) {
-                // Some seek indices are ordered by decode time. A nearby keyframe
-                // can land after the requested presentation time. Retry once
-                // from the known zero origin of these short CFR fixtures.
+                // With one HEVC thread, FFmpeg 9.1 can return a picture queued
+                // before avcodec_flush_buffers. Its timestamp then looks like a
+                // late seek. Retry once from the known zero origin.
                 require(!retried,"Missed target after replay from start");
                 fprintf(stderr,"PTS overshoot: wanted %lld got %lld, replaying\n",
                         (long long)pts,(long long)actual);
@@ -118,6 +147,7 @@ struct Decoder {
             }
             if (frame->best_effort_timestamp == pts) {
                 last = index;
+                note("return",pts,decoded-before);
                 return frame;
             }
         }
