@@ -16,7 +16,12 @@
 #include <set>
 #include <thread>
 
-struct Job { int n, generation; Plan plan; bool third; };
+struct Job { int n, generation; Plan plan; bool third; Clock::time_point asked=Clock::now(); };
+// One row per planned frame of an automatic run. Milliseconds since playback.
+struct Trace {
+    double asked=-1,begin=-1,end=-1,queued=-1,shown=-1,swapped=-1;
+    int decoded=0,seeks=0,depth=-1;
+};
 class Studio : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool layered READ layered CONSTANT)
@@ -59,6 +64,10 @@ class Studio : public QObject {
         live.store(++generation);
     }
     std::jthread worker;
+    std::vector<Trace> traces;
+    std::string tuning;
+    Clock::time_point epoch;
+    double since(Clock::time_point t) const { return std::chrono::duration<double,std::milli>(t-epoch).count(); }
     std::set<int> presented;
     std::vector<double> lag;
     QFile swaps;
@@ -83,6 +92,7 @@ class Studio : public QObject {
         renderMs=image.cost;
         cursor=last%length;
         monitor->setImage(image);
+        if (playing && size_t(last)<traces.size()) traces[size_t(last)].shown=since(Clock::now());
         emit changed();
     }
     // At most one job in flight and one bounded queue per playback generation.
@@ -99,6 +109,10 @@ class Studio : public QObject {
         std::unique_ptr<GpuEngine> gpu;
         if (device) {
             gpu=std::make_unique<GpuEngine>(*device,mode.ends_with("-half") ? 1920:3840);
+            for (auto* plane:{&gpu->a,&gpu->b,&gpu->c}) {
+                plane->decoder.recovery=tuning=="restart" ? Recovery::Restart : Recovery::Bounded;
+                plane->decoder.skipDisposable=tuning!="restart" && tuning!="bounded";
+            }
             if (tiles) {
                 auto start=Clock::now();
                 gpu->prepareTiles();
@@ -126,6 +140,9 @@ class Studio : public QObject {
             pending.reset();
             lock.unlock();
             auto t=Clock::now();
+            auto work=[&]{ return gpu ? std::pair{gpu->a.decoder.decoded+gpu->b.decoder.decoded+gpu->c.decoder.decoded,
+                                                  gpu->a.decoder.seeks+gpu->b.decoder.seeks+gpu->c.decoder.seeks} : std::pair{0,0}; };
+            auto before=work();
             Ready image{job.n,{},{},0};
             int n=job.n%length;
             current=job.generation;
@@ -143,8 +160,15 @@ class Studio : public QObject {
                 continue;
             }
             image.cost=ms(t);
-            QMetaObject::invokeMethod(this,[this,image,job] {
+            auto done=Clock::now();
+            auto after=work();
+            QMetaObject::invokeMethod(this,[this,image,job,t,done,before,after] {
                 if (job.generation!=generation) { ++stale; return; }
+                if (playing && size_t(job.n)<traces.size()) {
+                    auto& row=traces[size_t(job.n)];
+                    row={since(job.asked),since(t),since(done),since(Clock::now()),-1,-1,
+                         after.first-before.first,after.second-before.second,int(ready.size())};
+                }
                 ++accepted;
                 if (playing && ahead) {
                     ready.push_back(image);
@@ -160,6 +184,17 @@ class Studio : public QObject {
     } catch (const std::exception& e) {
         QMetaObject::invokeMethod(this,[this,msg=QString::fromUtf8(e.what())]{ fail(msg); });
     }
+    void writeTrace() {
+        QFile out(swaps.fileName().replace("swaps-","trace-"));
+        require(out.open(QIODevice::WriteOnly),"Cannot open trace");
+        out.write("frame,asked,begin,end,queued,shown,swapped,decoded,seeks,depth\n");
+        for (size_t i=0;i<traces.size();++i) {
+            auto& r=traces[i];
+            out.write(QString::asprintf("%zu,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d\n",i,r.asked,r.begin,r.end,
+                      r.queued,r.shown,r.swapped,r.decoded,r.seeks,r.depth).toLatin1());
+        }
+        require(out.flush(),"Cannot write trace");
+    }
     void automate() {
         if (stage==0) {
             stage=1;
@@ -174,6 +209,7 @@ class Studio : public QObject {
         } else if (stage==2) {
             if (cursor || plan.roll || !(stale+replaced)) { fail("Undo failed"); return; }
             stage=3;
+            traces.assign(size_t(duration*30),{});
             toggle();
         }
     }
@@ -206,6 +242,7 @@ class Studio : public QObject {
             stage=4;
             pause();
             require(swaps.flush(),"Cannot flush swaps");
+            writeTrace();
             { std::lock_guard held(guard);
               printf("stopped_decodes=%zu stop_ms_p95=%.3f max=%.3f\n",stopMs.size(),percentile(stopMs,.95),percentile(stopMs,1.)); }
             printf("mode=%s ahead=%d expected=%d distinct_swaps=%zu lag_ms_p50=%.3f p95=%.3f cancelled=%d discarded=%d accepted=%d privateMiB=%zu backend=%d\n",
@@ -243,8 +280,8 @@ class Studio : public QObject {
         emit changed();
     }
 public:
-    Studio(QQuickView& v,std::string quality,int seconds,int depth,int prime,Device* gpu,const std::string& policy)
-        : view(v),mode(quality),duration(seconds),ahead(depth),preroll(prime),mute(seconds>0) {
+    Studio(QQuickView& v,std::string quality,int seconds,int depth,int prime,Device* gpu,const std::string& policy,const std::string& tune)
+        : view(v),mode(quality),duration(seconds),ahead(depth),preroll(prime),mute(seconds>0),tuning(tune) {
         device=gpu;
         warm=policy=="warm";
         tiles=policy=="tiles";
@@ -261,7 +298,7 @@ public:
         require(monitor,"Monitor missing");
         if (duration) {
             auto suffix=preroll ? "-pre"+std::to_string(preroll) : std::string();
-            if (device) suffix+=(tiles ? "-tiles-" : warm ? "-warm-" : "-cold-")+std::to_string(duration);
+            if (device) suffix+=(tiles ? "-tiles-" : warm ? "-warm-" : "-cold-")+std::to_string(duration)+"-"+tuning;
             swaps.setFileName(QString::fromStdString("swaps-"+mode+"-"+std::to_string(ahead)+suffix+".csv"));
             require(swaps.open(QIODevice::WriteOnly),"Cannot open swap log");
             swaps.write("frame,clock_sample,lag_ms\n");
@@ -274,6 +311,7 @@ public:
                     unsigned pos=sound.position();
                     double delta=(int64_t(pos)-boundary(id))/48.;
                     lag.push_back(delta);
+                    traces[size_t(id)].swapped=since(Clock::now());
                     swaps.write(QByteArray::number(id)+','+QByteArray::number(pos)+','+QByteArray::number(delta)+'\n');
                 } catch (const std::exception& e) {
                     QMetaObject::invokeMethod(this,[this,msg=QString::fromUtf8(e.what())]{ fail(msg); });
@@ -331,6 +369,7 @@ public:
         bump();
         origin=cursor;
         playRequest=Clock::now();
+        epoch=playRequest;
         playing=true;
         priming=preroll>0;
         last=origin;
@@ -372,7 +411,9 @@ int main(int argc,char** argv) try {
     require(prime>=0 && prime<=ahead,"Invalid preroll");
     std::string policy=argc>5 ? argv[5] : "warm";
     require(policy=="warm" || policy=="cold" || policy=="tiles","Unknown preparation policy");
-    Studio studio(view,mode,seconds,ahead,prime,device.get(),policy);
+    std::string tuning=argc>6 ? argv[6] : "skip";
+    require(tuning=="restart" || tuning=="bounded" || tuning=="skip","Unknown decoder tuning");
+    Studio studio(view,mode,seconds,ahead,prime,device.get(),policy,tuning);
     view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.setMinimumSize(QSize(900,650));
     view.resize(1120,758);
