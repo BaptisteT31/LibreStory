@@ -29,6 +29,19 @@ python -B experiments/integrated/live_report.py
 
 A second console can read checkpoints with `python -B experiments/integrated/live_report.py --progress`. Only a run with a completion record counts. The five one-second audio blocks carry actual PCM with isolated one-LSB pulses on both channels. The test makes no volume changes and captures no microphone or desktop audio. The live video is the raw flash stream in a Qt Quick item. It does not decode 4K footage. The test is independent of the simultaneous 4K workload.
 
+The second argument selects thread scheduling. `normal` is the default and `mmcss` registers the interface and render threads for multimedia playback. `live_report.py --check` returns 1 when a strict limit fails and 2 when the log is unusable.
+
+## Archived and traced runs
+
+Prefer `evidence.py` for new measurements. It stores each run in its own directory instead of overwriting logs. The sixth studio argument selects the decoder policy: `restart` is the historical baseline, `bounded` limits recovery, `skip` (default) also drops non-reference pictures before a target, and `standby` prepares known jumps on a second decoder per layer at a cost of about 1.5 GiB.
+
+```powershell
+python -B experiments/integrated/evidence.py RUN_ID studio intel-half 60 16 8 warm standby
+python -B experiments/integrated/trace_report.py build/evidence/REVISION/RUN_ID
+```
+
+The [phase 1 results](../../docs/PHASE_1_RESULTS.md) list the other targets: `seekproof`, `tileproof`, `engines` and `timeline`.
+
 ## CPU and GPU correctness
 
 ```powershell

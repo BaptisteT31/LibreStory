@@ -4,6 +4,8 @@ LibreStory is an open-source, Windows-first project to build a desktop non-linea
 
 **Stage: architecture research.** An interactive Windows prototype now combines C++20, Qt Quick and direct FFmpeg decoding. It plays a fixed synthetic multicamera sequence and supports seeking, a linked roll, picture-in-picture and a color lookup table. The desktop toolkit, media backend and GPU path remain under evaluation.
 
+The [phase 1 results](docs/PHASE_1_RESULTS.md) summarize what was measured and the recommended stack. The decision is pending.
+
 Start with the [GPU and reverse playback guide](experiments/integrated/GPU_TRIALS.md) and [device-clock results](docs/GPU_REVERSE_SYNC.md). Double-click **LibreStory GPU.cmd** in the integrated trial directory after building to select a three-layer preview on Intel, NVIDIA or CPU proxies.
 
 The [first integrated trial](experiments/integrated/README.md), [initial 4K measurements](docs/INTEGRATED_TRIALS.md) and [earlier comparisons](docs/TRIALS.md) cover the prerequisites and alternative designs.
@@ -30,7 +32,7 @@ The five checks cover fractional frame rates, adjacent cuts, variable frame dura
 | Question | Start here |
 |---|---|
 | What is being built first? | [Roadmap and open decisions](ROADMAP.md) |
-| How will the editor work? | [Architecture and proposed decisions](docs/ARCHITECTURE_PROPOSAL.md) · [Technology review](docs/TECHNOLOGY_BENCHMARK.md) |
+| How will the editor work? | [Architecture and proposed decisions](docs/ARCHITECTURE_PROPOSAL.md) · [Technology review](docs/TECHNOLOGY_BENCHMARK.md) · [Phase 1 results](docs/PHASE_1_RESULTS.md) |
 | How will editing behavior and files be preserved? | [Migration plan](docs/MIGRATION_PLAN.md) · [Risk register](docs/RISK_REGISTER.md) |
 | How will we judge a prototype? | [Testing strategy](docs/TESTING_STRATEGY.md) · [Performance targets](docs/PERFORMANCE_STRATEGY.md) |
 | What can we redistribute? | [License and provenance](docs/LICENSE_ANALYSIS.md) |

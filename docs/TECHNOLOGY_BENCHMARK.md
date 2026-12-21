@@ -2,6 +2,8 @@
 
 **20 December 2026 · Comparative engineering review.** The tables describe initial design trade-offs. See [Windows trials](TRIALS.md) for measurements and unresolved gates. A framework cannot pass on reputation alone.
 
+**Update, 22 December 2026.** The [phase 1 results](PHASE_1_RESULTS.md) compare persistent FFmpeg and MLT engines on one plan and test Qt Quick with 10,000 clips. They favor C++20, Qt Quick, direct FFmpeg and D3D11.
+
 ## Shortlist
 
 Prioritize correctness and recovery, then seek latency, resource ceilings and maintainability for a small team. Keep identical inputs, decode settings and output quality across trials. The GPU path depends on surface ownership, buffer copies and synchronization more than on the host language.

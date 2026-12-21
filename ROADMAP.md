@@ -7,7 +7,7 @@ The first target is a complete, recoverable screen-recording edit. A user should
 | Phase and status | Deliverable | Acceptance and validation |
 |---|---|---|
 | 0 · In review | Inventory, migration matrix, risk register, baseline and source research | Account for every active component. Separate measured results and assumptions. Keep historical data private. |
-| 1 · In progress | [Windows comparison](docs/TRIALS.md), [integrated 4K trial](docs/INTEGRATED_TRIALS.md) and [GPU playback](docs/GPU_REVERSE_SYNC.md) | Resolve sustained frame misses, test physical A/V output and verify recovery and deployment on a second machine before fixing the stack. |
+| 1 · In review | [Windows comparison](docs/TRIALS.md), [integrated 4K trial](docs/INTEGRATED_TRIALS.md), [GPU playback](docs/GPU_REVERSE_SYNC.md) and [phase 1 results](docs/PHASE_1_RESULTS.md) | Sustained frame misses are resolved on the test laptop. Physical A/V output, AMD and a second machine remain untested. The owner decides on the recommended stack. |
 | 2 · Proposed | Build system, module boundaries, dependency locks, contribution process and local checks | Reproducible clean Windows build of headless and desktop targets, no GUI dependency in core. Approve CI budget separately. |
 | 3 · Proposed | Import, stream selection, index, audio-clock playback, seek, compose and export | T01–03, T06 and T11 pass for declared profiles. Offline and CPU paths are usable. |
 | 4 · Proposed | Nondestructive timeline, linked edits, history, markers, persistence, recovery and relink | T04, T07 and T08 pass. Reopen after forced interruption and compare exact edit decisions. |
@@ -32,6 +32,8 @@ Test identifiers refer to [validation scenarios](docs/TESTING_STRATEGY.md). Use 
 | P6 | Clean-machine packaging trial | Compare dependency graphs, license obligations, size and offline install. Reject hidden runtime downloads or unavailable corresponding source. |
 
 **Open decisions** include primary language, toolkit, media backend, initial GPU API, persistence and supported first-release profiles. GPL-3.0-only and a public repository are settled. The [technical review](docs/TECHNOLOGY_BENCHMARK.md) and [proposed ADRs](docs/ARCHITECTURE_PROPOSAL.md) explain the alternatives.
+
+**Phase 1 outcome.** P2, P4 and P5 have a recommendation. P3 passes except during live resize and at high display scale. P6 passes in an isolated folder on the same machine only. P1 keeps one C++ toolchain. See the [results](docs/PHASE_1_RESULTS.md).
 
 ## Feature order
 
