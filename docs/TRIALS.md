@@ -102,4 +102,6 @@ This is a development-host smoke test. Existing system runtimes may still satisf
 
 ## Next decision gate
 
+The [integrated follow-up](INTEGRATED_TRIALS.md) now measures 4K playback, timing and native GPU transfers. The following paragraph records the original gate.
+
 Combine the edit kernel, persistent decoder and QML viewport into a single instrumented path. Add sample-clocked audio, cancellation by generation, gap and reverse handling, and offline media. Compare the same native plan to a persistent MLT adapter. Repeat on 4K Long-GOP material and a second device. Require the exact-output, memory and recovery checks in the [test matrix](TESTING_STRATEGY.md) before accepting the permanent stack.

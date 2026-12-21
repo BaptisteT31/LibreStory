@@ -7,7 +7,7 @@ The first target is a complete, recoverable screen-recording edit. A user should
 | Phase and status | Deliverable | Acceptance and validation |
 |---|---|---|
 | 0 · In review | Inventory, migration matrix, risk register, baseline and source research | Account for every active component. Separate measured results and assumptions. Keep historical data private. |
-| 1 · In progress | Timing oracle and [first Windows comparison](docs/TRIALS.md) | Five reference checks pass. Initial trials cover P1–P6. Native interop, recovery and clean-machine gates remain open before fixing the stack. |
+| 1 · In progress | [Windows comparison](docs/TRIALS.md) and [integrated 4K trial](docs/INTEGRATED_TRIALS.md) | Test sustained presentation, live synchronization, same-device texture sharing, recovery and deployment on another machine before fixing the stack. |
 | 2 · Proposed | Build system, module boundaries, dependency locks, contribution process and local checks | Reproducible clean Windows build of headless and desktop targets, no GUI dependency in core. Approve CI budget separately. |
 | 3 · Proposed | Import, stream selection, index, audio-clock playback, seek, compose and export | T01–03, T06 and T11 pass for declared profiles. Offline and CPU paths are usable. |
 | 4 · Proposed | Nondestructive timeline, linked edits, history, markers, persistence, recovery and relink | T04, T07 and T08 pass. Reopen after forced interruption and compare exact edit decisions. |

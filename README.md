@@ -2,9 +2,9 @@
 
 LibreStory is an open-source, Windows-first project to build a desktop non-linear video editor. Its first editing workflow will be cutting a screen recording while keeping the microphone, face camera and captions in sync.
 
-**Stage: architecture research.** This repository contains native C++20 and Rust experiments, three Qt viewport implementations and reproducible media, storage and packaging trials. There is no editor build or installer yet. The desktop toolkit, media backend and GPU path are under evaluation.
+**Stage: architecture research.** An interactive Windows prototype now combines C++20, Qt Quick and direct FFmpeg decoding. It plays a fixed synthetic multicamera sequence and supports seeking, a linked roll, picture-in-picture and a color lookup table. The desktop toolkit, media backend and GPU path remain under evaluation.
 
-Read the [Windows trial results](docs/TRIALS.md) and [reproduction guide](experiments/README.md). The single-machine measurements inform the next prototype. They are not release targets.
+Start with the [integrated trial](experiments/integrated/README.md) and [4K, synchronization and GPU results](docs/INTEGRATED_TRIALS.md). The [earlier comparisons](docs/TRIALS.md) and their [reproduction guide](experiments/README.md) cover alternative designs.
 
 ## Try the timing experiment
 
@@ -14,7 +14,7 @@ Python 3.10 or later is sufficient. No packages, media, network access or GPU ar
 python -B experiments/timebase.py
 ```
 
-The five checks cover fractional frame rates, adjacent cuts, variable frame durations, tie rounding and invalid coordinates. At 30000/1001 fps and 48 kHz, rounding every frame to 1,602 samples adds 4,000 samples across 10,000 frames. Mapping absolute boundaries gives exactly 16,016,000 samples. This is a reference for a future native implementation.
+The five checks cover fractional frame rates, adjacent cuts, variable frame durations, tie rounding and invalid coordinates. At 30000/1001 fps and 48 kHz, rounding every frame to 1,602 samples adds 4,000 samples across 10,000 frames. Mapping absolute boundaries gives exactly 16,016,000 samples. The native timing trial also verifies a decoded one-hour file.
 
 ## Design direction
 
