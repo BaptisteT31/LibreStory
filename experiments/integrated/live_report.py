@@ -5,6 +5,7 @@ import math
 import csv
 from statistics import median
 import argparse
+import sys
 
 out = Path(__file__).resolve().parents[2] / "build" / "integrated"
 
@@ -17,7 +18,12 @@ def target(n):
     return (n*48000*1001+15000)//30000
 
 
-def analyze(name, progress=False):
+def analyze(name, progress=False, folder=None):
+    """Print the observations and return the names of failed strict limits.
+
+    An incomplete or inconsistent log raises instead of returning a verdict.
+    """
+    out = folder or globals()["out"]
     with (out / (name+".csv")).open(newline="", encoding="ascii") as f:
         rows = list(csv.DictReader(f))
     if not rows:
@@ -79,15 +85,37 @@ def analyze(name, progress=False):
     if len(values)>=20:
         print("marker_change_between_first_last_ten_medians_ms",
               round(median(values[-10:])-median(values[:10]),5))
-    if state:
-        print("marker_limits", "pass" if not missing and absolute<=20 and spread<=5
-              and int(info["empty"])==0 else "fail")
-    return markers
+    if not state:
+        return ["incomplete"]
+    limits = {"missing_marker": bool(missing), "absolute_offset": absolute > 20,
+              "marker_range": spread > 5, "empty_queue": int(info["empty"]) != 0}
+    failed = [key for key, bad in limits.items() if bad]
+    print("marker_limits", "fail" if failed else "pass", *failed)
+    return failed
+
+
+def check(name, folder=None):
+    """0 when every strict limit holds, 1 on a failed limit, 2 on bad evidence."""
+    try:
+        failed = analyze(name, folder=folder)
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        print("verdict=invalid", f"run={name}", repr(error))
+        return 2
+    print("verdict=" + ("fail" if failed else "pass"), f"run={name}",
+          "" if name == "hour" else "(a pilot never qualifies the hour)")
+    return int(bool(failed))
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--short",action="store_true")
     p.add_argument("--progress",action="store_true")
+    p.add_argument("--check",action="store_true",
+                   help="Return 1 when a strict limit fails and 2 when the evidence is unusable")
     opts = p.parse_args()
-    analyze("short" if opts.short else "hour",opts.progress)
+    if opts.check and opts.progress:
+        p.error("A run in progress has no verdict")
+    label = "short" if opts.short else "hour"
+    if opts.check:
+        sys.exit(check(label))
+    analyze(label,opts.progress)
