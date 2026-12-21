@@ -40,6 +40,7 @@ struct Decoder {
     AVFrame* frame = av_frame_alloc();
     AVPacket* packet = av_packet_alloc();
     int stream = -1, last = -1;
+    int seeks=0, decoded=0, retries=0;
     Decoder() = default;
     Decoder(const Decoder&) = delete;
     ~Decoder() {
@@ -77,10 +78,13 @@ struct Decoder {
         require(index >= 0 && index < 240, "Source range");
         if (index == last) return frame;
         auto pts = av_rescale_q(index, {1,30}, file->streams[stream]->time_base);
-        if (index < last || index > last + 32) {
-            check(av_seek_frame(file, stream, pts, AVSEEK_FLAG_BACKWARD));
+        auto seek=[&](int64_t anchor) {
+            check(av_seek_frame(file,stream,anchor,AVSEEK_FLAG_BACKWARD));
             avcodec_flush_buffers(codec);
-        }
+            ++seeks;
+        };
+        bool retried=false;
+        if (index < last || index > last + 32) seek(pts);
         last = -1;
         for (;;) {
             int got = avcodec_receive_frame(codec, frame);
@@ -97,7 +101,21 @@ struct Decoder {
                 continue;
             }
             check(got);
-            require(frame->best_effort_timestamp <= pts, "Missed target PTS");
+            ++decoded;
+            auto actual=frame->best_effort_timestamp;
+            require(actual!=AV_NOPTS_VALUE,"Missing frame timestamp");
+            if (actual>pts) {
+                // Some seek indices are ordered by decode time. A nearby keyframe
+                // can land after the requested presentation time. Retry once
+                // from the known zero origin of these short CFR fixtures.
+                require(!retried,"Missed target after replay from start");
+                fprintf(stderr,"PTS overshoot: wanted %lld got %lld, replaying\n",
+                        (long long)pts,(long long)actual);
+                ++retries;
+                retried=true;
+                seek(0);
+                continue;
+            }
             if (frame->best_effort_timestamp == pts) {
                 last = index;
                 return frame;

@@ -4,7 +4,9 @@ LibreStory is an open-source, Windows-first project to build a desktop non-linea
 
 **Stage: architecture research.** An interactive Windows prototype now combines C++20, Qt Quick and direct FFmpeg decoding. It plays a fixed synthetic multicamera sequence and supports seeking, a linked roll, picture-in-picture and a color lookup table. The desktop toolkit, media backend and GPU path remain under evaluation.
 
-Start with the [integrated trial](experiments/integrated/README.md) and [4K, synchronization and GPU results](docs/INTEGRATED_TRIALS.md). The [earlier comparisons](docs/TRIALS.md) and their [reproduction guide](experiments/README.md) cover alternative designs.
+Start with the [GPU and reverse playback guide](experiments/integrated/GPU_TRIALS.md) and [device-clock results](docs/GPU_REVERSE_SYNC.md). Double-click **LibreStory GPU.cmd** in the integrated trial directory after building to select a three-layer preview on Intel, NVIDIA or CPU proxies.
+
+The [first integrated trial](experiments/integrated/README.md), [initial 4K measurements](docs/INTEGRATED_TRIALS.md) and [earlier comparisons](docs/TRIALS.md) cover the prerequisites and alternative designs.
 
 ## Try the timing experiment
 

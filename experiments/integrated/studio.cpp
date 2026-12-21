@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "monitor.hpp"
+#include "scene.hpp"
+#include "layers.hpp"
 #include <QGuiApplication>
 #include <QQmlContext>
 #include <QQuickPaintedItem>
@@ -15,31 +16,11 @@
 #include <set>
 #include <thread>
 
-class Monitor : public QQuickPaintedItem {
-    Q_OBJECT
-    QImage current;
-    int serial = -1;
-public:
-    std::atomic<int> painted{-1};
-    void setImage(QImage image,int id) {
-        current = std::move(image);
-        serial = id;
-        update();
-    }
-    void paint(QPainter* p) override {
-        p->fillRect(boundingRect(),Qt::black);
-        if (!current.isNull()) {
-            p->setRenderHint(QPainter::SmoothPixmapTransform);
-            p->drawImage(boundingRect(),current);
-        }
-        painted.store(serial);
-    }
-};
-
-struct Job { int n, generation; Plan plan; };
-struct Ready { int n; QImage pixels; double cost; };
+struct Job { int n, generation; Plan plan; bool third; };
 class Studio : public QObject {
     Q_OBJECT
+    Q_PROPERTY(bool layered READ layered CONSTANT)
+    Q_PROPERTY(bool third READ third NOTIFY changed)
     Q_PROPERTY(int frame READ frame NOTIFY changed)
     Q_PROPERTY(int roll READ roll NOTIFY changed)
     Q_PROPERTY(bool running READ running NOTIFY changed)
@@ -50,7 +31,9 @@ class Studio : public QObject {
     Q_PROPERTY(QString status READ status NOTIFY changed)
     Q_PROPERTY(QString cost READ cost NOTIFY changed)
     QQuickView& view;
-    Monitor* monitor = nullptr;
+    MonitorBase* monitor = nullptr;
+    Device* device=nullptr;
+    bool useThird=false, warm=false, tiles=false;
     std::string mode;
     Sound sound;
     Plan plan;
@@ -84,14 +67,14 @@ class Studio : public QObject {
         wanted=n;
         std::lock_guard lock(guard);
         if (pending) ++replaced;
-        pending=Job{n,generation,plan};
+        pending=Job{n,generation,plan,useThird};
         wake.notify_one();
     }
     void show(const Ready& image) {
         last=image.n;
         renderMs=image.cost;
         cursor=last%length;
-        monitor->setImage(image.pixels,last);
+        monitor->setImage(image);
         emit changed();
     }
     // At most one job in flight and one bounded queue per playback generation.
@@ -103,7 +86,25 @@ class Studio : public QObject {
         request(std::max(next,now));
     }
     void decode(std::stop_token stop) try {
-        Engine engine(mode);
+        std::unique_ptr<Engine> cpu;
+        std::unique_ptr<Stress> three;
+        std::unique_ptr<GpuEngine> gpu;
+        if (device) {
+            gpu=std::make_unique<GpuEngine>(*device,mode.ends_with("-half") ? 1920:3840);
+            if (tiles) {
+                auto start=Clock::now();
+                gpu->prepareTiles();
+                printf("tiles_submit_ms=%.2f\n",ms(start));
+            } else if (warm) {
+                auto start=Clock::now();
+                gpu->prepareReverse();
+                printf("reverse_submit_ms=%.2f\n",ms(start));
+            }
+        }
+        else if (layered()) {
+            three=std::make_unique<Stress>(mode.substr(6));
+            three->cache=true;
+        } else cpu=std::make_unique<Engine>(mode);
         while (!stop.stop_requested()) {
             std::unique_lock lock(guard);
             if (!wake.wait(lock,stop,[this]{ return pending.has_value(); })) return;
@@ -111,17 +112,23 @@ class Studio : public QObject {
             pending.reset();
             lock.unlock();
             auto t=Clock::now();
-            auto image=engine.render(job.n%length,job.plan);
-            auto elapsed=ms(t);
-            QMetaObject::invokeMethod(this,[this,image,job,elapsed] {
+            Ready image{job.n,{},{},0};
+            int n=job.n%length;
+            if (gpu) image.surface=gpu->render(n,job.plan,job.third);
+            else if (three) {
+                three->edit=job.plan;
+                image.pixels=job.third ? three->render(n) : three->engine.render(n,job.plan);
+            } else image.pixels=cpu->render(n,job.plan);
+            image.cost=ms(t);
+            QMetaObject::invokeMethod(this,[this,image,job] {
                 if (job.generation!=generation) { ++stale; return; }
                 ++accepted;
                 if (playing && ahead) {
-                    ready.push_back({job.n,image,elapsed});
+                    ready.push_back(image);
                     tick();
                 } else {
                     seeking=false;
-                    show({job.n,image,elapsed});
+                    show(image);
                     if (duration && !playing) automate();
                     else if (playAfterSeek) toggle();
                 }
@@ -153,7 +160,7 @@ class Studio : public QObject {
         if (duration) {
             std::lock_guard lock(clockGuard);
             monitor->painted.store(-1);
-            monitor->update();
+            monitor->redraw();
             recording=true;
             printf("preroll=%d play_to_write_ms=%.2f\n",preroll,ms(playRequest));
         }
@@ -162,6 +169,7 @@ class Studio : public QObject {
     }
     void tick() try {
         if (!playing) return;
+        require(monitor->painted.load()!=-2,"Cannot import D3D11 surface");
         if (priming) {
             if (int(ready.size())<preroll) {
                 fill(origin);
@@ -210,8 +218,12 @@ class Studio : public QObject {
         emit changed();
     }
 public:
-    Studio(QQuickView& v,std::string quality,int seconds,int depth,int prime)
+    Studio(QQuickView& v,std::string quality,int seconds,int depth,int prime,Device* gpu,const std::string& policy)
         : view(v),mode(quality),duration(seconds),ahead(depth),preroll(prime),mute(seconds>0) {
+        device=gpu;
+        warm=policy=="warm";
+        tiles=policy=="tiles";
+        useThird=layered();
         timer.setTimerType(Qt::PreciseTimer);
         connect(&timer,&QTimer::timeout,this,&Studio::tick);
     }
@@ -220,10 +232,11 @@ public:
         if (worker.joinable()) worker.join();
     }
     void init() {
-        monitor=view.rootObject()->findChild<Monitor*>("monitor");
+        monitor=dynamic_cast<MonitorBase*>(view.rootObject()->findChild<QQuickItem*>("monitor"));
         require(monitor,"Monitor missing");
         if (duration) {
-            const auto suffix=preroll ? "-pre"+std::to_string(preroll) : std::string();
+            auto suffix=preroll ? "-pre"+std::to_string(preroll) : std::string();
+            if (device) suffix+=(tiles ? "-tiles-" : warm ? "-warm-" : "-cold-")+std::to_string(duration);
             swaps.setFileName(QString::fromStdString("swaps-"+mode+"-"+std::to_string(ahead)+suffix+".csv"));
             require(swaps.open(QIODevice::WriteOnly),"Cannot open swap log");
             swaps.write("frame,clock_sample,lag_ms\n");
@@ -241,11 +254,13 @@ public:
                     QMetaObject::invokeMethod(this,[this,msg=QString::fromUtf8(e.what())]{ fail(msg); });
                 }
             },Qt::DirectConnection);
-            QTimer::singleShot((duration+20)*1000,this,[this]{fail("Timeout");});
+            QTimer::singleShot((duration+90)*1000,this,[this]{fail("Timeout");});
         }
         worker=std::jthread([this](std::stop_token stop){decode(stop);});
         request(0);
     }
+    bool layered() const { return device || mode.starts_with("three-"); }
+    bool third() const { return useThird; }
     int frame() const { return cursor; }
     int roll() const { return plan.roll; }
     bool running() const { return playing; }
@@ -253,7 +268,8 @@ public:
     bool grade() const { return plan.grade; }
     bool muted() const { return mute; }
     QString quality() const {
-        return mode=="proxy" ? "720p proxy" : mode=="half" ? "4K  /  Half" : "4K  /  Full";
+        auto label=mode.ends_with("proxy") ? "720p proxy" : mode.ends_with("half") ? "4K  /  Half" : "4K  /  Full";
+        return device ? QString("%1   /   %2").arg(mode.starts_with("intel") ? "Intel":"NVIDIA").arg(label) : QString(label);
     }
     QString status() const {
         return !error.isEmpty() ? error : last<0 ? "Opening media" : seeking ? "Seeking" :
@@ -271,6 +287,7 @@ public:
         plan.roll=std::clamp(plan.roll+delta,-18,18);
         seek(cursor);
     }
+    Q_INVOKABLE void layer() { if (layered()) { useThird=!useThird; seek(cursor); } }
     Q_INVOKABLE void inset() { plan.pip=!plan.pip; seek(cursor); }
     Q_INVOKABLE void color() { plan.grade=!plan.grade; seek(cursor); }
     Q_INVOKABLE void silence() {
@@ -308,15 +325,29 @@ signals:
 
 int main(int argc,char** argv) try {
     QGuiApplication app(argc,argv);
-    qmlRegisterType<Monitor>("LibreStory",1,0,"Monitor");
+    setvbuf(stdout,nullptr,_IONBF,0);
+    std::string mode=argc>1 ? argv[1] : "half";
+    std::unique_ptr<Device> device;
+    UINT vendor=0;
+    if (mode=="intel" || mode=="nvidia" || mode=="intel-half" || mode=="nvidia-half") {
+        vendor=mode.starts_with("intel") ? 0x8086:0x10de;
+        device=std::make_unique<Device>();
+        qmlRegisterType<GpuMonitor>("LibreStory",1,0,"Monitor");
+    } else qmlRegisterType<Monitor>("LibreStory",1,0,"Monitor");
     int seconds=argc>2 ? std::stoi(argv[2]) : 0;
     require(seconds>=0 && seconds<=3600,"Invalid duration");
     QQuickView view;
+    if (device) {
+        auto id=adapterId(vendor);
+        view.setGraphicsDevice(QQuickGraphicsDevice::fromAdapter(id.LowPart,id.HighPart));
+    }
     int ahead=argc>3 ? std::stoi(argv[3]) : 16;
     require(ahead>=0 && ahead<=24, "Invalid queue bound");
     int prime=argc>4 ? std::stoi(argv[4]) : 0;
     require(prime>=0 && prime<=ahead,"Invalid preroll");
-    Studio studio(view,argc>1 ? argv[1] : "half",seconds,ahead,prime);
+    std::string policy=argc>5 ? argv[5] : "warm";
+    require(policy=="warm" || policy=="cold" || policy=="tiles","Unknown preparation policy");
+    Studio studio(view,mode,seconds,ahead,prime,device.get(),policy);
     view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.setMinimumSize(QSize(900,650));
     view.resize(1120,758);
@@ -325,8 +356,21 @@ int main(int argc,char** argv) try {
     view.rootContext()->setContextProperty("studio",&studio);
     view.setSource(QUrl::fromLocalFile(QFileInfo("../../experiments/integrated/Studio.qml").absoluteFilePath()));
     require(view.status()==QQuickView::Ready,"QML load failed");
+    if (device) {
+        QObject::connect(&view,&QQuickWindow::sceneGraphInitialized,&studio,[&]{
+            try {
+                adoptQtDevice(view,*device,vendor);
+                QMetaObject::invokeMethod(&studio,[&]{
+                    try { studio.init(); }
+                    catch (const std::exception& e) { fprintf(stderr,"%s\n",e.what()); app.exit(1); }
+                },Qt::QueuedConnection);
+            } catch (const std::exception& e) {
+                fprintf(stderr,"%s\n",e.what());
+                QMetaObject::invokeMethod(&app,[&]{app.exit(1);},Qt::QueuedConnection);
+            }
+        },Qt::DirectConnection);
+    } else studio.init();
     view.show();
-    studio.init();
     int status=app.exec();
     QObject::disconnect(&view,nullptr,&studio,nullptr);
     view.hide();

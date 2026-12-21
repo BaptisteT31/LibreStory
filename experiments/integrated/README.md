@@ -2,6 +2,8 @@
 
 This Windows experiment plays a fixed, synthetic multicamera sequence. It does not open user media, save projects or export edits. The trial runs locally. No network access is needed once the dependencies are present.
 
+For the newer three-layer monitor, native GPU textures, reverse playback and hour-long device test, follow the [GPU trial guide](GPU_TRIALS.md) after building.
+
 ## Build and interact
 
 Use the Qt, compiler, Python, NumPy, PyAV and pinned MSYS2 FFmpeg prerequisites in the [Windows setup](../README.md). The fixture generator uses a separate FFmpeg CLI with H.264 and HEVC NVENC encoders, plus ffprobe and an NVIDIA adapter. The actual monitor decodes with the native FFmpeg libraries and needs a 48 kHz stereo output device. Run these commands from the repository root in PowerShell.

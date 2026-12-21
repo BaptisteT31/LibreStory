@@ -11,6 +11,7 @@ Rectangle {
     readonly property color muted: "#a1abb9"
     readonly property color accent: "#76e0c3"
     readonly property int gutter: 126
+    readonly property int extra: studio.layered ? 36 : 0
     readonly property int cut: 60 + studio.roll
     function two(x) { return String(x).padStart(2, "0") }
     function tc(n) { return "00:00:" + two(Math.floor(n / 30)) + ":" + two(n % 30) }
@@ -73,7 +74,7 @@ Rectangle {
     }
     Rectangle {
         id: well
-        y: 50; width: root.width; height: root.height - 348; color: "#090a0d"
+        y: 50; width: root.width; height: root.height - 348 - root.extra; color: "#090a0d"
         Monitor {
             objectName: "monitor"
             anchors.centerIn: parent
@@ -100,14 +101,15 @@ Rectangle {
         }
         Label {
             anchors.right: parent.right; anchors.rightMargin: 20; height: 54
-            text: "Render   " + studio.cost; color: root.muted
+            text: "Worker   " + studio.cost; color: root.muted
         }
     }
     Rectangle {
-        width: root.width; height: 244; anchors.bottom: parent.bottom; color: "#1d2027"
+        width: root.width; height: 244 + root.extra; anchors.bottom: parent.bottom; color: "#1d2027"
         Row {
             x: 20; y: 10; spacing: 8
             Label { text: "Sequence 01"; height: 30; width: 118; font.weight: Font.DemiBold }
+            Action { visible: studio.layered; label: "V3"; active: studio.third; onPressed: studio.layer() }
             Action { label: "Inset"; active: studio.pip; onPressed: studio.inset() }
             Action { label: "LUT"; active: studio.grade; onPressed: studio.color() }
             Label { text: "    Roll first cut"; height: 30; color: root.muted }
@@ -120,19 +122,35 @@ Rectangle {
             anchors.right: parent.right; anchors.rightMargin: 20; y: 10; height: 30
             text: "00:00:12:00"; font.family: "Consolas"; color: root.muted
         }
+        Label { visible: studio.layered; x: 20; y: 81; height: 30; color: root.muted; text: "V3    Cutaway" }
         Repeater {
             model: ["V2    Inset", "V1    Camera", "A1    Mix"]
-            Label { x: 20; y: 81 + index*48; height: 42; color: root.muted; text: modelData }
+            Label { x: 20; y: 81 + root.extra + index*48; height: 42; color: root.muted; text: modelData }
         }
         Item {
             id: tracks
-            x: root.gutter; y: 50; width: parent.width - x - 20; height: 182
+            x: root.gutter; y: 50; width: parent.width - x - 20; height: 182 + root.extra
             Repeater {
                 model: 12
                 Item {
                     width: tracks.width / 12; x: index * width; height: tracks.height
                     Label { x: 4; text: root.two(index) + "s"; font.pixelSize: 11; color: root.muted }
                     Rectangle { y: 20; width: 1; height: parent.height-24; color: "#3a3f47" }
+                }
+            }
+            Repeater {
+                model: studio.layered ? 24 : 0
+                Rectangle {
+                    x: index * tracks.width / 24; width: tracks.width / 24 - 2
+                    y: 31; height: 30; radius: 3
+                    visible: index !== 5 && index !== 17
+                    opacity: studio.third ? 1 : 0.22
+                    color: index === 12 ? "#99502d" : "#38445a"
+                    Label {
+                        anchors.centerIn: parent
+                        font.pixelSize: 11
+                        text: index === 12 ? "REV" : root.two(index + 1)
+                    }
                 }
             }
             Repeater {
@@ -144,7 +162,7 @@ Rectangle {
                     property int end: index === 0 ? root.cut : (index+1)*60
                     property bool angle: index % 2 === 0
                     x: begin*tracks.width/360; width: (end-begin)*tracks.width/360-2
-                    height: 140; y: 31
+                    height: 140; y: 31 + root.extra
                     Repeater {
                         model: 2
                         Rectangle {
@@ -180,7 +198,7 @@ Rectangle {
                 }
             }
             Rectangle {
-                x: studio.frame*tracks.width/360; width: 2; height: 175; color: "#ffb568"
+                x: studio.frame*tracks.width/360; width: 2; height: 175 + root.extra; color: "#ffb568"
                 Rectangle { width: 10; height: 10; radius: 2; x: -4; rotation: 45; color: parent.color }
             }
             MouseArea {

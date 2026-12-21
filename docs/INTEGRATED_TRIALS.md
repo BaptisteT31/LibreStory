@@ -2,6 +2,8 @@
 
 **20–21 December 2026 · Phase 1 · Architecture remains provisional**
 
+The [next experiment](GPU_REVERSE_SYNC.md) adds GPU composition, bounded reverse playback and an hour on the audio device. This page records the earlier CPU baseline.
+
 Keep C++20, Qt Quick and direct FFmpeg libraries together for the next iteration. Use an audio sample clock, a bounded queue and revision checks on completed work. Preserve a proxy path. Hardware decode into a CPU compositor still has a transfer cost. Require a same-adapter compositor and a longer presentation test before choosing the permanent GPU architecture.
 
 [Build and run](../experiments/integrated/README.md) · [Earlier prototypes](TRIALS.md) · [Acceptance budgets](PERFORMANCE_STRATEGY.md)
