@@ -128,6 +128,14 @@ struct Decoder {
         return recovery==Recovery::Restart ? restartAt(index) : boundedAt(index);
     }
 
+    // Exchange the open stream and its position. Hooks and limits stay put.
+    void exchange(Decoder& o) {
+        std::swap(file,o.file); std::swap(codec,o.codec);
+        std::swap(frame,o.frame); std::swap(packet,o.packet);
+        std::swap(stream,o.stream); std::swap(last,o.last); std::swap(count,o.count);
+        std::swap(times,o.times); std::swap(keys,o.keys); std::swap(dirty,o.dirty);
+    }
+
 private:
     // A failed or cancelled request leaves unknown codec state. Seek next time.
     bool dirty=false;

@@ -154,7 +154,11 @@ struct Mlt : Engine {
         int at=0;
         for (size_t i=0;i<plan.parts.size();++i) {
             auto& s=plan.parts[i];
-            if (s.start>at) { mlt_playlist_blank(list,s.start-at-1); at=s.start; }
+            // A bare playlist blank has no picture. Black must be a real clip.
+            if (s.start>at) {
+                require(!mlt_playlist_append_io(list,open("color:0x000000ff"),0,s.start-at-1),"MLT gap");
+                at=s.start;
+            }
             auto p=open(s.speed>0 ? "avformat:INDEX.mov" : "timewarp:-1:INDEX.mov");
             int in=s.speed>0 ? s.source : sourceFrames-(s.source+s.length);
             require(!mlt_playlist_append_io(list,p,in,in+s.length-1),"MLT append");

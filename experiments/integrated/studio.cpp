@@ -113,6 +113,7 @@ class Studio : public QObject {
                 plane->decoder.recovery=tuning=="restart" ? Recovery::Restart : Recovery::Bounded;
                 plane->decoder.skipDisposable=tuning!="restart" && tuning!="bounded";
             }
+            if (tuning=="standby") gpu->enableStandby(true);
             if (tiles) {
                 auto start=Clock::now();
                 gpu->prepareTiles();
@@ -133,6 +134,13 @@ class Studio : public QObject {
         if (gpu) { watch(gpu->a.decoder); watch(gpu->b.decoder); watch(gpu->c.decoder); }
         if (three) { watch(three->engine.a.decoder); watch(three->engine.b.decoder); watch(three->angle.decoder); }
         if (cpu) { watch(cpu->a.decoder); watch(cpu->b.decoder); }
+        struct Report {
+            std::unique_ptr<GpuEngine>& gpu;
+            ~Report() {
+                if (gpu) for (auto* s:{gpu->nextA.get(),gpu->nextB.get(),gpu->nextC.get()})
+                    if (s) printf("standby used=%d late=%d failed=%d\n",s->used,s->late,s->failed);
+            }
+        } report{gpu};
         while (!stop.stop_requested()) {
             std::unique_lock lock(guard);
             if (!wake.wait(lock,stop,[this]{ return pending.has_value(); })) return;
@@ -412,7 +420,7 @@ int main(int argc,char** argv) try {
     std::string policy=argc>5 ? argv[5] : "warm";
     require(policy=="warm" || policy=="cold" || policy=="tiles","Unknown preparation policy");
     std::string tuning=argc>6 ? argv[6] : "skip";
-    require(tuning=="restart" || tuning=="bounded" || tuning=="skip","Unknown decoder tuning");
+    require(tuning=="restart" || tuning=="bounded" || tuning=="skip" || tuning=="standby","Unknown decoder tuning");
     Studio studio(view,mode,seconds,ahead,prime,device.get(),policy,tuning);
     view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.setMinimumSize(QSize(900,650));

@@ -4,7 +4,7 @@
 #include "reference.hpp"
 
 int main(int argc,char** argv) try {
-    require(argc==4,"Usage: gpu adapter full|half smoke|validate|stress|reverse|warm|checkwarm|seek|tiles|checktiles");
+    require(argc==4,"Usage: gpu adapter full|half smoke|validate|stress|reverse|warm|checkwarm|seek|tiles|checktiles|checkstandby");
     std::string mode=argv[2],job=argv[3];
     require(mode=="full" || mode=="half","Bad size");
     Device d;
@@ -37,6 +37,45 @@ int main(int argc,char** argv) try {
     }
     if (job=="validate" || job=="checkwarm" || job=="checktiles") {
         verify(engine,plan);
+        return 0;
+    }
+    if (job=="checkstandby") {
+        // Play two loops with and without prepared streams at 30 fps pace.
+        // Every output must be identical, including both sides of each jump.
+        GpuEngine plain(d,engine.width);
+        engine.enableStandby(true);
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width=engine.width;
+        desc.Height=desc.Width*9/16;
+        desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
+        desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.Usage=D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> staging[2];
+        for (auto& s:staging) dx(d.gpu->CreateTexture2D(&desc,nullptr,&s));
+        int wrong=0;
+        for (int i=0;i<720;++i) {
+            GpuEngine* both[]={&engine,&plain};
+            D3D11_MAPPED_SUBRESOURCE map[2]{};
+            for (int k=0;k<2;++k) {
+                auto image=both[k]->render(i%length,plan);
+                d.ctx->CopyResource(staging[k].Get(),image->texture.Get());
+                dx(d.ctx->Map(staging[k].Get(),0,D3D11_MAP_READ,0,&map[k]));
+            }
+            bool same=true;
+            for (UINT y=0;y<desc.Height && same;++y)
+                same=!memcmp(static_cast<char*>(map[0].pData)+size_t(y)*map[0].RowPitch,
+                             static_cast<char*>(map[1].pData)+size_t(y)*map[1].RowPitch,size_t(desc.Width)*4);
+            for (auto& s:staging) d.ctx->Unmap(s.Get(),0);
+            if (!same) { ++wrong; printf("different frame=%d\n",i); }
+        }
+        int used=0;
+        for (auto* s:{engine.nextA.get(),engine.nextB.get(),engine.nextC.get()}) {
+            printf("standby used=%d late=%d failed=%d\n",s->used,s->late,s->failed);
+            used+=s->used;
+        }
+        printf("compared=720 wrong=%d\n",wrong);
+        require(!wrong && used>20,"Prepared streams changed the output or were not exercised");
         return 0;
     }
     if (job=="smoke") {

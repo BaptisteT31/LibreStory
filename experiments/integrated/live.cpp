@@ -9,6 +9,17 @@
 #include <QScreen>
 #include <atomic>
 #include <mutex>
+#include <avrt.h>
+
+// One scheduling hypothesis per run. The process keeps its normal priority.
+struct Boost {
+    HANDLE task=nullptr;
+    void enter() {
+        DWORD index=0;
+        task=AvSetMmThreadCharacteristicsW(L"Playback",&index);
+        require(task,"MMCSS registration failed");
+    }
+};
 
 constexpr int frames=108000, hz=48000;
 constexpr int64_t at(int n) { return boundary(n,30000,1001); }
@@ -94,6 +105,7 @@ struct Display : QQuickPaintedItem {
     QByteArray pixels;
     int id=-1;
     std::atomic<int> painted{-1};
+    std::atomic<int64_t> paintedAt{0};
     explicit Display(QQuickItem* parent) : QQuickPaintedItem(parent) {
         QFile raw("flash.gray");
         require(raw.open(QIODevice::ReadOnly),"Regenerate video fixture");
@@ -115,6 +127,7 @@ struct Display : QQuickPaintedItem {
             p->drawImage(QRect(244,26,28,28),frame);
             p->fillRect(0,77,int(288.*id/frames),3,QColor("#72e4c3"));
         }
+        paintedAt.store(Clock::now().time_since_epoch().count());
         painted.store(id);
     }
 };
@@ -123,6 +136,8 @@ int main(int argc,char** argv) try {
     QGuiApplication app(argc,argv);
     int count=argc>1 ? std::stoi(argv[1]) : frames;
     require(count>=90 && count<=frames,"Invalid frame count");
+    std::string policy=argc>2 ? argv[2] : "normal";
+    require(policy=="normal" || policy=="mmcss","Unknown scheduling policy");
     QString label=count==frames ? "hour" : "short";
     QFile log(label+".csv"),state(label+".txt");
     require(log.open(QIODevice::WriteOnly) && state.open(QIODevice::WriteOnly),"Cannot log playback");
@@ -136,6 +151,15 @@ int main(int argc,char** argv) try {
     Display display(view.contentItem());
     int last=-1,previous=0,swaps=0,flashes=0,issued=0;
     std::mutex guard;
+    // Where each displayed frame spent its time, in microseconds.
+    struct Stage { int n; int64_t due,posted,painted,swapped; };
+    std::vector<Stage> stages;
+    stages.reserve(size_t(count));
+    std::atomic<int64_t> postedAt{0};
+    double tickGap=0;
+    Clock::time_point tickLast;
+    bool renderBoosted=false;
+    if (policy=="mmcss") Boost().enter();
     bool running=false,finished=false;
     Clock::time_point started;
     std::atomic_bool failed{false};
@@ -144,10 +168,17 @@ int main(int argc,char** argv) try {
         app.exit(1);
     };
     auto connection=QObject::connect(&view,&QQuickWindow::frameSwapped,&view,[&]{
+        if (policy=="mmcss" && !renderBoosted) {
+            renderBoosted=true;
+            try { Boost().enter(); } catch (...) { failed=true; }
+        }
         std::lock_guard lock(guard);
         int n=display.painted.load();
         if (!running || n<=last) return;
         try {
+            auto zero=started.time_since_epoch().count();
+            stages.push_back({n,at(n)*1000000/hz,(postedAt.load()-zero)/1000,
+                              (display.paintedAt.load()-zero)/1000,int64_t(ms(started)*1000)});
             int pos=sound.position();
             qint64 us=qint64(ms(started)*1000);
             bool flash=display.flash(n);
@@ -169,6 +200,8 @@ int main(int argc,char** argv) try {
         try {
             std::lock_guard lock(guard);
             require(!failed,"Render clock or log failed");
+            tickGap=std::max(tickGap,ms(tickLast));
+            tickLast=Clock::now();
             int pos=sound.position();
             require(pos>=previous,"Device clock regressed");
             previous=pos;
@@ -176,6 +209,7 @@ int main(int argc,char** argv) try {
             int next=std::min(count-1,int((int64_t(pos)+384)*30000/(hz*1001LL)));
             if (next>display.id) {
                 display.id=next;
+                postedAt.store(Clock::now().time_since_epoch().count());
                 ++issued;
                 display.update();
             }
@@ -194,6 +228,14 @@ int main(int argc,char** argv) try {
                     .arg(int(view.rendererInterface()->graphicsApi())).toUtf8();
                 require(state.write(result)==result.size() && state.flush() && log.flush(),"Log flush failed");
                 printf("%s",result.constData());
+                QFile detail(label+"-stages.csv");
+                require(detail.open(QIODevice::WriteOnly),"Cannot log stages");
+                detail.write("frame,due_us,posted_us,painted_us,swapped_us\n");
+                for (auto& s:stages)
+                    detail.write(QString::asprintf("%d,%lld,%lld,%lld,%lld\n",s.n,(long long)s.due,
+                                 (long long)s.posted,(long long)s.painted,(long long)s.swapped).toLatin1());
+                require(detail.flush(),"Cannot write stages");
+                printf("policy=%s max_tick_gap_ms=%.3f\n",policy.c_str(),tickGap);
                 finished=true;
                 app.quit();
             }
@@ -202,7 +244,7 @@ int main(int argc,char** argv) try {
     });
     QTimer::singleShot(550,&app,[&]{
         std::lock_guard lock(guard);
-        started=Clock::now();
+        started=tickLast=Clock::now();
         if (waveOutRestart(sound.out)) { stop("Cannot start device"); return; }
         running=true;
         tick.start(4);

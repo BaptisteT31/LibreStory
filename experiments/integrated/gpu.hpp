@@ -6,6 +6,10 @@
 #include <d3d11_4.h>
 #include <d3dcompiler.h>
 #include <array>
+#include <condition_variable>
+#include <atomic>
+#include <mutex>
+#include <thread>
 
 struct GpuImage {
     ComPtr<ID3D11Texture2D> texture;
@@ -63,6 +67,13 @@ struct VideoPlane {
         desc.Format=ten ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM;
         dx(device.gpu->CreateShaderResourceView(tex.Get(),&desc,&uv));
     }
+    void exchange(VideoPlane& o) {
+        decoder.exchange(o.decoder);
+        tex.Swap(o.tex);
+        y.Swap(o.y);
+        uv.Swap(o.uv);
+        std::swap(fmt,o.fmt);
+    }
     void read(Device& device,int n) {
         if (n==decoder.last) return;
         auto* frame=decoder.at(n);
@@ -81,10 +92,109 @@ struct VideoPlane {
     }
 };
 
+// A second open stream positions itself at the next known discontinuity while
+// the active one keeps playing. Decoding is spread out so that a long preroll
+// does not occupy the video engine and the shared context in one burst.
+struct Standby {
+    Device& d;
+    VideoPlane plane;
+    std::mutex guard;
+    std::condition_variable_any wake;
+    int want=-1,ready=-1;           // guarded
+    std::atomic<int> target{-1};
+    std::atomic<bool> urgent{false};
+    int used=0,late=0,failed=0;
+    std::jthread worker;            // last member, so it stops first
+    Standby(Device& device,bool ten,bool skip) : d(device) {
+        plane.open(d,ten);
+        plane.decoder.skipDisposable=skip;
+        worker=std::jthread([this](std::stop_token stop){ run(stop); });
+    }
+    void run(std::stop_token stop) {
+        for (;;) {
+            int n;
+            {
+                std::unique_lock lock(guard);
+                if (!wake.wait(lock,stop,[&]{return want>=0 && want!=ready;})) return;
+                n=want;
+                ready=-1;
+            }
+            plane.decoder.cancelled=[&]{
+                if (stop.stop_requested() || target.load()!=n) return true;
+                if (!urgent.load()) std::this_thread::sleep_for(std::chrono::milliseconds(3));
+                return false;
+            };
+            bool ok=false;
+            try { plane.read(d,n); ok=true; }
+            catch (const SeekError& e) { if (e.kind!=SeekError::Cancelled) ++failed; }
+            catch (const std::exception&) { ++failed; }
+            std::lock_guard lock(guard);
+            // After a failure the active stream performs a normal seek.
+            if (ok) ready=n;
+            else if (want==n) want=-1;
+            wake.notify_all();
+        }
+    }
+    void prepare(int n) {
+        std::lock_guard lock(guard);
+        if (want==n) return;
+        want=n;
+        urgent=false;
+        target=n;
+        wake.notify_all();
+    }
+    // Take over the prepared stream if it holds this exact picture.
+    bool adopt(VideoPlane& active,int n) {
+        std::unique_lock lock(guard);
+        if (want!=n) return false;
+        if (ready!=n) {
+            ++late;
+            urgent=true;
+            wake.wait(lock,[&]{return ready==n || want!=n;});
+            if (ready!=n) return false;
+        }
+        active.exchange(plane);
+        want=ready=-1;
+        target=-1;
+        ++used;
+        return true;
+    }
+};
+
 struct GpuEngine {
     Device& d;
     int width;
     VideoPlane a,b,c;
+    std::unique_ptr<Standby> nextA,nextB,nextC;
+    void enableStandby(bool skip) {
+        nextA=std::make_unique<Standby>(d,true,skip);
+        nextB=std::make_unique<Standby>(d,false,skip);
+        nextC=std::make_unique<Standby>(d,true,skip);
+    }
+    void read(VideoPlane& active,Standby* spare,int n) {
+        bool jump=n!=active.decoder.last && n!=active.decoder.last+1;
+        if (jump && spare && spare->adopt(active,n)) return;
+        active.read(d,n);
+    }
+    // Find the first discontinuity of each layer in the next 45 frames.
+    void lookAhead(int n,const Plan& plan,bool third) {
+        if (!nextA) return;
+        auto find=[&](auto source,Standby& spare,auto usable) {
+            // Cached positions never touch the stream, so look past them.
+            int previous=usable(n) ? source(n) : -2;
+            for (int k=1;k<=45;++k) {
+                int at=(n+k)%length;
+                if (!usable(at)) { previous=-2; continue; }
+                int next=source(at);
+                if (next>=0 && next!=previous+1 && next!=previous) { spare.prepare(next); return; }
+                previous=next;
+            }
+        };
+        find([&](int i){return plan.source(i);},*nextA,[](int){return true;});
+        find([&](int i){return plan.source(i);},*nextB,[](int){return true;});
+        if (third && !tileMode && n>=0)
+            find([&](int i){return overlayIndex(i);},*nextC,[&](int i){return !(prepared && i>=180 && i<195);});
+    }
     ReverseWindow<Surface> reverse;
     SurfacePool small,output;
     ComPtr<ID3D11ComputeShader> mix,reduce;
@@ -160,7 +270,7 @@ struct GpuEngine {
     bool tileMode=false;
     size_t tileCount=0;
     Surface tile(int source) {
-        c.read(d,source);
+        read(c,nextC.get(),source);
         auto image=small.take(d,width/4,tileMode ? tileCount : 16);
         Shot geometry{UINT(width),UINT(width*9/16),0,0,0,0,{}};
         dispatch(reduce.Get(),geometry,image,{c.y.Get(),c.uv.Get(),nullptr,nullptr,nullptr,nullptr});
@@ -193,8 +303,8 @@ struct GpuEngine {
         UINT flags=(plan.scene(n)%2==0 ? 1u:0u)|(plan.pip ? 2u:0u)|(plan.grade ? 4u:0u);
         Shot shot{UINT(width),UINT(width*9/16),float(plan.weight(n)),flags,
                   UINT(width/32 + (n%15)*width/600),UINT(width*9/16-width*9/64-width/32),{}};
-        a.read(d,plan.source(n));
-        b.read(d,plan.source(n));
+        read(a,nextA.get(),plan.source(n));
+        read(b,nextB.get(),plan.source(n));
         Surface thumb;
         if (third && tileMode) {
             int source=overlayIndex(n);
@@ -213,6 +323,7 @@ struct GpuEngine {
         dispatch(mix.Get(),shot,result,{a.y.Get(),a.uv.Get(),b.y.Get(),b.uv.Get(),
                  thumb ? thumb->view.Get() : nullptr,lut.Get()});
         dx(d.gpu->GetDeviceRemovedReason());
+        lookAhead(n,plan,third);
         return result;
     }
 };

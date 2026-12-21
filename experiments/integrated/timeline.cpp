@@ -2,6 +2,7 @@
 // Edit a 10,000 clip timeline through native window messages while video decodes.
 // Messages go to this window only. The user's cursor and keyboard are untouched.
 #include "device.hpp"
+#include <QAbstractNativeEventFilter>
 #include <QGuiApplication>
 #include <QHash>
 #include <QMouseEvent>
@@ -269,18 +270,52 @@ struct Load {
     }
 };
 
+// Windows also reports the real cursor to the window. Those messages are not
+// part of the script and would be paired with the wrong injected event.
+struct OwnInput : QAbstractNativeEventFilter {
+    struct Item { UINT id; WPARAM w; LPARAM l; };
+    HWND window=nullptr;
+    std::mutex guard;
+    std::deque<Item> expected;
+    int foreign=0;
+    bool nativeEventFilter(const QByteArray& type,void* raw,qintptr* result) override {
+        if (type!="windows_generic_MSG") return false;     // the dispatcher reports each message too
+        auto* m=static_cast<MSG*>(raw);
+        bool pointer=(m->message>=WM_MOUSEFIRST && m->message<=WM_MOUSELAST) || m->message==WM_MOUSELEAVE;
+        if (!window || m->hwnd!=window || !pointer) return false;
+        std::lock_guard lock(guard);
+        if (!expected.empty()) {
+            auto& e=expected.front();
+            if (e.id==m->message && e.w==m->wParam && e.l==m->lParam) { expected.pop_front(); return false; }
+        }
+        ++foreign;
+        if (result) *result=0;
+        return true;
+    }
+};
+
 struct Message { Kind kind; UINT id; WPARAM w; QPointF at; bool resize=false; };
 
 int main(int argc,char** argv) try {
     setvbuf(stdout,nullptr,_IONBF,0);
-    require(argc==4,"Usage: timeline adapter|idle resize|fixed label");
+    require(argc==4,"Usage: timeline adapter|idle resize|fixed|cross label");
     std::string adapter=argv[1],label=argv[3];
     const bool resizing=std::string(argv[2])=="resize";
+    // Edit on one display, navigate on the other, then undo on the first.
+    const bool crossing=std::string(argv[2])=="cross";
     QGuiApplication app(argc,argv);
     QQuickWindow view;
     view.setFlags(Qt::Window|Qt::WindowDoesNotAcceptFocus);
     view.setTitle("LibreStory  |  Timeline input trial");
     view.resize(1280,420);
+    auto screens=app.screens();
+    for (auto* s:screens) printf("screen %dx%d dpr=%.2f refresh=%.1f\n",s->size().width(),s->size().height(),s->devicePixelRatio(),s->refreshRate());
+    require(!crossing || screens.size()>1,"A second display is required");
+    auto place=[&](int i) {
+        auto area=screens[i]->availableGeometry();
+        view.setPosition(area.x()+40,area.y()+60);
+    };
+    place(0);
     Timeline timeline(view.contentItem());
     timeline.setSize(QSizeF(view.size()));
     QObject::connect(&view,&QQuickWindow::widthChanged,&view,[&](int w){ timeline.setWidth(w); timeline.update(); });
@@ -342,6 +377,8 @@ int main(int argc,char** argv) try {
 
     Load load;
     if (adapter!="idle") load.start(adapter.c_str());
+    OwnInput own;
+    app.installNativeEventFilter(&own);
     int status=1;
     uint64_t middle=0;
     std::jthread injector;
@@ -349,14 +386,21 @@ int main(int argc,char** argv) try {
     QTimer::singleShot(1500,&app,[&]{
         auto window=HWND(view.winId());
         double dpr=view.devicePixelRatio();
+        own.window=window;
         measuring=true;
-        injector=std::jthread([&,window,dpr]{
+        injector=std::jthread([&,window,dpr]() mutable {
             auto due=Clock::now();
             for (size_t i=0;i<script.size();++i) {
                 auto& m=script[i];
                 if (i==800 || i==undoFrom) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(300));
                     if (i==800) QMetaObject::invokeMethod(&app,[&]{ middle=timeline.edit.digest(); },Qt::BlockingQueuedConnection);
+                    if (crossing) {
+                        QMetaObject::invokeMethod(&app,[&]{ place(i==800 ? 1:0); },Qt::BlockingQueuedConnection);
+                        std::this_thread::sleep_for(std::chrono::milliseconds(700));
+                        QMetaObject::invokeMethod(&app,[&]{ dpr=view.devicePixelRatio(); },Qt::BlockingQueuedConnection);
+                        printf("moved dpr=%.2f\n",dpr);
+                    }
                     due=Clock::now();
                 }
                 if (m.resize && i%4==0) QMetaObject::invokeMethod(&view,[&,i]{ view.setWidth(1280-int(i/4%12)*20); });
@@ -365,6 +409,10 @@ int main(int argc,char** argv) try {
                 {
                     std::lock_guard lock(timeline.guard);
                     timeline.sent.push_back({m.kind,Clock::now()});
+                }
+                {
+                    std::lock_guard lock(own.guard);
+                    own.expected.push_back({m.id,m.w,MAKELPARAM(p.x,p.y)});
                 }
                 PostMessageW(window,m.id,m.w,MAKELPARAM(p.x,p.y));
                 due+=std::chrono::milliseconds(8);
@@ -380,6 +428,8 @@ int main(int argc,char** argv) try {
     load.threads.clear();
     QObject::disconnect(&view,nullptr,&view,nullptr);
     view.hide();
+    app.removeNativeEventFilter(&own);
+    printf("foreign_pointer_messages=%d unseen=%zu\n",own.foreign,own.expected.size());
 
     std::unique_ptr<FILE,decltype(&fclose)> log(fopen(("timeline-"+label+".csv").c_str(),"wb"),fclose);
     require(log!=nullptr,"Cannot open log");
