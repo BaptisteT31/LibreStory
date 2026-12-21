@@ -60,6 +60,7 @@ inline Digest digest(const AVFrame* frame) {
 struct SequentialMap {
     std::map<int64_t,Digest> images;
     std::vector<int64_t> times,keys;
+    std::set<int64_t> leading; // Decoded after a keyframe but presented before it.
     AVRational base{};
     explicit SequentialMap(const char* path) {
         AVFormatContext* raw=nullptr;
@@ -88,6 +89,7 @@ struct SequentialMap {
                 check(status);
                 bool video=packet->stream_index==stream;
                 if (video && packet->flags&AV_PKT_FLAG_KEY) keys.push_back(packet->pts);
+                else if (video && !keys.empty() && packet->pts<keys.back()) leading.insert(packet->pts);
                 if (video) check(avcodec_send_packet(codec.get(),packet.get()));
                 av_packet_unref(packet.get());
                 if (!video) continue;

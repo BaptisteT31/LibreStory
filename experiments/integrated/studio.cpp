@@ -50,6 +50,14 @@ class Studio : public QObject {
     std::mutex guard;
     std::condition_variable_any wake;
     std::optional<Job> pending;
+    // Read by the worker while it decodes. The GUI thread owns the writes.
+    std::atomic<int> live{0};
+    std::atomic<int64_t> bumped{0};
+    std::vector<double> stopMs;
+    void bump() {
+        bumped.store(Clock::now().time_since_epoch().count());
+        live.store(++generation);
+    }
     std::jthread worker;
     std::set<int> presented;
     std::vector<double> lag;
@@ -105,6 +113,12 @@ class Studio : public QObject {
             three=std::make_unique<Stress>(mode.substr(6));
             three->cache=true;
         } else cpu=std::make_unique<Engine>(mode);
+        std::atomic<int> current{0};
+        auto superseded=[&]{ return stop.stop_requested() || live.load()!=current.load(); };
+        auto watch=[&](Decoder& d){ d.cancelled=superseded; };
+        if (gpu) { watch(gpu->a.decoder); watch(gpu->b.decoder); watch(gpu->c.decoder); }
+        if (three) { watch(three->engine.a.decoder); watch(three->engine.b.decoder); watch(three->angle.decoder); }
+        if (cpu) { watch(cpu->a.decoder); watch(cpu->b.decoder); }
         while (!stop.stop_requested()) {
             std::unique_lock lock(guard);
             if (!wake.wait(lock,stop,[this]{ return pending.has_value(); })) return;
@@ -114,11 +128,20 @@ class Studio : public QObject {
             auto t=Clock::now();
             Ready image{job.n,{},{},0};
             int n=job.n%length;
+            current=job.generation;
+            try {
             if (gpu) image.surface=gpu->render(n,job.plan,job.third);
             else if (three) {
                 three->edit=job.plan;
                 image.pixels=job.third ? three->render(n) : three->engine.render(n,job.plan);
             } else image.pixels=cpu->render(n,job.plan);
+            } catch (const SeekError& e) {
+                // The bump that cancelled this job also requests its successor.
+                if (e.kind!=SeekError::Cancelled) throw;
+                std::lock_guard held(guard);
+                stopMs.push_back(ms(Clock::time_point(Clock::duration(bumped.load()))));
+                continue;
+            }
             image.cost=ms(t);
             QMetaObject::invokeMethod(this,[this,image,job] {
                 if (job.generation!=generation) { ++stale; return; }
@@ -183,6 +206,8 @@ class Studio : public QObject {
             stage=4;
             pause();
             require(swaps.flush(),"Cannot flush swaps");
+            { std::lock_guard held(guard);
+              printf("stopped_decodes=%zu stop_ms_p95=%.3f max=%.3f\n",stopMs.size(),percentile(stopMs,.95),percentile(stopMs,1.)); }
             printf("mode=%s ahead=%d expected=%d distinct_swaps=%zu lag_ms_p50=%.3f p95=%.3f cancelled=%d discarded=%d accepted=%d privateMiB=%zu backend=%d\n",
                    mode.c_str(),ahead,duration*30,presented.size(),percentile(lag,.5),percentile(lag,.95),
                    replaced,stale,accepted,privateMB(),int(view.rendererInterface()->graphicsApi()));
@@ -213,7 +238,7 @@ class Studio : public QObject {
         timer.stop();
         sound.stop();
         ready.clear();
-        generation++;
+        bump();
         wanted=-1;
         emit changed();
     }
@@ -303,7 +328,7 @@ public:
         if (!error.isEmpty()) return;
         if (seeking) { playAfterSeek=!playAfterSeek; return; }
         playAfterSeek=false;
-        ++generation;
+        bump();
         origin=cursor;
         playRequest=Clock::now();
         playing=true;
