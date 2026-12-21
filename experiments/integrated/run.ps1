@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 param([string]$Qt = "C:\Qt\6.8.1\mingw_64",
       [string]$Compiler = "C:\Qt\Tools\mingw1310_64\bin",
-      [ValidateSet('studio','transfer','sync','playback','stress','live','reverse','gpu','seekproof','timeline','engines')][string]$Target = 'studio',
+      [ValidateSet('studio','transfer','sync','playback','stress','live','reverse','gpu','seekproof','timeline','engines','tileproof')][string]$Target = 'studio',
       [string[]]$Options = @())
 $ErrorActionPreference = 'Stop'
 Push-Location "$PSScriptRoot\..\..\build\integrated"
