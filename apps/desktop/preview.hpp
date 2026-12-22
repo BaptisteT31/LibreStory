@@ -2,8 +2,10 @@
 #pragma once
 #include <QImage>
 #include <QQuickItem>
+#include <atomic>
 #include <condition_variable>
 #include <list>
+#include <map>
 #include <mutex>
 #include <tuple>
 
@@ -73,14 +75,18 @@ private:
         QSize size;
         std::stop_token stop;
     };
-    // One for each track, because two tracks can use different times of one file.
     struct Source {
-        TrackId track;
         std::filesystem::path file;
         int stream;
         RemoteVideo reader;
         std::uint64_t number; // tells apart two openings of one file
         std::size_t last = 0; // picture of the previous request
+    };
+    // One for each track: tracks decode at the same time, and two of them can use
+    // different times of one file.
+    struct Lane {
+        MediaProcess media{mediaServices()};
+        std::list<Source> sources; // most recent first
     };
     using Shared = std::shared_ptr<const Image>;
     using Key = std::tuple<std::uint64_t, std::size_t, int, int>; // opening, picture, box
@@ -91,7 +97,8 @@ private:
     Targets targets(const Sequence&, const Plan&, std::int64_t frame, QSize size) const;
     // The layers that can be seen, top to bottom, and why others are missing.
     std::pair<std::vector<std::pair<Shared, Placement>>, QString> visible(const Targets&, QSize, std::stop_token);
-    std::pair<Shared, QString> decode(const Target&, std::stop_token);
+    // Runs on several threads, each with its own lane.
+    std::pair<Shared, QString> decode(Lane&, const Target&, std::stop_token);
     bool superseded();
 
     Editor* editor_ = nullptr;
@@ -110,11 +117,10 @@ private:
     std::condition_variable_any wake_;
     std::optional<Job> waiting_;
     bool release_ = false; // close all files, so that the folder of a closed project can move
-    // Worker only, most recent first.
-    MediaProcess media_;
-    std::list<Source> sources_;
-    std::size_t room_ = 0; // files that stay open
-    std::uint64_t openings_ = 0;
+    // Worker only.
+    std::map<TrackId, Lane> lanes_;
+    std::map<std::tuple<std::filesystem::path, int, int, int>, QSize> sizes_; // of a picture, by file, stream and box
+    std::atomic<std::uint64_t> openings_ = 0;
     LeaseCache<Key, Shared> images_{cacheBytes};
     std::jthread worker_;       // last, so that it starts after the rest
 };

@@ -532,6 +532,26 @@ int main(int argc, char** argv) {
         CHECK(timeline->placement().isEmpty() && editor.undo());
     }
 
+    // A decoder that stops takes down one track. The other one stays visible.
+    {
+        Sequence empty;
+        empty.rate = Rational(30000, 1001);
+        empty.width = fixtureWidth;
+        empty.height = fixtureHeight;
+        Session broken = *Session::restore(empty, 1, 1);
+        const Rational length(90 * 1001, 30000);
+        const AssetId film = *broken.addAsset({Rational{0}, length, file("picture.mkv").generic_string(), 0});
+        const AssetId bad = *broken.addAsset({Rational{0}, length, file("crash.mkv").generic_string(), 0});
+        const TrackId lower = broken.addTrack(TrackKind::Video), upper = broken.addTrack(TrackKind::Video);
+        CHECK(broken.apply(broken.revision(), std::vector<InsertClip>{{lower, {{}, {}, film, {0, 40}, Rational{0}, Rational{1}, false}},
+                                                                      {upper, {{}, {}, bad, {10, 40}, Rational{0}, Rational{1}, false}}}));
+        CHECK(place.mkdir(QStringLiteral("broken")) && ProjectStore::create(files, file("broken"), broken));
+        CHECK(editor.openProject(url("broken")));
+        CHECK(goTo(5) == 5 && preview->message().isEmpty());
+        for (const int frame : {12, 13, 30}) CHECK(goTo(frame) == frame && preview->message().contains(QStringLiteral("decoder stop")));
+        CHECK(goTo(6) == 6 && preview->message().isEmpty());
+    }
+
     // 10,000 clips: the whole edit in view, then one screen of it.
     Session large = *Session::create({25}, 48000);
     const AssetId asset = *large.addAsset({Rational{0}, Rational{10}});

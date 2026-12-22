@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -226,6 +227,24 @@ void images(const fs::path& folder) {
     CHECK(stretched && stretched->width == 640 && stretched->height == 176);
 }
 
+// A thread that converted a picture has to be able to end.
+void threadsEndAfterConverting(const fs::path& path) {
+    auto reader = std::move(VideoReader::open(path, 0)).value();
+    const auto picture = *reader.read(0);
+    std::atomic<bool> ended = false;
+    std::thread watched([&] {
+        std::thread([&] { CHECK(toImage(picture, reader.info(), 100, 100)); }).join();
+        ended = true;
+    });
+    for (int i = 0; i < 2000 && !ended; ++i) std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    if (!ended) {
+        std::fprintf(stderr, "A thread that converted a picture never ended\n");
+        std::fflush(stderr);
+        __builtin_trap(); // a normal exit would wait as well
+    }
+    watched.join();
+}
+
 void refusals(const fs::path& folder, const fs::path& good) {
     CHECK(probe(folder / "missing.mp4").error() == Error::NotFound);
     CHECK(probe(folder).error() == Error::NotFound);
@@ -362,6 +381,7 @@ int main(int argc, char** argv) {
     missingPictures(folder);
     describesStreams(folder);
     images(folder);
+    threadsEndAfterConverting(folder / "long.mp4");
     exact(folder / "lossless.mkv", 240, 0, {true}); // no GPU decodes FFV1, so the CPU does
     exact(folder / "long.mp4", 240, 0, {true, 99}); // no such adapter
     refusals(folder, folder / "long.mp4");
