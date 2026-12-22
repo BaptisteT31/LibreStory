@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include <algorithm>
+#include <cstring>
+#include <thread>
+
+#include "engine/media/ffmpeg.hpp"
+#include "engine/media/media.hpp"
+
+namespace librestory {
+
+using namespace media;
+
+namespace {
+
+struct Size {
+    int width;
+    int height;
+};
+
+// Largest size with the display aspect that fits, for a picture before rotation.
+Size fit(const Picture& picture, const StreamInfo& stream, Size box) {
+    if (stream.rotation % 180) std::swap(box.width, box.height);
+    // Wide pixels are stretched, tall ones squeezed, so no line is ever lost.
+    const double aspect = static_cast<double>(stream.pixelAspect.num()) / static_cast<double>(stream.pixelAspect.den());
+    const double width = picture.width * aspect, height = picture.height;
+    const double scale = std::min({1.0, box.width / width, box.height / height});
+    return {std::clamp(static_cast<int>(width * scale + 0.5), 1, box.width),
+            std::clamp(static_cast<int>(height * scale + 0.5), 1, box.height)};
+}
+
+Image rotated(Image image, int degrees) {
+    if (degrees == 0) return image;
+    const bool turned = degrees != 180;
+    Image out{turned ? image.height : image.width, turned ? image.width : image.height, {}};
+    out.pixels.resize(image.pixels.size());
+    std::size_t at = 0;
+    for (int y = 0; y < out.height; ++y)
+        for (int x = 0; x < out.width; ++x) {
+            const int fromX = degrees == 90 ? y : degrees == 180 ? image.width - 1 - x : image.width - 1 - y;
+            const int fromY = degrees == 90 ? image.height - 1 - x : degrees == 180 ? image.height - 1 - y : x;
+            out.pixels[at++] = image.pixels[static_cast<std::size_t>(fromY) * static_cast<std::size_t>(image.width) +
+                                            static_cast<std::size_t>(fromX)];
+        }
+    return out;
+}
+
+} // namespace
+
+Result<Image> toImage(const Picture& picture, const StreamInfo& stream, int maximumWidth, int maximumHeight) {
+    if (!picture.owner || maximumWidth <= 0 || maximumHeight <= 0) return Error::InvalidArgument;
+    const auto& frame = *static_cast<const AVFrame*>(picture.owner.get());
+    const auto format = static_cast<AVPixelFormat>(frame.format);
+    const Size size = fit(picture, stream, {maximumWidth, maximumHeight});
+    struct Free {
+        void operator()(SwsContext* context) const { sws_free_context(&context); }
+    };
+    const std::unique_ptr<SwsContext, Free> scaler(sws_alloc_context());
+    const Frame target(av_frame_alloc());
+    if (!scaler || !target) throw std::bad_alloc();
+    scaler->threads = static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
+    scaler->flags = SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT;
+    scaler->src_w = frame.width;
+    scaler->src_h = frame.height;
+    scaler->src_format = format;
+    scaler->dst_w = target->width = size.width;
+    scaler->dst_h = target->height = size.height;
+    scaler->dst_format = target->format = AV_PIX_FMT_BGRA;
+    if (sws_init_context(scaler.get(), nullptr, nullptr) < 0) return Error::UnsupportedMedia;
+    // Without a declared matrix, HD is BT.709 and smaller pictures are BT.601.
+    const int matrix = frame.colorspace != AVCOL_SPC_UNSPECIFIED ? frame.colorspace
+                       : frame.height >= 720                     ? AVCOL_SPC_BT709
+                                                                 : AVCOL_SPC_SMPTE170M;
+    // Pictures that are already RGB have no matrix, and refuse one.
+    (void)sws_setColorspaceDetails(scaler.get(), sws_getCoefficients(matrix), frame.color_range == AVCOL_RANGE_JPEG,
+                                   sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
+    if (sws_scale_frame(scaler.get(), target.get(), &frame) < 0) return Error::DecodeFailed;
+    Image image{size.width, size.height, {}};
+    const auto width = static_cast<std::size_t>(size.width);
+    image.pixels.resize(width * static_cast<std::size_t>(size.height));
+    for (int y = 0; y < size.height; ++y)
+        std::memcpy(image.pixels.data() + static_cast<std::size_t>(y) * width,
+                    target->data[0] + static_cast<std::ptrdiff_t>(y) * target->linesize[0], width * 4);
+    return rotated(std::move(image), stream.rotation);
+}
+
+} // namespace librestory

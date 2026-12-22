@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <thread>
 
 #include "engine/media/ffmpeg.hpp"
 
@@ -22,7 +23,8 @@ int rotation(const AVCodecParameters& parameters) {
     return ((static_cast<int>(std::lround(angle / 90)) % 4 + 4) % 4) * 90;
 }
 
-StreamInfo describe(const AVStream& stream) {
+StreamInfo describe(AVFormatContext& file, int index) {
+    AVStream& stream = *file.streams[index];
     const AVCodecParameters& parameters = *stream.codecpar;
     StreamInfo info;
     info.index = stream.index;
@@ -33,6 +35,7 @@ StreamInfo describe(const AVStream& stream) {
         info.kind = StreamKind::Video;
         info.width = parameters.width;
         info.height = parameters.height;
+        info.frameRate = rational(av_guess_frame_rate(&file, &stream, nullptr), Rational{0});
         info.pixelAspect = rational(stream.sample_aspect_ratio.num ? stream.sample_aspect_ratio
                                                                    : parameters.sample_aspect_ratio,
                                     Rational{1});
@@ -59,9 +62,35 @@ Result<MediaInfo> probe(const std::filesystem::path& path, std::stop_token stop,
         const Format file = openFile(path, guard);
         MediaInfo info;
         info.container = text(file->iformat->name);
-        for (unsigned i = 0; i < file->nb_streams; ++i) info.streams.push_back(describe(*file->streams[i]));
+        for (unsigned i = 0; i < file->nb_streams; ++i) info.streams.push_back(describe(*file, static_cast<int>(i)));
         return info;
     });
+}
+
+Result<MediaSource> inspect(const std::filesystem::path& path, std::stop_token stop, const ReadLimits& limits) {
+    const auto info = probe(path, stop, limits);
+    if (!info) return info.error();
+    MediaSource source;
+    for (const auto& stream : info->streams) {
+        if (stream.kind == StreamKind::Other) continue;
+        const bool picture = stream.kind == StreamKind::Video;
+        if (!stream.decodable || (picture ? source.video : source.audio)) {
+            ++source.skippedStreams;
+            continue;
+        }
+        if (picture) {
+            const auto reader = VideoReader::open(path, stream.index, stop, limits);
+            if (!reader) return reader.error();
+            source.video = {stream.index, reader->start(), reader->end()};
+            source.frameRate = stream.frameRate;
+        } else {
+            const auto reader = AudioReader::open(path, stream.index, stop, limits);
+            if (!reader) return reader.error();
+            source.audio = {stream.index, Rational{reader->start(), reader->rate()}, Rational{reader->end(), reader->rate()}};
+        }
+    }
+    if (!source.video && !source.audio) return Error::UnsupportedMedia;
+    return source;
 }
 
 struct VideoReader::State {
@@ -79,6 +108,7 @@ struct VideoReader::State {
     Packet packet{av_packet_alloc()};
     Frame frame{av_frame_alloc()};
     int stream = 0;
+    StreamInfo info;
     Rational timeBase;
     std::vector<std::int64_t> times; // presentation order
     std::vector<Key> keys;           // presentation order
@@ -125,6 +155,9 @@ struct VideoReader::State {
         if (times.empty() || keys.empty()) throw Failed{Error::UnsupportedMedia};
         std::sort(times.begin(), times.end());
         std::sort(keys.begin(), keys.end(), [](const Key& a, const Key& b) { return a.pts < b.pts; });
+        // Matroska may not say how long the last picture lasts. Assume the same as
+        // the one before.
+        if (duration <= 0 && times.size() > 1) duration = checkedSub(times.back(), times[times.size() - 2]);
         end = checkedAdd(times.back(), std::max<std::int64_t>(1, duration));
         const auto made = FrameTimes::make(times, end);
         if (!made) throw Failed{Error::UnsupportedMedia}; // two pictures at one time
@@ -236,7 +269,8 @@ Result<VideoReader> VideoReader::open(const std::filesystem::path& path, int str
         for (unsigned i = 0; i < state->file->nb_streams; ++i)
             if (static_cast<int>(i) != stream) state->file->streams[i]->discard = AVDISCARD_ALL;
         const AVStream& source = *state->file->streams[stream];
-        if (describe(source).kind != StreamKind::Video) throw Failed{Error::InvalidArgument};
+        state->info = describe(*state->file, stream);
+        if (state->info.kind != StreamKind::Video) throw Failed{Error::InvalidArgument};
         const AVCodec* decoder = avcodec_find_decoder(source.codecpar->codec_id);
         if (!decoder) throw Failed{Error::UnsupportedMedia};
         state->stream = stream;
@@ -245,7 +279,8 @@ Result<VideoReader> VideoReader::open(const std::filesystem::path& path, int str
         if (!state->codec) throw std::bad_alloc();
         state->codec->max_pixels = limits.pixels;
         state->codec->pkt_timebase = source.time_base;
-        state->codec->thread_count = 0; // one per core
+        // Each frame thread delays the first picture after a jump by one more picture.
+        state->codec->thread_count = static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
         if (avcodec_parameters_to_context(state->codec.get(), source.codecpar) < 0 ||
             avcodec_open2(state->codec.get(), decoder, nullptr) < 0)
             throw Failed{Error::UnsupportedMedia};
@@ -254,6 +289,7 @@ Result<VideoReader> VideoReader::open(const std::filesystem::path& path, int str
     });
 }
 
+const StreamInfo& VideoReader::info() const { return state_->info; }
 std::size_t VideoReader::size() const { return state_->times.size(); }
 Rational VideoReader::start() const { return Rational{state_->times.front()} * state_->timeBase; }
 Rational VideoReader::end() const { return Rational{state_->end} * state_->timeBase; }

@@ -11,7 +11,7 @@ if(NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     message(FATAL_ERROR "LibreStory needs GCC 13 or Clang 17, or newer")
 endif()
 
-option(LIBRESTORY_DESKTOP "Build the desktop editor. Needs Qt 6.8" OFF)
+option(LIBRESTORY_DESKTOP "Build the desktop editor. Needs Qt 6.8 and the media engine" OFF)
 
 add_library(librestory_options INTERFACE)
 target_include_directories(librestory_options INTERFACE ${CMAKE_SOURCE_DIR})
@@ -28,6 +28,9 @@ add_subdirectory(core)
 add_subdirectory(platform)
 
 option(LIBRESTORY_MEDIA "Build the media engine. Needs scripts/build_ffmpeg.sh first" OFF)
+if(LIBRESTORY_DESKTOP)
+    set(LIBRESTORY_MEDIA ON) # the window imports and shows media
+endif()
 if(LIBRESTORY_MEDIA)
     add_subdirectory(engine)
 endif()

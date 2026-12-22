@@ -2,6 +2,7 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 
+#include "apps/desktop/preview.hpp"
 #include "apps/desktop/timeline.hpp"
 #include "platform/windows/files.hpp"
 
@@ -10,6 +11,7 @@ int main(int argc, char** argv) {
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationName(QStringLiteral("LibreStory"));
     qmlRegisterType<Timeline>("LibreStory", 1, 0, "Timeline");
+    qmlRegisterType<Preview>("LibreStory", 1, 0, "Preview");
     qmlRegisterUncreatableType<Editor>("LibreStory", 1, 0, "Editor", QStringLiteral("Created by the application"));
 
     Editor editor(std::make_shared<WindowsFiles>());

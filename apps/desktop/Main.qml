@@ -8,9 +8,9 @@ import LibreStory
 ApplicationWindow {
     id: window
     width: 1100
-    height: 420
+    height: 680
     minimumWidth: 780
-    minimumHeight: 320
+    minimumHeight: 420
     visible: true
     title: "LibreStory"
     color: "#15191e"
@@ -21,11 +21,33 @@ ApplicationWindow {
 
     required property Editor editor
 
+    component Tool: Button { implicitWidth: contentItem.implicitWidth + 28 }
+
     Shortcut { sequences: [StandardKey.Undo]; onActivated: window.editor.undo() }
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; onActivated: window.editor.redo() }
     Shortcut { sequences: [StandardKey.Save]; onActivated: window.editor.save() }
     Shortcut { sequences: [StandardKey.Open]; onActivated: openFolder.open() }
 
+    Shortcut { sequence: "Ctrl+I"; enabled: importFiles.allowed; onActivated: importFiles.open() }
+
+    Connections {
+        target: window.editor
+        function onImported(frame) { timeline.goTo(frame); }
+    }
+
+    FileDialog {
+        id: importFiles
+        readonly property bool allowed: window.editor.open && !window.editor.readOnly && !window.editor.importing
+        title: qsTr("Import media")
+        fileMode: FileDialog.OpenFiles
+        nameFilters: [qsTr("Media files") + " (*.mp4 *.mov *.m4v *.mkv *.webm *.avi *.ts *.mts *.m2ts *.wav *.mp3 *.m4a *.aac *.flac *.ogg *.opus)", qsTr("All files") + " (*)"]
+        onAccepted: window.editor.importMedia(selectedFiles)
+    }
+    FolderDialog {
+        id: newFolder
+        title: qsTr("Choose an empty folder for the new project")
+        onAccepted: window.editor.createProject(selectedFolder)
+    }
     FolderDialog {
         id: openFolder
         title: qsTr("Open a project folder")
@@ -41,12 +63,18 @@ ApplicationWindow {
         background: Rectangle { color: "#1b2027" }
         RowLayout {
             anchors { fill: parent; leftMargin: 8; rightMargin: 12 }
-            Button { text: qsTr("Open…"); onClicked: openFolder.open() }
-            Button { text: qsTr("New sample…"); onClicked: sampleFolder.open() }
+            Tool { text: qsTr("New…"); onClicked: newFolder.open() }
+            Tool { text: qsTr("Open…"); onClicked: openFolder.open() }
+            Tool { text: qsTr("Sample…"); onClicked: sampleFolder.open() }
+            Tool {
+                text: window.editor.importing ? qsTr("Stop import") : qsTr("Import…")
+                enabled: window.editor.importing || importFiles.allowed
+                onClicked: window.editor.importing ? window.editor.cancelImport() : importFiles.open()
+            }
             ToolSeparator {}
-            Button { text: qsTr("Undo"); enabled: window.editor.canUndo; onClicked: window.editor.undo() }
-            Button { text: qsTr("Redo"); enabled: window.editor.canRedo; onClicked: window.editor.redo() }
-            Button {
+            Tool { text: qsTr("Undo"); enabled: window.editor.canUndo; onClicked: window.editor.undo() }
+            Tool { text: qsTr("Redo"); enabled: window.editor.canRedo; onClicked: window.editor.redo() }
+            Tool {
                 text: qsTr("Split")
                 enabled: window.editor.open && !window.editor.readOnly
                 onClicked: timeline.splitAtPlayhead()
@@ -60,8 +88,33 @@ ApplicationWindow {
         }
     }
 
+    Rectangle {
+        anchors { left: parent.left; right: parent.right; top: parent.top; bottom: editing.top }
+        visible: window.editor.open
+        color: "#000000"
+        Preview {
+            id: preview
+            anchors.fill: parent
+            editor: window.editor
+            frame: timeline.playhead
+            Accessible.role: Accessible.Graphic
+            Accessible.name: qsTr("Picture at the playhead")
+        }
+        Label {
+            anchors.centerIn: parent
+            width: parent.width - 32
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            text: preview.message
+            color: "#aebacd"
+        }
+    }
+
     RowLayout {
-        anchors.fill: parent
+        id: editing
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        // Room for every track, up to 60 % of the window.
+        height: Math.min(parent.height * 0.6, Math.max(172, 40 + timeline.trackNames.length * timeline.rowHeight))
         spacing: 0
         visible: window.editor.open
         Column {
@@ -127,8 +180,15 @@ ApplicationWindow {
         anchors.centerIn: parent
         visible: !window.editor.open
         horizontalAlignment: Text.AlignHCenter
-        text: qsTr("Open a project, or create a sample to try the timeline.\nMedia import and playback do not exist yet.")
+        text: qsTr("Create or open a project, then import media or drop files here.\nPlayback does not exist yet.")
         color: "#aebacd"
+    }
+
+    DropArea {
+        anchors.fill: parent
+        enabled: importFiles.allowed
+        onEntered: drag => { drag.accepted = drag.hasUrls; }
+        onDropped: drop => window.editor.importMedia(drop.urls)
     }
 
     footer: Label {

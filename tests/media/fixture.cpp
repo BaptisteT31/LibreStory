@@ -19,12 +19,13 @@ extern "C" {
 namespace {
 
 // Two rows of eight blocks of 32 by 32 pixels, starting at (32, 32).
-void draw(AVFrame& frame, int value) {
+void draw(AVFrame& frame, int value, const Fixture& fixture) {
     for (int y = 0; y < frame.height; ++y)
         std::memset(frame.data[0] + y * frame.linesize[0], 128, static_cast<std::size_t>(frame.width));
     for (int plane : {1, 2})
         for (int y = 0; y < frame.height / 2; ++y)
-            std::memset(frame.data[plane] + y * frame.linesize[plane], 128, static_cast<std::size_t>(frame.width / 2));
+            std::memset(frame.data[plane] + y * frame.linesize[plane], plane == 1 ? fixture.blue : fixture.red,
+                        static_cast<std::size_t>(frame.width / 2));
     for (int bit = 0; bit < 16; ++bit)
         for (int y = 0; y < 32; ++y)
             std::memset(frame.data[0] + (32 + bit / 8 * 64 + y) * frame.linesize[0] + 32 + bit % 8 * 32,
@@ -56,6 +57,9 @@ void write(const std::filesystem::path& path, const Fixture& fixture) {
     codec->pix_fmt = AV_PIX_FMT_YUV420P;
     codec->time_base = {1, fixture.timeBase};
     codec->framerate = {30, 1};
+    codec->colorspace = static_cast<AVColorSpace>(fixture.matrix);
+    codec->color_range = fixture.fullRange ? AVCOL_RANGE_JPEG : AVCOL_RANGE_UNSPECIFIED;
+    codec->sample_aspect_ratio = {fixture.pixelWidth, 1};
     codec->gop_size = fixture.gop;
     codec->max_b_frames = fixture.bFrames;
     codec->bit_rate = 2'000'000;
@@ -79,10 +83,12 @@ void write(const std::filesystem::path& path, const Fixture& fixture) {
         const bool more = i < fixture.times.size();
         if (more) {
             frame->format = codec->pix_fmt;
+            frame->colorspace = codec->colorspace;
+            frame->color_range = codec->color_range;
             frame->width = codec->width;
             frame->height = codec->height;
             CHECK(av_frame_get_buffer(frame, 0) >= 0);
-            draw(*frame, static_cast<int>(i));
+            draw(*frame, static_cast<int>(i), fixture);
             frame->pts = fixture.times[i];
         }
         CHECK(avcodec_send_frame(codec, more ? frame : nullptr) >= 0);
@@ -178,4 +184,35 @@ void write(const std::filesystem::path& path, const AudioFixture& fixture) {
     avcodec_free_context(&codec);
     avio_closep(&file->pb);
     avformat_free_context(file);
+}
+
+void mux(const std::filesystem::path& out, const std::filesystem::path& first, const std::filesystem::path& second) {
+    AVFormatContext* target = nullptr;
+    const std::string name = out.string();
+    CHECK(avformat_alloc_output_context2(&target, nullptr, nullptr, name.c_str()) >= 0);
+    AVFormatContext* sources[2] = {};
+    for (int i = 0; i < 2; ++i) {
+        CHECK(avformat_open_input(&sources[i], (i ? second : first).string().c_str(), nullptr, nullptr) >= 0);
+        CHECK(avformat_find_stream_info(sources[i], nullptr) >= 0);
+        AVStream* stream = avformat_new_stream(target, nullptr);
+        CHECK(stream && avcodec_parameters_copy(stream->codecpar, sources[i]->streams[0]->codecpar) >= 0);
+        stream->codecpar->codec_tag = 0;
+        stream->time_base = sources[i]->streams[0]->time_base;
+        stream->avg_frame_rate = sources[i]->streams[0]->avg_frame_rate;
+    }
+    CHECK(avio_open(&target->pb, name.c_str(), AVIO_FLAG_WRITE) >= 0);
+    CHECK(avformat_write_header(target, nullptr) >= 0);
+    AVPacket* packet = av_packet_alloc();
+    for (int i = 0; i < 2; ++i)
+        while (av_read_frame(sources[i], packet) >= 0) {
+            av_packet_rescale_ts(packet, sources[i]->streams[0]->time_base, target->streams[i]->time_base);
+            packet->stream_index = i;
+            packet->pos = -1;
+            CHECK(av_interleaved_write_frame(target, packet) >= 0);
+        }
+    CHECK(av_write_trailer(target) >= 0);
+    av_packet_free(&packet);
+    for (auto& source : sources) avformat_close_input(&source);
+    avio_closep(&target->pb);
+    avformat_free_context(target);
 }

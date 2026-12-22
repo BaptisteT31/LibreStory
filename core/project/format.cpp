@@ -70,16 +70,33 @@ private:
         at_ += expected.size();
         return result;
     }
-    // ponytail: no escapes, since nothing stores free text yet. Media paths will need them.
+    // Only the escapes that quoted() writes.
     std::string string() {
         expect('"');
-        const auto end = text_.find('"', at_);
-        if (end == std::string_view::npos) throw Malformed();
-        const auto content = text_.substr(at_, end - at_);
-        for (const char c : content)
-            if (c == '\\' || static_cast<unsigned char>(c) < 0x20) throw Malformed();
-        at_ = end + 1;
-        return std::string(content);
+        std::string content;
+        while (at_ < text_.size()) {
+            const char c = text_[at_++];
+            if (c == '"') return content;
+            if (static_cast<unsigned char>(c) < 0x20) throw Malformed();
+            if (c != '\\') {
+                content += c;
+                continue;
+            }
+            if (at_ == text_.size()) throw Malformed();
+            const char escaped = text_[at_++];
+            if (escaped == '"' || escaped == '\\') {
+                content += escaped;
+                continue;
+            }
+            unsigned code = 0;
+            const auto digits = text_.substr(at_, 4);
+            const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), code, 16);
+            if (escaped != 'u' || digits.size() != 4 || error != std::errc{} || end != digits.data() + 4 || code >= 0x20)
+                throw Malformed();
+            content += static_cast<char>(code);
+            at_ += 4;
+        }
+        throw Malformed();
     }
     Json number() {
         std::int64_t result = 0;
@@ -126,6 +143,22 @@ private:
     std::string_view text_;
     std::size_t at_ = 0;
 };
+
+std::string quoted(std::string_view value) {
+    std::string out = "\"";
+    for (const char c : value) {
+        const auto code = static_cast<unsigned char>(c);
+        if (code < 0x20) {
+            out += "\\u00";
+            out += static_cast<char>('0' + (code >> 4));
+            out += "0123456789abcdef"[code & 15];
+        } else {
+            if (c == '"' || c == '\\') out += '\\';
+            out += c;
+        }
+    }
+    return out + "\"";
+}
 
 std::string text(const Rational& value) {
     return "[" + std::to_string(value.num()) + "," + std::to_string(value.den()) + "]";
@@ -189,7 +222,8 @@ std::string manifest(const Session& session) {
     const char* separator = "\n";
     for (const auto& [id, asset] : sequence->assets) {
         out += separator + ("{\"id\":" + std::to_string(id.value)) + ",\"start\":" + text(asset.start) +
-               ",\"end\":" + text(asset.end) + "}";
+               ",\"end\":" + text(asset.end) + ",\"file\":" + quoted(asset.file) +
+               ",\"stream\":" + std::to_string(asset.stream) + "}";
         separator = ",\n";
     }
     out += "],\n\"tracks\":[";
@@ -222,14 +256,20 @@ Result<Session> readManifest(std::string_view data) {
         const Json json = Parser(data).document();
         const auto version = json["schema"].as<std::int64_t>();
         if (version > schema) return Error::NewerVersion;
-        if (version != schema) return Error::Damaged;
+        if (version < 1) return Error::Damaged;
         const auto hz = json["sampleRate"].as<std::int64_t>();
         if (!std::in_range<std::int32_t>(hz)) return Error::Damaged;
         Sequence sequence{json["rate"].rational(), static_cast<std::int32_t>(hz), {}, {}};
-        for (const auto& item : json["assets"].as<Json::Array>())
-            if (!sequence.assets.emplace(AssetId{item["id"].id()},
-                                         Asset{item["start"].rational(), item["end"].rational()}).second)
-                return Error::Damaged;
+        for (const auto& item : json["assets"].as<Json::Array>()) {
+            Asset asset{item["start"].rational(), item["end"].rational()};
+            if (version >= 2) {
+                asset.file = item["file"].as<std::string>();
+                const auto stream = item["stream"].as<std::int64_t>();
+                if (!std::in_range<int>(stream)) return Error::Damaged;
+                asset.stream = static_cast<int>(stream);
+            }
+            if (!sequence.assets.emplace(AssetId{item["id"].id()}, std::move(asset)).second) return Error::Damaged;
+        }
         for (const auto& item : json["tracks"].as<Json::Array>()) {
             const auto& kind = item["kind"].as<std::string>();
             if (kind != "video" && kind != "audio") return Error::Damaged;

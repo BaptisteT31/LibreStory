@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 1 · Not stable yet.** There is no release, so this format may still change without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 2 · Not stable yet.** Schema 1 projects still open, and become schema 2 when saved. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -14,6 +14,10 @@ A project is one folder. Everything in it is UTF-8 text.
 ## Manifest
 
 One JSON object with `schema`, `revision`, `nextId`, `rate`, `sampleRate`, `assets`, `tracks` and `checksum`. Numbers are integers. Exact times and rates are `[numerator, denominator]`. A clip stores its frame range in the sequence, the lowest source time it uses in seconds, its speed and its direction.
+
+An asset is one stream of one media file: its extent in seconds, `file` and `stream`, the position in that file. `file` uses forward slashes. It is relative to the project folder if the file is inside it, so the folder can move as a whole, and absolute otherwise. It is empty for a clip without media. Schema 1 had neither field.
+
+The editor does not open media from a network path in a project, because opening someone else's project must not contact a server.
 
 The checksum is CRC-64/XZ over every byte before `,\n"checksum"`. It is verified before the content is parsed. It detects accidental damage and does not protect against forgery.
 
@@ -49,5 +53,5 @@ If a write fails, the session keeps the edit and the next save writes a complete
 
 - A journal cut exactly after a complete record opens at that earlier revision without a warning. Nothing distinguishes it from a stop before the next write.
 - Undo history is not stored.
-- Media locations are not stored yet. They arrive with media import.
+- A media file that was moved or replaced is not found again or detected.
 - Tests stop the process at each step and simulate a full disk. Real power loss, network folders and synchronized folders are untested.

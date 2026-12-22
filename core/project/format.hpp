@@ -9,7 +9,7 @@
 // changes on a round trip. docs/PROJECT_FORMAT.md describes it.
 namespace librestory::format {
 
-inline constexpr std::int64_t schema = 1;
+inline constexpr std::int64_t schema = 2; // 1 had no media files
 
 // CRC-64/XZ. Detects accidental damage. It is not a protection against forgery.
 std::uint64_t checksum(std::string_view, std::uint64_t previous = 0);

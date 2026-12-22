@@ -116,8 +116,10 @@ void Timeline::setView(qreal origin, qreal zoom) {
     update();
 }
 
-void Timeline::step(qint64 frames) {
-    setPlayhead(playhead_ + frames);
+void Timeline::step(qint64 frames) { goTo(playhead_ + frames); }
+
+void Timeline::goTo(qint64 frame) {
+    setPlayhead(frame);
     const qreal x = (static_cast<qreal>(playhead_) - origin_) * zoom_;
     if (x < 0 || x > width()) setView(static_cast<qreal>(playhead_) - width() / zoom_ / 2, zoom_);
 }

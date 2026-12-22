@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "core/time/time.hpp"
@@ -25,6 +26,8 @@ using LinkId = Id<struct LinkTag>;
 struct Asset {
     Rational start;
     Rational end;
+    std::string file = {}; // UTF-8 path with forward slashes, relative to the project if inside it
+    int stream = 0;        // position in the file
     friend bool operator==(const Asset&, const Asset&) = default;
 };
 
