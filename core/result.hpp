@@ -22,6 +22,13 @@ enum class Error {
     BrokenLink,
     NothingToUndo,
     NothingToRedo,
+    AlreadyExists,
+    NotFound,
+    InUse,
+    WriteFailed,
+    Damaged,
+    NewerVersion,
+    ReadOnly,
 };
 
 constexpr std::string_view name(Error error) {
@@ -41,6 +48,13 @@ constexpr std::string_view name(Error error) {
     case Error::BrokenLink: return "broken-link";
     case Error::NothingToUndo: return "nothing-to-undo";
     case Error::NothingToRedo: return "nothing-to-redo";
+    case Error::AlreadyExists: return "already-exists";
+    case Error::NotFound: return "not-found";
+    case Error::InUse: return "in-use";
+    case Error::WriteFailed: return "write-failed";
+    case Error::Damaged: return "damaged";
+    case Error::NewerVersion: return "newer-version";
+    case Error::ReadOnly: return "read-only";
     }
     return "unknown";
 }
@@ -52,7 +66,8 @@ public:
     Result(T value) : state_(std::move(value)) {}
     Result(Error error) : state_(error) {}
     explicit operator bool() const { return state_.index() == 0; }
-    const T& value() const { return std::get<0>(state_); }
+    const T& value() const& { return std::get<0>(state_); }
+    T&& value() && { return std::get<0>(std::move(state_)); }
     const T& operator*() const { return value(); }
     const T* operator->() const { return &value(); }
     Error error() const { return std::get<1>(state_); }

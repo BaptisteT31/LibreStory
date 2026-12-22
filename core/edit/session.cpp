@@ -2,6 +2,7 @@
 #include "core/edit/session.hpp"
 
 #include <algorithm>
+#include <set>
 #include <stdexcept>
 
 namespace librestory {
@@ -173,6 +174,13 @@ std::vector<Range> dirtyRanges(const std::vector<ClipChange>& changes) {
     return merged;
 }
 
+void sortWithoutOverlap(std::vector<Clip>& clips) {
+    std::sort(clips.begin(), clips.end(),
+              [](const Clip& a, const Clip& b) { return a.frames.start < b.frames.start; });
+    for (std::size_t i = 1; i < clips.size(); ++i)
+        if (clips[i].frames.start < clips[i - 1].frames.end) throw Rejected{Error::Overlap};
+}
+
 Sequence changed(const Sequence& base, const std::vector<ClipChange>& changes) {
     Sequence next = base;
     std::size_t placed = 0;
@@ -193,11 +201,7 @@ Sequence changed(const Sequence& base, const std::vector<ClipChange>& changes) {
             validate(base, *change.after);
             track->clips.push_back(*change.after);
         }
-        std::sort(track->clips.begin(), track->clips.end(),
-                  [](const Clip& a, const Clip& b) { return a.frames.start < b.frames.start; });
-        for (std::size_t i = 1; i < track->clips.size(); ++i)
-            if (track->clips[i].frames.start < track->clips[i - 1].frames.end)
-                throw Rejected{Error::Overlap};
+        sortWithoutOverlap(track->clips);
         shared = std::move(track);
     }
     if (placed != changes.size()) throw Rejected{Error::UnknownTrack};
@@ -276,6 +280,52 @@ Result<Session> Session::create(Rational rate, std::int32_t sampleRate, std::siz
     session.maxHistory_ = maxHistory;
     session.current_ = std::make_shared<const Sequence>(Sequence{rate, sampleRate, {}, {}});
     return session;
+}
+
+Result<Session> Session::restore(Sequence sequence, std::uint64_t revision, std::uint64_t nextId,
+                                 std::size_t maxHistory) {
+    auto session = create(sequence.rate, sequence.sampleRate, maxHistory);
+    if (!session) return session.error();
+    std::set<std::uint64_t> ids;
+    const auto claim = [&](std::uint64_t id) {
+        if (id == 0 || id >= nextId || !ids.insert(id).second) throw Rejected{Error::InvalidArgument};
+    };
+    try {
+        for (const auto& [id, asset] : sequence.assets) {
+            claim(id.value);
+            if (asset.end <= asset.start) throw Rejected{Error::InvalidArgument};
+        }
+        for (auto& shared : sequence.tracks) {
+            claim(shared->id.value);
+            auto track = std::make_shared<Track>(*shared);
+            for (const auto& clip : track->clips) {
+                claim(clip.id.value);
+                if (clip.link.value >= nextId) throw Rejected{Error::InvalidArgument};
+                validate(sequence, clip);
+            }
+            sortWithoutOverlap(track->clips);
+            shared = std::move(track);
+        }
+    } catch (const Rejected& rejected) {
+        return rejected.error;
+    } catch (const std::overflow_error&) {
+        return Error::Overflow;
+    }
+    Session result = std::move(session).value();
+    result.current_ = std::make_shared<const Sequence>(std::move(sequence));
+    result.revision_ = revision;
+    result.nextId_ = nextId;
+    return result;
+}
+
+Result<ChangeSet> Session::replay(std::vector<ClipChange> changes, std::uint64_t nextId) {
+    if (nextId < nextId_ || changes.empty()) return Error::InvalidArgument;
+    for (const auto& change : changes)
+        if (change.after && (!change.after->id || change.after->id.value >= nextId || change.after->link.value >= nextId))
+            return Error::InvalidArgument;
+    undo_.clear();
+    redo_.clear();
+    return commit(std::move(changes), nextId);
 }
 
 Result<AssetId> Session::addAsset(Asset asset) {

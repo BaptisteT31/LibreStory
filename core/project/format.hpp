@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <string>
+#include <string_view>
+
+#include "core/edit/session.hpp"
+
+// Text form of a project. Integers and exact fractions only, so a value never
+// changes on a round trip. docs/PROJECT_FORMAT.md describes it.
+namespace librestory::format {
+
+inline constexpr std::int64_t schema = 1;
+
+// CRC-64/XZ. Detects accidental damage. It is not a protection against forgery.
+std::uint64_t checksum(std::string_view, std::uint64_t previous = 0);
+
+std::string manifest(const Session&);
+// Damaged, NewerVersion or the reason why the content is not a valid edit.
+Result<Session> readManifest(std::string_view);
+
+struct Record {
+    std::uint64_t revision = 0;
+    std::uint64_t nextId = 0;
+    std::vector<ClipChange> changes;
+};
+// One journal line without its checksum and newline.
+std::string record(const Record&);
+Result<Record> readRecord(std::string_view);
+
+} // namespace librestory::format
