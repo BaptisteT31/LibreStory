@@ -253,6 +253,9 @@ std::uint64_t digest(const Sequence& sequence) {
         hash.add(id.value);
         hash.add(asset.start);
         hash.add(asset.end);
+        hash.add(std::uint64_t{asset.file.size()});
+        for (const char c : asset.file) hash.add(std::uint64_t{static_cast<unsigned char>(c)});
+        hash.add(std::int64_t{asset.stream});
     }
     hash.add(std::uint64_t{sequence.tracks.size()});
     for (const auto& track : sequence.tracks) {
@@ -293,7 +296,7 @@ Result<Session> Session::restore(Sequence sequence, std::uint64_t revision, std:
     try {
         for (const auto& [id, asset] : sequence.assets) {
             claim(id.value);
-            if (asset.end <= asset.start) throw Rejected{Error::InvalidArgument};
+            if (asset.end <= asset.start || asset.stream < 0) throw Rejected{Error::InvalidArgument};
         }
         for (auto& shared : sequence.tracks) {
             claim(shared->id.value);
@@ -329,7 +332,7 @@ Result<ChangeSet> Session::replay(std::vector<ClipChange> changes, std::uint64_t
 }
 
 Result<AssetId> Session::addAsset(Asset asset) {
-    if (asset.end <= asset.start) return Error::InvalidArgument;
+    if (asset.end <= asset.start || asset.stream < 0) return Error::InvalidArgument;
     Sequence next = *current_;
     const AssetId id{nextId_++};
     next.assets.emplace(id, asset);

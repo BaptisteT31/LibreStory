@@ -240,9 +240,26 @@ void refusals() {
     CHECK(format::readManifest(sealed(body)));
     // A newer project is never replaced by its older generation.
     std::string newer = body;
-    newer.replace(newer.find("\"schema\":1"), 10, "\"schema\":2");
+    newer.replace(newer.find("\"schema\":2"), 10, "\"schema\":3");
     CHECK(real->write(path / "project.json", sealed(newer)));
     CHECK(ProjectStore::open(real, path).error() == Error::NewerVersion);
+
+    // Schema 1 had no media files.
+    std::string older = body;
+    older.replace(older.find("\"schema\":2"), 10, "\"schema\":1");
+    const std::string media = ",\"file\":\"\",\"stream\":0";
+    CHECK(older.find(media) != std::string::npos);
+    older.erase(older.find(media), media.size());
+    const auto migrated = format::readManifest(sealed(older));
+    CHECK(migrated && digest(*migrated->snapshot()) == digest(*run.session.snapshot()));
+
+    // Any text survives as a file name.
+    Session named = *Session::create({25}, 48000);
+    std::string name = "a\"b\\c/\xc3\xa9";
+    for (char c = 1; c < 0x20; ++c) name += c;
+    CHECK(named.addAsset({Rational{0}, Rational{1}, name, 3}));
+    const auto read = format::readManifest(format::manifest(named));
+    CHECK(read && read->snapshot()->assets.begin()->second.file == name && read->snapshot()->assets.begin()->second.stream == 3);
 
     // Well-formed files that describe an impossible edit are refused as well.
     const auto broken = [&](const std::string& from, const std::string& to) {
@@ -258,6 +275,9 @@ void refusals() {
     broken("\"start\":0,", "\"start\":-1,");
     broken("\"start\":50,", "\"start\":1,");
     broken("\"asset\":1", "\"asset\":2");
+    broken("\"file\":\"", "\"file\":\"\\q");
+    broken("\"file\":\"", "\"file\":\"\\u0041");
+    broken("\"stream\":0", "\"stream\":-1");
     broken("\"assets\":", "\"revision\":1,\"assets\":");
     broken("\"assets\":[", "\"assets\":" + std::string(100000, '['));
     CHECK(format::checksum("123456789") == 0x995dc9bbdf1939fa); // published CRC-64/XZ check value
