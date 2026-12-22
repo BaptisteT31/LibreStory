@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "platform/windows/sound_output.hpp"
+
+#include <windows.h>
+#include <mmsystem.h>
+#include <avrt.h>
+#include <algorithm>
+#include <array>
+
+namespace librestory {
+namespace {
+
+// ponytail: waveOut, as measured in phase 1. WASAPI when a shorter queue or the
+// choice of a device is needed.
+class WaveOut : public SoundOutput {
+public:
+    ~WaveOut() override {
+        if (!device_) return;
+        waveOutReset(device_);
+        for (auto& block : blocks_)
+            if (block.header.dwFlags & WHDR_PREPARED) waveOutUnprepareHeader(device_, &block.header, sizeof block.header);
+        waveOutClose(device_);
+    }
+
+    bool open(int rate) {
+        WAVEFORMATEX format{};
+        format.wFormatTag = WAVE_FORMAT_PCM;
+        format.nChannels = 2;
+        format.nSamplesPerSec = static_cast<DWORD>(rate);
+        format.wBitsPerSample = 16;
+        format.nBlockAlign = 4;
+        format.nAvgBytesPerSec = format.nSamplesPerSec * 4;
+        return waveOutOpen(&device_, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL) == MMSYSERR_NOERROR &&
+               waveOutPause(device_) == MMSYSERR_NOERROR;
+    }
+
+    bool write(const std::int16_t* stereo, int count) override {
+        Block& block = blocks_[next_];
+        WAVEHDR& header = block.header;
+        if (header.dwFlags & WHDR_PREPARED) {
+            if (!(header.dwFlags & WHDR_DONE)) return false;
+            waveOutUnprepareHeader(device_, &header, sizeof header);
+        }
+        count = std::min(count, blockSize);
+        std::copy_n(stereo, count * 2, block.samples.begin());
+        header = {};
+        header.lpData = reinterpret_cast<char*>(block.samples.data());
+        header.dwBufferLength = static_cast<DWORD>(count * 4);
+        // A device that was unplugged refuses. The caller notices that the clock stopped.
+        if (waveOutPrepareHeader(device_, &header, sizeof header) != MMSYSERR_NOERROR) return false;
+        if (waveOutWrite(device_, &header, sizeof header) != MMSYSERR_NOERROR) {
+            waveOutUnprepareHeader(device_, &header, sizeof header);
+            header = {};
+            return false;
+        }
+        next_ = (next_ + 1) % blocks_.size();
+        return true;
+    }
+
+    void start() override { waveOutRestart(device_); }
+
+    std::int64_t played() override {
+        MMTIME time{};
+        time.wType = TIME_SAMPLES;
+        if (waveOutGetPosition(device_, &time, sizeof time) != MMSYSERR_NOERROR) return played_;
+        // The counter has 32 bits. A driver that counts bytes wraps after hours.
+        const bool bytes = time.wType == TIME_BYTES;
+        const DWORD now = bytes ? time.u.cb : time.u.sample;
+        const auto moved = static_cast<std::int32_t>(now - last_);
+        if (moved > 0) {
+            units_ += moved;
+            last_ = now;
+        }
+        return played_ = bytes ? units_ / 4 : units_;
+    }
+
+private:
+    struct Block {
+        WAVEHDR header{};
+        std::array<std::int16_t, blockSize * 2> samples{};
+    };
+    HWAVEOUT device_ = nullptr;
+    std::array<Block, 10> blocks_{}; // about 0.2 seconds at 48 kHz
+    std::size_t next_ = 0;
+    DWORD last_ = 0;
+    std::int64_t units_ = 0;
+    std::int64_t played_ = 0;
+};
+
+} // namespace
+
+std::unique_ptr<SoundOutput> openWindowsSound(int rate) {
+    auto output = std::make_unique<WaveOut>();
+    if (!output->open(rate)) return nullptr;
+    return output;
+}
+
+PlaybackPriority::PlaybackPriority() {
+    DWORD index = 0;
+    task_ = AvSetMmThreadCharacteristicsW(L"Playback", &index);
+}
+
+PlaybackPriority::~PlaybackPriority() {
+    if (task_) AvRevertMmThreadCharacteristics(task_);
+}
+
+} // namespace librestory

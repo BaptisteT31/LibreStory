@@ -53,6 +53,13 @@ void Preview::setFrame(qint64 frame) {
     request();
 }
 
+void Preview::setPlaying(bool playing) {
+    if (playing == playing_) return;
+    playing_ = playing;
+    Q_EMIT playingChanged();
+    if (playing_) request();
+}
+
 void Preview::geometryChange(const QRectF& now, const QRectF& before) {
     QQuickItem::geometryChange(now, before);
     if (now.size() != before.size()) request();
@@ -76,15 +83,26 @@ void Preview::request() {
         wake_.notify_one();
     }
     const std::uint64_t number = ++wanted_;
-    const auto plan = Plan::compile(*sequence, {frame_, frame_ + 1});
+    const auto plan = Plan::compile(*sequence, {frame_, frame_ + 1 + (playing_ ? lookahead : 0)});
     if (!plan || (*plan)->spans().front().video.empty()) return publish(number, frame_, {}, {});
-    const Clip& clip = (*plan)->spans().front().video.back().clip;
-    const Asset& asset = sequence->assets.at(clip.asset);
-    const auto interval = (*plan)->source(clip, frame_);
-    Job job{number, frame_, editor_->mediaPath(asset), asset.stream,
-            // The middle of the frame, because containers round timestamps.
-            (interval.start + interval.end) / Rational{2}, box, reading_.get_token()};
-    if (job.file.empty())
+    const auto target = [&](std::int64_t frame) {
+        const Span* span = (*plan)->at(frame);
+        if (span->video.empty()) return Target{};
+        const Clip& clip = span->video.back().clip;
+        const Asset& source = sequence->assets.at(clip.asset);
+        const auto interval = (*plan)->source(clip, frame);
+        // The middle of the frame, because containers round timestamps.
+        return Target{editor_->mediaPath(source), source.stream, (interval.start + interval.end) / Rational{2}};
+    };
+    const Asset& asset = sequence->assets.at((*plan)->spans().front().video.back().clip.asset);
+    Job job{number, frame_, target(frame_), {}, box, reading_.get_token()};
+    if (playing_) {
+        // Half of the cache, so that pictures stay until they are shown.
+        const auto room = static_cast<std::int64_t>(cacheBytes / 2) / (std::int64_t{4} * box.width() * box.height());
+        for (std::int64_t i = 1; i <= std::min(lookahead, room); ++i)
+            if (auto next = target(frame_ + i); !next.file.empty()) job.next.push_back(std::move(next));
+    }
+    if (job.target.file.empty())
         return publish(number, frame_, {}, asset.file.empty() ? tr("This clip has no media file")
                                                               : tr("The media file is on a network path, which is not supported"));
     {
@@ -118,45 +136,54 @@ void Preview::work(std::stop_token stop) {
         if (release) sources_.clear();
         if (!next) continue;
         const Job& job = *next;
-        auto [image, message] = decode(job);
+        auto [image, message] = decode(job.target, job.box, job.stop);
         if (job.stop.stop_requested()) continue;
         QMetaObject::invokeMethod(this, [this, job = job, image, message] {
             if (!job.stop.stop_requested()) publish(job.number, job.frame, image, message);
         }, Qt::QueuedConnection);
+        for (const Target& later : job.next) {
+            if (stop.stop_requested() || superseded()) break;
+            decode(later, job.box, job.stop);
+        }
     }
 }
 
-std::pair<QImage, QString> Preview::decode(const Job& job) {
+bool Preview::superseded() {
+    const std::lock_guard lock(mutex_);
+    return waiting_ || release_;
+}
+
+std::pair<QImage, QString> Preview::decode(const Target& target, QSize box, std::stop_token stop) {
     auto source = std::find_if(sources_.begin(), sources_.end(), [&](const Source& s) {
-        return s.file == job.file && s.stream == job.stream;
+        return s.file == target.file && s.stream == target.stream;
     });
     if (source == sources_.end()) {
-        auto opened = VideoReader::open(job.file, job.stream, job.stop, limits, Decoding{.hardware = true});
-        if (!opened) return {{}, explain(opened.error(), job.file)};
-        sources_.push_front({job.file, job.stream, std::move(opened).value(), ++openings_});
+        auto opened = VideoReader::open(target.file, target.stream, stop, limits, Decoding{.hardware = true});
+        if (!opened) return {{}, explain(opened.error(), target.file)};
+        sources_.push_front({target.file, target.stream, std::move(opened).value(), ++openings_});
         if (sources_.size() > openSources) sources_.pop_back();
     } else {
         sources_.splice(sources_.begin(), sources_, source);
     }
     Source& current = sources_.front();
     VideoReader& reader = current.reader;
-    const auto index = reader.indexAt(job.time);
-    if (!index) return {{}, explain(Error::NoPicture, job.file)};
-    const auto key = [&](std::size_t i) { return Key{current.number, i, job.box.width(), job.box.height()}; };
+    const auto index = reader.indexAt(target.time);
+    if (!index) return {{}, explain(Error::NoPicture, target.file)};
+    const auto key = [&](std::size_t i) { return Key{current.number, i, box.width(), box.height()}; };
     const std::size_t previous = std::exchange(current.last, *index);
     if (const auto cached = images_.find(key(*index))) return {*cached, {}};
     // A video only decodes forward. One step back prepares the next ones, so that
     // stepping or dragging backward does not decode the same pictures each time.
-    const auto pictureBytes = static_cast<std::size_t>(job.box.width()) * static_cast<std::size_t>(job.box.height()) * 4;
+    const auto pictureBytes = static_cast<std::size_t>(box.width()) * static_cast<std::size_t>(box.height()) * 4;
     const std::size_t ahead = *index < previous && previous - *index <= 12 ? std::min<std::size_t>(11, cacheBytes / 2 / pictureBytes) : 0;
     QImage shown;
     for (std::size_t i = *index - std::min(*index, ahead); i <= *index; ++i) {
         if (i != *index && images_.find(key(i))) continue;
-        const auto picture = reader.read(i, job.stop);
+        const auto picture = reader.read(i, stop);
         if (!picture && i != *index) continue; // only the wanted picture has to exist
-        if (!picture) return {{}, explain(picture.error(), job.file)};
-        const auto image = toImage(*picture, reader.info(), job.box.width(), job.box.height());
-        if (!image) return {{}, explain(image.error(), job.file)};
+        if (!picture) return {{}, explain(picture.error(), target.file)};
+        const auto image = toImage(*picture, reader.info(), box.width(), box.height());
+        if (!image) return {{}, explain(image.error(), target.file)};
         shown = QImage(reinterpret_cast<const uchar*>(image->pixels.data()), image->width, image->height,
                        image->width * 4, QImage::Format_RGB32).copy();
         images_.insert(key(i), shown, static_cast<std::size_t>(shown.sizeInBytes()));

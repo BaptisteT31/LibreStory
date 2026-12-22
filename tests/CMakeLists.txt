@@ -15,6 +15,11 @@ if(MINGW)
     target_link_options(store_worker PRIVATE -static)
 endif()
 
+add_executable(test_sound platform/sound.cpp)
+target_link_libraries(test_sound PRIVATE librestory_platform)
+add_test(NAME platform.sound COMMAND test_sound)
+set_tests_properties(platform.sound PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+
 if(LIBRESTORY_MEDIA)
     add_executable(test_media media/media.cpp media/fixture.cpp)
     target_link_libraries(test_media PRIVATE librestory_media FFmpeg::libraries)
@@ -29,7 +34,7 @@ if(LIBRESTORY_MEDIA)
     add_test(NAME media.codecs COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/media/codecs.py $<TARGET_FILE:test_media>
         $<TARGET_FILE:test_audio>)
-    set_tests_properties(media.reader media.audio media.mixer media.codecs PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
+    set_tests_properties(media.reader media.audio media.mixer media.codecs PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${FFMPEG_ROOT}/bin")
 endif()
 

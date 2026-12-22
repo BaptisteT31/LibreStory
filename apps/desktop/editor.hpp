@@ -44,7 +44,7 @@ public:
     // network path: a project from someone else must not contact a server.
     std::filesystem::path mediaPath(const Asset&) const;
 
-    // Both need an empty folder.
+    // Both refuse a folder that already has a project.
     Q_INVOKABLE bool createProject(const QUrl& folder);
     Q_INVOKABLE bool createSample(const QUrl& folder);
     Q_INVOKABLE bool openProject(const QUrl& folder);

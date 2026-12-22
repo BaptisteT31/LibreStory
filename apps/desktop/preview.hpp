@@ -19,6 +19,7 @@ class Preview : public QQuickItem {
     Q_OBJECT
     Q_PROPERTY(librestory::Editor* editor READ editor WRITE setEditor NOTIFY editorChanged)
     Q_PROPERTY(qint64 frame READ frame WRITE setFrame NOTIFY frameChanged)
+    Q_PROPERTY(bool playing READ playing WRITE setPlaying NOTIFY playingChanged)
     Q_PROPERTY(QString message READ message NOTIFY shown)
 
 public:
@@ -29,6 +30,9 @@ public:
     void setEditor(Editor*);
     qint64 frame() const { return frame_; }
     void setFrame(qint64);
+    // While playing, the pictures after the playhead are prepared.
+    bool playing() const { return playing_; }
+    void setPlaying(bool);
     // Why there is no picture, or nothing.
     QString message() const { return message_; }
     // Frame that the current picture or message belongs to, -1 before the first.
@@ -39,6 +43,7 @@ public:
 Q_SIGNALS:
     void editorChanged();
     void frameChanged();
+    void playingChanged();
     void shown();
 
 protected:
@@ -47,12 +52,17 @@ protected:
 
 private:
     static constexpr std::size_t cacheBytes = 256u << 20;
-    struct Job {
-        std::uint64_t number = 0;
-        std::int64_t frame = 0;
+    static constexpr std::int64_t lookahead = 8; // frames
+    struct Target {
         std::filesystem::path file; // empty if the clip has no usable file
         int stream = 0;
         Rational time;
+    };
+    struct Job {
+        std::uint64_t number = 0;
+        std::int64_t frame = 0;
+        Target target;
+        std::vector<Target> next;
         QSize box;
         std::stop_token stop;
     };
@@ -68,11 +78,13 @@ private:
     void request();
     void publish(std::uint64_t number, std::int64_t frame, QImage, const QString& message);
     void work(std::stop_token);
-    std::pair<QImage, QString> decode(const Job&);
+    std::pair<QImage, QString> decode(const Target&, QSize box, std::stop_token);
+    bool superseded();
 
     Editor* editor_ = nullptr;
     qint64 frame_ = 0;
     qint64 shownFrame_ = -1;
+    bool playing_ = false;
     std::uint64_t project_ = 0;
     std::uint64_t wanted_ = 0;
     std::uint64_t published_ = 0;

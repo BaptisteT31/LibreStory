@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "apps/desktop/player.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <condition_variable>
+
+#include "platform/windows/sound_output.hpp"
+
+namespace librestory {
+namespace {
+
+SoundOutputs& outputs() {
+    static SoundOutputs value = openWindowsSound;
+    return value;
+}
+
+std::chrono::milliseconds patience{2000};
+
+// Keeps time when there is no sound device.
+class NoOutput : public SoundOutput {
+public:
+    explicit NoOutput(int rate) : rate_(rate) {}
+    bool write(const std::int16_t*, int count) override {
+        if (written_ - played() > rate_ / 5) return false;
+        written_ += count;
+        return true;
+    }
+    void start() override { started_ = Clock::now(); }
+    std::int64_t played() override {
+        if (!started_) return 0;
+        const auto time = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - *started_).count();
+        return std::min(written_, time * rate_ / 1'000'000);
+    }
+
+private:
+    using Clock = std::chrono::steady_clock;
+    int rate_;
+    std::int64_t written_ = 0;
+    std::optional<Clock::time_point> started_;
+};
+
+} // namespace
+
+void Player::setOutputs(SoundOutputs value, std::chrono::milliseconds limit) {
+    outputs() = std::move(value);
+    patience = limit;
+}
+
+Player::Player(QObject* parent) : QObject(parent) {
+    // Phase 1: reading the clock each millisecond instead of every four halves
+    // the spread between picture and sound.
+    clock_.setInterval(1);
+    clock_.setTimerType(Qt::PreciseTimer);
+    connect(&clock_, &QTimer::timeout, this, &Player::tick);
+    // Dragging the playhead would open the device again for every pixel.
+    resume_.setInterval(120);
+    resume_.setSingleShot(true);
+    connect(&resume_, &QTimer::timeout, this, &Player::start);
+}
+
+Player::~Player() { halt(); }
+
+void Player::setEditor(Editor* editor) {
+    if (editor == editor_) return;
+    pause();
+    if (editor_) disconnect(editor_, nullptr, this, nullptr);
+    editor_ = editor;
+    if (editor_)
+        connect(editor_, &Editor::changed, this, [this] {
+            if (project_ != editor_->project()) {
+                pause();
+                project_ = editor_->project();
+                mixer_ = {}; // closes the files, so that the folder can move
+                say({});
+            } else if (playing_ && editor_->sequence() != sequence_) {
+                restart();
+            }
+        });
+    Q_EMIT editorChanged();
+}
+
+void Player::setTimeline(Timeline* timeline) {
+    if (timeline == timeline_) return;
+    pause();
+    if (timeline_) disconnect(timeline_, nullptr, this, nullptr);
+    timeline_ = timeline;
+    if (timeline_)
+        connect(timeline_, &Timeline::viewChanged, this, [this] {
+            if (playing_ && timeline_->playhead() != frame_) restart(); // moved by the user
+        });
+    Q_EMIT timelineChanged();
+}
+
+void Player::say(const QString& message) {
+    if (message == message_) return;
+    message_ = message;
+    Q_EMIT messageChanged();
+}
+
+void Player::toggle() { playing_ ? pause() : play(); }
+
+void Player::play() {
+    if (playing_ || !editor_ || !timeline_ || !editor_->isOpen()) return;
+    playing_ = true;
+    Q_EMIT playingChanged();
+    start();
+}
+
+void Player::pause() {
+    halt();
+    if (!std::exchange(playing_, false)) return;
+    sequence_.reset();
+    Q_EMIT playingChanged();
+}
+
+void Player::halt() {
+    clock_.stop();
+    resume_.stop();
+    if (worker_.joinable()) {
+        worker_.request_stop();
+        worker_.join();
+    }
+}
+
+void Player::restart() {
+    halt();
+    frame_ = timeline_->playhead();
+    resume_.start();
+}
+
+void Player::start() {
+    halt();
+    sequence_ = editor_->sequence();
+    end_ = 0;
+    if (sequence_)
+        for (const auto& track : sequence_->tracks)
+            if (!track->clips.empty()) end_ = std::max(end_, track->clips.back().frames.end);
+    if (end_ == 0) return pause();
+    frame_ = timeline_->playhead() < end_ ? timeline_->playhead() : 0;
+    timeline_->goTo(frame_);
+    const auto first = sampleBoundary(frame_, sequence_->rate, sequence_->sampleRate);
+    const auto last = sampleBoundary(end_, sequence_->rate, sequence_->sampleRate);
+    if (!first || !last) return pause();
+    Mixer::Paths paths;
+    for (const auto& [id, asset] : sequence_->assets) paths.emplace(id, editor_->mediaPath(asset));
+    mixer_.load(sequence_, std::move(paths));
+    state_ = std::make_unique<State>();
+    state_->sample = *first;
+    worker_ = std::jthread([this, first = *first, last = *last](std::stop_token stop) { work(stop, first, last); });
+    clock_.start();
+}
+
+void Player::tick() {
+    {
+        const std::lock_guard lock(state_->mutex);
+        if (!state_->failed.empty())
+            say(tr("No sound from %1").arg(QString::fromStdWString(state_->failed.begin()->filename().wstring())));
+        else say(state_->silent ? tr("No sound device was found, so this plays without sound") : QString());
+    }
+    if (state_->finished) {
+        // The end is after the last picture, so playing again starts over.
+        frame_ = end_;
+        pause();
+        timeline_->goTo(end_);
+        return;
+    }
+    // The last frame whose first sample was played.
+    const std::int64_t sample = state_->sample;
+    std::int64_t frame = floor(Rational{sample} * sequence_->rate / Rational{sequence_->sampleRate});
+    const auto boundary = [&](std::int64_t f) { return *sampleBoundary(f, sequence_->rate, sequence_->sampleRate); };
+    if (boundary(frame + 1) <= sample) ++frame;
+    else if (boundary(frame) > sample) --frame;
+    frame = std::min(frame, end_ - 1);
+    if (frame <= frame_) return;
+    frame_ = frame;
+    timeline_->goTo(frame);
+}
+
+void Player::work(std::stop_token stop, std::int64_t first, std::int64_t last) {
+    const PlaybackPriority priority;
+    const int rate = sequence_->sampleRate;
+    mixer_.prepare(first, stop);
+    if (stop.stop_requested()) return;
+    std::unique_ptr<SoundOutput> output = outputs()(rate);
+    if (!output) {
+        output = std::make_unique<NoOutput>(rate);
+        state_->silent = true;
+    }
+    std::vector<std::int16_t> block;
+    // Some drivers stop counting shortly before the end, so silence follows it.
+    const std::int64_t queued = last + rate / 10;
+    std::int64_t written = first;
+    bool started = false, empty = false;
+    std::mutex mutex;
+    std::condition_variable_any wake;
+    auto moved = std::chrono::steady_clock::now();
+    while (!stop.stop_requested()) {
+        while (written < queued && !stop.stop_requested()) {
+            if (block.empty()) {
+                const int count = static_cast<int>(std::min<std::int64_t>(SoundOutput::blockSize, queued - written));
+                const auto mixed = mixer_.read(written, count, stop);
+                if (stop.stop_requested()) return;
+                block.resize(static_cast<std::size_t>(count) * 2);
+                if (mixed)
+                    std::transform(mixed->begin(), mixed->end(), block.begin(), [](float value) {
+                        return static_cast<std::int16_t>(std::lrint(std::clamp(value * 32768.f, -32768.f, 32767.f)));
+                    });
+                const std::lock_guard lock(state_->mutex);
+                state_->failed = mixer_.failed();
+            }
+            if (!output->write(block.data(), static_cast<int>(block.size() / 2))) break;
+            written += static_cast<std::int64_t>(block.size() / 2);
+            block.clear();
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (!std::exchange(started, true)) {
+            output->start();
+            moved = now;
+        }
+        const std::int64_t sample = first + output->played();
+        if (sample != state_->sample) moved = now;
+        state_->sample = sample;
+        if (sample >= last) {
+            state_->finished = true;
+            return;
+        }
+        const bool dry = sample >= written;
+        if (dry && !empty) ++state_->interruptions;
+        empty = dry;
+        if (now - moved > patience) {
+            // The device is gone. Continue on the system clock from here.
+            output = std::make_unique<NoOutput>(rate);
+            state_->silent = true;
+            first = written = sample;
+            block.clear();
+            started = false;
+            continue;
+        }
+        std::unique_lock lock(mutex);
+        wake.wait_for(lock, stop, std::chrono::milliseconds{1}, [] { return false; });
+    }
+}
+
+} // namespace librestory

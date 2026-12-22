@@ -36,8 +36,11 @@ int videoStream(const fs::path& path) {
 }
 
 // Every picture must be the requested one, whatever came before.
+// A busy GPU can take seconds to start. These tests are about the pictures.
+constexpr ReadLimits patient{.request = std::chrono::minutes{1}};
+
 void exact(const fs::path& path, std::size_t count, int first = 0, const Decoding& decoding = {}) {
-    auto opened = VideoReader::open(path, videoStream(path), {}, {}, decoding);
+    auto opened = VideoReader::open(path, videoStream(path), {}, patient, decoding);
     CHECK(opened);
     VideoReader reader = std::move(opened).value();
     if (reader.size() != count) std::fprintf(stderr, "%s: %zu pictures\n", path.string().c_str(), reader.size());
@@ -72,7 +75,7 @@ std::vector<std::int64_t> regular(int count, std::int64_t step, std::int64_t ori
 
 // The GPU must return the same samples as the CPU, also after it fails.
 void sameAsSoftware(const fs::path& path, const Decoding& decoding) {
-    auto hard = std::move(VideoReader::open(path, videoStream(path), {}, {}, decoding)).value();
+    auto hard = std::move(VideoReader::open(path, videoStream(path), {}, patient, decoding)).value();
     auto soft = std::move(VideoReader::open(path, videoStream(path))).value();
     const auto compare = [&](std::size_t index) {
         const auto a = hard.read(index), b = soft.read(index);
@@ -327,7 +330,7 @@ void damagedFiles(const fs::path& folder, const fs::path& good) {
 int main(int argc, char** argv) {
     if (argc == 5) {
         const Decoding decoding{true, std::atoi(argv[4])};
-        auto opened = VideoReader::open(argv[1], videoStream(argv[1]), {}, {}, decoding);
+        auto opened = VideoReader::open(argv[1], videoStream(argv[1]), {}, patient, decoding);
         CHECK(opened);
         VideoReader reader = std::move(opened).value();
         CHECK(reader.read(0));
