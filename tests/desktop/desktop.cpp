@@ -535,8 +535,34 @@ int main(int argc, char** argv) {
         QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
         CHECK(clips(editor, 1)[0].placement == Placement{} && timeline->placement()[QStringLiteral("left")] == 0.);
         CHECK(clips(editor, 0)[0].placement == Placement{});
+        // Fades, in seconds. The picture of the lower track shines through.
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(12, 1));
+        CHECK(!timeline->levels().contains(QStringLiteral("volume")) && timeline->levels()[QStringLiteral("fadeIn")] == 0.);
+        type("fadeIn", "0,3"); // whole frames: nine of them
+        CHECK(clips(editor, 1)[0].levels == (Levels{Rational{1}, 9, 0}));
+        // Bit 5 is white above and black below, so its gray is the share of light.
+        const auto light = [&](int frame) {
+            goTo(frame);
+            const QImage grabbed = window->grabWindow();
+            const QSizeF size = QSizeF(fixtureWidth, fixtureHeight).scaled(preview->size(), Qt::KeepAspectRatio);
+            const QPointF corner = preview->mapToScene({(preview->width() - size.width()) / 2, (preview->height() - size.height()) / 2});
+            const QPointF block(48 + 5 * 32, 48);
+            const double code = grabbed.pixelColor(((corner + block * size.width() / fixtureWidth) * grabbed.devicePixelRatio()).toPoint()).greenF();
+            return code <= 0.04045 ? code / 12.92 : std::pow((code + 0.055) / 1.055, 2.4);
+        };
+        for (const int frame : {10, 12, 14, 18, 19}) {
+            const double share = std::min(1., (frame - 10 + .5) / 9);
+            if (std::abs(light(frame) - share) > 0.02) std::fprintf(stderr, "frame %d: light %.3f instead of %.3f\n", frame, light(frame), share);
+            CHECK(std::abs(light(frame) - share) <= 0.02);
+        }
+        type("fadeOut", "99"); // no more than what is left
+        CHECK(clips(editor, 1)[0].levels == (Levels{Rational{1}, 9, 21}) && goTo(39) == 39);
+        save("window-fades.png");
+        CHECK(clips(editor, 1)[0].frames == (Range{10, 40}));
+        timeline->resetSelected();
+        CHECK(clips(editor, 1)[0].levels == Levels{} && goTo(10) == 50);
         timeline->removeSelected();
-        CHECK(timeline->placement().isEmpty() && editor.undo());
+        CHECK(timeline->placement().isEmpty() && timeline->levels().isEmpty() && editor.undo());
     }
 
     // A decoder that stops takes down one track. The other one stays visible.
@@ -587,6 +613,12 @@ int main(int argc, char** argv) {
         };
         CHECK(place.mkdir(QStringLiteral("cut")) && ProjectStore::create(files, file("cut"), cut));
         CHECK(editor.openProject(url("cut")));
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(20, 2));
+        CHECK(timeline->levels()[QStringLiteral("volume")] == 100. && timeline->placement().isEmpty());
+        auto* volume = named(window->contentItem(), QStringLiteral("volume"));
+        CHECK(volume && volume->isVisible() && !named(window->contentItem(), QStringLiteral("scale"))->isVisible());
+        timeline->setLevel(QStringLiteral("volume"), 50);
+        CHECK(clips(editor, 2)[0].levels.volume == Rational(1, 2) && volume->property("value") == 500);
         const auto partial = [&](const char* name) { return QFile::exists(place.filePath(QLatin1String(name)) + QStringLiteral(".librestory-partial")); };
         const auto finish = [&] { wait([&] { return !exporter->running(); }); };
         const auto samples = [&](int frame) { return *sampleBoundary(frame, empty.rate, 48000); };
@@ -619,7 +651,7 @@ int main(int argc, char** argv) {
                 for (std::int64_t i = 0; i < samples(60) * 2; ++i) {
                     const std::int64_t source = i - samples(5) * 2 + samples(30) * 2;
                     const bool sounds = i >= samples(5) * 2 && i < samples(50) * 2;
-                    CHECK(block.samples[static_cast<std::size_t>(i)] == (sounds ? noise.samples[static_cast<std::size_t>(source)] : 0.f));
+                    CHECK(block.samples[static_cast<std::size_t>(i)] == (sounds ? noise.samples[static_cast<std::size_t>(source)] / 2 : 0.f));
                 }
         }
 

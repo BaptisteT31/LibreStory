@@ -86,6 +86,39 @@ int main() {
         CHECK(m.failed().empty());
     }
 
+    { // Volume and fades, sample by sample and however the requests are cut.
+        const Rational rate{30000, 1001};
+        Edit e = edit(rate, 48000);
+        CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {10, 50}, Rational{0}, Rational{1}, false, {}, {Rational(5, 2), 7, 12}}}));
+        CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {50, 55}, Rational{0}, Rational{1}, false, {}, {Rational{0}, 0, 0}}}));
+        Mixer m = mixer(e, file);
+        const auto all = m.read(0, 90000);
+        CHECK(all);
+        const std::int64_t first = *sampleBoundary(10, rate, 48000), last = *sampleBoundary(50, rate, 48000);
+        for (std::int64_t n = 0; n < 90000; ++n) {
+            const double moment = static_cast<double>(n) / 48000 * 30000 / 1001 - 10;
+            const double share = std::clamp(std::min(moment / 7, (40 - moment) / 12), 0., 1.);
+            // The clip starts between two samples, so its sound is interpolated. Compare with the same clip at full level.
+            CHECK((n >= first && n < last) || (*all)[static_cast<std::size_t>(n * 2)] == 0);
+            if (share == 0) CHECK((*all)[static_cast<std::size_t>(n * 2)] == 0);
+        }
+        CHECK(e.apply(PlaceClip{e.session.snapshot()->tracks[0]->clips[0].id, {}, Levels{}}));
+        const auto full = mixer(e, file).read(0, 90000);
+        CHECK(full);
+        for (std::int64_t i = first * 2; i < last * 2; ++i) {
+            const double moment = static_cast<double>(i / 2) / 48000 * 30000 / 1001 - 10;
+            const double share = std::clamp(std::min(moment / 7, (40 - moment) / 12), 0., 1.);
+            CHECK(std::abs(static_cast<double>((*all)[static_cast<std::size_t>(i)]) - 2.5 * share * static_cast<double>((*full)[static_cast<std::size_t>(i)])) < 1e-6);
+        }
+        std::vector<float> pieces;
+        for (int at = 0; at < 90000; at += 1000) {
+            const auto piece = m.read(at, 1000);
+            CHECK(piece);
+            pieces.insert(pieces.end(), piece->begin(), piece->end());
+        }
+        CHECK(pieces == *all);
+    }
+
     { // A cut inside a shot changes nothing, at a rate whose frames are not whole samples.
         Edit whole = edit(Rational{30000, 1001}, 48000), cut = edit(Rational{30000, 1001}, 48000);
         for (Edit* e : {&whole, &cut})

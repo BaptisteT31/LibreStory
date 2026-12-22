@@ -195,6 +195,47 @@ void placementBelongsToOnePicture() {
     rejected(f, PlaceClip{id, corner}, Error::LockedTrack);
 }
 
+void levelsBelongToOneClip() {
+    Fixture f;
+    const ClipId id = f.pair({0, 50}, Rational{0});
+    const auto before = f.session.snapshot();
+    const ClipId sound = f.clips(1)[0].id;
+    Placement corner;
+    corner.x = Rational(1, 3);
+    CHECK(f.apply(PlaceClip{id, corner, Levels{Rational{1}, 10, 20}}) && f.apply(PlaceClip{sound, {}, Levels{Rational(1, 2), 30, 20}}));
+    CHECK(f.apply(PlaceClip{id, {}}) && f.clips(0)[0].levels == (Levels{Rational{1}, 10, 20})); // unchanged if absent
+    CHECK(f.clips(1)[0].levels == (Levels{Rational(1, 2), 30, 20}));
+    std::vector<std::uint64_t> seen{digest(*f.session.snapshot())};
+    for (const Levels& other : {Levels{Rational(1, 3), 30, 20}, {Rational(1, 2), 29, 20}, {Rational(1, 2), 30, 19}}) {
+        CHECK(f.apply(PlaceClip{sound, {}, other}));
+        const auto value = digest(*f.session.snapshot());
+        CHECK(std::find(seen.begin(), seen.end(), value) == seen.end());
+        seen.push_back(value);
+        CHECK(f.session.undo(f.session.revision()));
+    }
+
+    // The share of a fade, at moments in frames.
+    const Clip faint = f.clips(0)[0];
+    for (const auto& [moment, share] : {std::pair{-1., 0.}, {0., 0.}, {5., .5}, {10., 1.}, {29., 1.}, {30., 1.}, {40., .5}, {50., 0.}, {51., 0.}})
+        CHECK(faded(faint, moment) == share);
+
+    // A cut has no fade, and a shorter clip keeps what fits.
+    CHECK(f.apply(SplitClip{id, 40}));
+    CHECK(f.clips(0)[0].levels == (Levels{Rational{1}, 10, 0}) && f.clips(0)[1].levels == (Levels{Rational{1}, 0, 10}));
+    CHECK(f.clips(1)[0].levels == (Levels{Rational(1, 2), 30, 0}) && f.clips(1)[1].levels == (Levels{Rational(1, 2), 0, 10}));
+    CHECK(f.session.undo(f.session.revision()));
+    CHECK(f.apply(TrimTail{id, -15}) && f.clips(1)[0].levels == (Levels{Rational(1, 2), 30, 5}));
+    CHECK(f.apply(TrimHead{id, 10}) && f.clips(1)[0].levels == (Levels{Rational(1, 2), 25, 0}) && f.clips(0)[0].levels == (Levels{Rational{1}, 10, 15}));
+    while (f.session.canUndo() && !equal(*f.session.snapshot(), *before)) CHECK(f.session.undo(f.session.revision()));
+    CHECK(equal(*f.session.snapshot(), *before));
+
+    rejected(f, PlaceClip{id, {}, Levels{Rational(1, 2), 0, 0}}, Error::InvalidArgument); // a picture has no volume
+    for (const Levels& bad : {Levels{Rational{-1}, 0, 0}, {Rational{11}, 0, 0}, {Rational{1}, -1, 0}, {Rational{1}, 0, -1}, {Rational{1}, 51, 0},
+                              {Rational{1}, 0, 51}, {Rational{1}, 25, 26}, {Rational{1}, INT64_MAX, INT64_MAX}})
+        rejected(f, PlaceClip{sound, {}, bad}, Error::InvalidArgument);
+    CHECK(f.apply(PlaceClip{sound, {}, Levels{Rational{0}, 25, 25}}));
+}
+
 void canvasIsChecked() {
     Sequence sequence;
     CHECK(Session::restore(sequence, 1, 1));
@@ -254,6 +295,7 @@ int main() {
     rollKeepsBothSidesLinked();
     clipsChangeTracks();
     placementBelongsToOnePicture();
+    levelsBelongToOneClip();
     canvasIsChecked();
     hundredEditsUndoExactly();
     historyIsBounded();

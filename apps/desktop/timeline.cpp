@@ -151,8 +151,35 @@ void Timeline::place(const QString& name, double percent) {
         }
 }
 
-void Timeline::resetPlacement() {
-    if (const auto current = chosen(); current && current->clip.placement != Placement{}) editor_->apply(PlaceClip{selected_, {}});
+QVariantMap Timeline::levels() const {
+    QVariantMap values;
+    const auto current = chosen();
+    if (!current) return values;
+    const Levels& levels = current->clip.levels;
+    if (editor_->sequence()->tracks[current->track]->kind == TrackKind::Audio)
+        values.insert(QStringLiteral("volume"), 100. * static_cast<double>(levels.volume.num()) / static_cast<double>(levels.volume.den()));
+    values.insert(QStringLiteral("fadeIn"), static_cast<double>(levels.fadeIn) / framesPerSecond());
+    values.insert(QStringLiteral("fadeOut"), static_cast<double>(levels.fadeOut) / framesPerSecond());
+    return values;
+}
+
+void Timeline::setLevel(const QString& name, double value) {
+    const auto current = chosen();
+    if (!current || !(value >= 0 && value <= 1e6)) return;
+    const Clip& clip = current->clip;
+    Levels levels = clip.levels;
+    const std::int64_t length = clip.frames.end - clip.frames.start;
+    const auto frames = static_cast<std::int64_t>(std::llround(value * framesPerSecond()));
+    if (name == QStringLiteral("volume")) levels.volume = Rational(std::llround(value * 10), 1000);
+    else if (name == QStringLiteral("fadeIn")) levels.fadeIn = std::min(frames, length - levels.fadeOut);
+    else if (name == QStringLiteral("fadeOut")) levels.fadeOut = std::min(frames, length - levels.fadeIn);
+    if (levels != clip.levels) editor_->apply(PlaceClip{selected_, clip.placement, levels});
+    else Q_EMIT selectionChanged(); // the field shows what is stored
+}
+
+void Timeline::resetSelected() {
+    if (const auto current = chosen(); current && (current->clip.placement != Placement{} || current->clip.levels != Levels{}))
+        editor_->apply(PlaceClip{selected_, {}, Levels{}});
 }
 
 void Timeline::setPlayhead(std::int64_t frame) {
@@ -279,6 +306,12 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
             const QColor color = track.kind == TrackKind::Video ? QColor(0x30, 0x59, 0x81) : QColor(0x19, 0x66, 0x5f);
             boxes.push_back({frame, chosen ? QColor(0xff, 0xb3, 0x63) : color});
             if (chosen && frame.width() > 5) boxes.push_back({frame.adjusted(2, 2, -2, -2), color});
+            // A line along the top shows how long a fade lasts.
+            const qreal in = (static_cast<qreal>(clip->frames.start + clip->levels.fadeIn) + shift - origin_) * zoom_;
+            const qreal out = (static_cast<qreal>(clip->frames.end - clip->levels.fadeOut) + shift - origin_) * zoom_;
+            const QColor bar(0xc9, 0xd6, 0xe4);
+            if (clip->levels.fadeIn && in > left) boxes.push_back({{left, top + 5, std::min(in, right) - left, 3}, bar});
+            if (clip->levels.fadeOut && out < right) boxes.push_back({{std::max(out, left), top + 5, right - std::max(out, left), 3}, bar});
         }
     }
     if (const auto moved = dragTrack_ ? chosen() : std::nullopt) {

@@ -19,7 +19,8 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - The preview shows every video track, with these placements. Opacity mixes light, not coded values.
 - Decoded pictures come through memory that both processes share. A 4K export takes about half the time.
 - Export to an MP4 file (H.264 and AAC) or a lossless MKV file (FFV1 and 24-bit FLAC). The file gets its name only when it is complete.
-- Project format 3. Formats 1 and 2 still open.
+- Volume for each sound, and fades for sounds and pictures.
+- Project format 4. Formats 1 to 3 still open.
 - `librestory-headless`, a runner that applies edit commands and prints plans.
 - CMake build with debug and release presets, native tests and an independent Python model that checks random edits.
 - Architecture decision records 001 to 006.

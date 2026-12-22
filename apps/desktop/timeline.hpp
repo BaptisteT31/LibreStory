@@ -19,6 +19,8 @@ class Timeline : public QQuickItem {
     Q_PROPERTY(QStringList trackNames READ trackNames NOTIFY tracksChanged)
     // Placement of the selected picture in percent. Empty for sound or no selection.
     Q_PROPERTY(QVariantMap placement READ placement NOTIFY selectionChanged)
+    // Fades of the selected clip in seconds, and the volume of a sound in percent.
+    Q_PROPERTY(QVariantMap levels READ levels NOTIFY selectionChanged)
 
 public:
     explicit Timeline(QQuickItem* parent = nullptr);
@@ -34,13 +36,16 @@ public:
     QStringList trackNames() const;
     ClipId selected() const { return selected_; }
     QVariantMap placement() const;
+    QVariantMap levels() const;
     QPointF position(std::int64_t frame, std::size_t track) const;
 
     Q_INVOKABLE void splitAtPlayhead();
     Q_INVOKABLE void removeSelected();
     // One value of placement(), exact to a tenth of a percent.
     Q_INVOKABLE void place(const QString& field, double percent);
-    Q_INVOKABLE void resetPlacement();
+    // One value of levels(). A fade is cut to the room that the other one leaves.
+    Q_INVOKABLE void setLevel(const QString& field, double value);
+    Q_INVOKABLE void resetSelected();
     Q_INVOKABLE void step(qint64 frames);
     Q_INVOKABLE void goTo(qint64 frame);
 

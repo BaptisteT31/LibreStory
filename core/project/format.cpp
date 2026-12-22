@@ -177,12 +177,18 @@ std::string text(const Placement& place) {
            ",\"bottom\":" + text(place.bottom) + ",\"opacity\":" + text(place.opacity) + "}";
 }
 
+std::string text(const Levels& levels) {
+    if (levels == Levels{}) return {};
+    return ",\"levels\":{\"volume\":" + text(levels.volume) + ",\"fadeIn\":" + std::to_string(levels.fadeIn) +
+           ",\"fadeOut\":" + std::to_string(levels.fadeOut) + "}";
+}
+
 std::string text(const Clip& clip) {
     return "{\"id\":" + std::to_string(clip.id.value) + ",\"link\":" + std::to_string(clip.link.value) +
            ",\"asset\":" + std::to_string(clip.asset.value) + ",\"start\":" + std::to_string(clip.frames.start) +
            ",\"end\":" + std::to_string(clip.frames.end) + ",\"in\":" + text(clip.sourceIn) +
            ",\"speed\":" + text(clip.speed) + ",\"reversed\":" + (clip.reversed ? "true" : "false") +
-           text(clip.placement) + "}";
+           text(clip.placement) + text(clip.levels) + "}";
 }
 
 std::string text(const std::optional<Clip>& clip) { return clip ? text(*clip) : "null"; }
@@ -194,6 +200,12 @@ Placement placement(const Json& json) {
             place["top"].rational(), place["right"].rational(), place["bottom"].rational(), place["opacity"].rational()};
 }
 
+Levels levels(const Json& json) {
+    if (!json.has("levels")) return {};
+    const Json& found = json["levels"];
+    return {found["volume"].rational(), found["fadeIn"].as<std::int64_t>(), found["fadeOut"].as<std::int64_t>()};
+}
+
 Clip clip(const Json& json) {
     return {{json["id"].id()},
             {json["link"].id()},
@@ -202,7 +214,8 @@ Clip clip(const Json& json) {
             json["in"].rational(),
             json["speed"].rational(),
             json["reversed"].as<bool>(),
-            placement(json)};
+            placement(json),
+            levels(json)};
 }
 
 std::optional<Clip> optionalClip(const Json& json) {
