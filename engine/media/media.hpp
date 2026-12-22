@@ -100,6 +100,22 @@ struct Image {
 // ponytail: no conversion of primaries and no tone mapping, so HDR looks flat.
 Result<Image> toImage(const Picture&, const StreamInfo&, int maximumWidth, int maximumHeight);
 
+// The same, but keeps the scaler for the next picture, because starting its
+// threads takes longer than using them. Keep one for each stream and size. Never
+// make it thread_local: on Windows, a thread cannot wait for others while it ends.
+class ImageConverter {
+public:
+    ImageConverter();
+    ImageConverter(ImageConverter&&) noexcept;
+    ImageConverter& operator=(ImageConverter&&) noexcept;
+    ~ImageConverter();
+    Result<Image> operator()(const Picture&, const StreamInfo&, int maximumWidth, int maximumHeight);
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
 // Which processor decodes pictures. The pictures are the same.
 struct Decoding {
     bool hardware = false; // D3D11VA if the device and the format allow it, else the CPU

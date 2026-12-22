@@ -4,6 +4,7 @@
 #include <QQuickWindow>
 #include <QSGImageNode>
 #include <algorithm>
+#include <future>
 #include <utility>
 
 #include "engine/video/compose.hpp"
@@ -11,7 +12,7 @@
 namespace librestory {
 namespace {
 
-constexpr std::size_t openSources = 4; // or one for each layer, if there are more
+constexpr std::size_t openSources = 4; // on one track, or half with several tracks
 constexpr int largestSide = 8192;
 constexpr ReadLimits limits{.open = std::chrono::minutes{30}, .request = std::chrono::seconds{30}};
 
@@ -37,7 +38,7 @@ QImage wrapped(Image image) {
 
 } // namespace
 
-Preview::Preview(QQuickItem* parent) : QQuickItem(parent), media_(mediaServices()) {
+Preview::Preview(QQuickItem* parent) : QQuickItem(parent) {
     setFlag(ItemHasContents);
     worker_ = std::jthread([this](std::stop_token stop) { work(stop); });
 }
@@ -164,9 +165,8 @@ void Preview::work(std::stop_token stop) {
             release = std::exchange(release_, false);
         }
         if (release) {
-            sources_.clear();
-            media_.close();
-            media_.forgive();
+            lanes_.clear();
+            sizes_.clear();
         }
         if (!next) continue;
         const Job& job = *next;
@@ -199,19 +199,56 @@ std::pair<std::vector<std::pair<Preview::Shared, Placement>>, QString> Preview::
                                                                                         std::stop_token stop) {
     std::vector<std::pair<Shared, Placement>> layers;
     QString message;
-    room_ = std::max(openSources, targets.size());
-    for (const Target& target : targets) {
-        auto [picture, problem] = target.file.empty() ? std::pair{Shared{}, target.problem} : decode(target, stop);
-        if (message.isEmpty()) message = problem;
-        if (!picture) continue;
-        const bool last = covers({picture.get(), target.placement}, size.width(), size.height());
-        layers.emplace_back(std::move(picture), target.placement);
-        if (last) break; // the tracks below are not decoded at all
+    // Tracks that are not used now give their process back once there are many.
+    if (lanes_.size() > std::max(openSources, targets.size()))
+        std::erase_if(lanes_, [&](const auto& lane) {
+            return std::ranges::none_of(targets, [&](const Target& target) { return target.track == lane.first; });
+        });
+    // Before any thread starts, because they read the map.
+    for (const Target& target : targets)
+        if (!target.file.empty()) lanes_[target.track];
+    const auto sizeOf = [&](const Target& target) -> QSize& {
+        return sizes_[{target.file, target.stream, target.box.width(), target.box.height()}];
+    };
+    const auto hides = [&](const Target& target) {
+        const QSize known = sizeOf(target);
+        const Image shape{known.width(), known.height(), {}};
+        return covers({&shape, target.placement}, size.width(), size.height());
+    };
+    for (std::size_t next = 0; next < targets.size();) {
+        // Decode down to the first picture that hides the rest. The first time,
+        // its size is not known yet, so the tracks below wait for it.
+        std::size_t end = next;
+        std::vector<std::future<std::pair<Shared, QString>>> results;
+        for (bool last = false; end < targets.size() && !last; ++end) {
+            const Target& target = targets[end];
+            if (target.file.empty()) {
+                results.push_back(std::async(std::launch::deferred, [&] { return std::pair{Shared{}, target.problem}; }));
+                continue;
+            }
+            last = sizeOf(target).isEmpty() ? target.placement.opacity == Rational{1} : hides(target);
+            Lane& lane = lanes_.at(target.track);
+            const bool alone = last && next == end; // no thread for a single track
+            results.push_back(std::async(alone ? std::launch::deferred : std::launch::async,
+                                         [this, &lane, &target, stop] { return decode(lane, target, stop); }));
+        }
+        bool hidden = false;
+        for (std::size_t i = next; i < end; ++i) {
+            auto [picture, problem] = results[i - next].get();
+            if (message.isEmpty()) message = problem;
+            if (!picture) continue;
+            sizeOf(targets[i]) = {picture->width, picture->height};
+            hidden = hides(targets[i]);
+            layers.emplace_back(std::move(picture), targets[i].placement);
+        }
+        if (hidden) break;
+        next = end;
     }
     return {std::move(layers), message};
 }
 
-std::pair<Preview::Shared, QString> Preview::decode(const Target& target, std::stop_token stop) {
+std::pair<Preview::Shared, QString> Preview::decode(Lane& lane, const Target& target, std::stop_token stop) {
+    auto& sources = lane.sources;
     const QSize box = target.box;
     // After a crash, the second try does without the GPU.
     const auto retry = [&](auto call) {
@@ -219,18 +256,18 @@ std::pair<Preview::Shared, QString> Preview::decode(const Target& target, std::s
         if (!result && result.error() == Error::WorkerStopped && !stop.stop_requested()) return call();
         return result;
     };
-    auto source = std::find_if(sources_.begin(), sources_.end(), [&](const Source& s) {
-        return s.track == target.track && s.file == target.file && s.stream == target.stream;
+    auto source = std::find_if(sources.begin(), sources.end(), [&](const Source& s) {
+        return s.file == target.file && s.stream == target.stream;
     });
-    if (source == sources_.end()) {
-        auto opened = retry([&] { return RemoteVideo::open(media_, target.file, target.stream, stop, limits, Decoding{.hardware = true}); });
+    if (source == sources.end()) {
+        auto opened = retry([&] { return RemoteVideo::open(lane.media, target.file, target.stream, stop, limits, Decoding{.hardware = true}); });
         if (!opened) return {{}, explain(opened.error(), target.file)};
-        sources_.push_front({target.track, target.file, target.stream, std::move(opened).value(), ++openings_});
-        if (sources_.size() > room_) sources_.pop_back();
+        sources.push_front({target.file, target.stream, std::move(opened).value(), ++openings_});
+        if (sources.size() > (lanes_.size() > 1 ? openSources / 2 : openSources)) sources.pop_back();
     } else {
-        sources_.splice(sources_.begin(), sources_, source);
+        sources.splice(sources.begin(), sources, source);
     }
-    Source& current = sources_.front();
+    Source& current = sources.front();
     RemoteVideo& reader = current.reader;
     const auto index = retry([&] { return reader.indexAt(target.time, stop); });
     if (!index) return {{}, explain(index.error(), target.file)};
