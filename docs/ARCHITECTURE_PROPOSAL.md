@@ -1,12 +1,21 @@
-# LibreStory | Architecture proposal
+# LibreStory | Architecture
 
-**Proposed · Windows first · No production stack selected**
+**Accepted on 22 December 2026 · Windows first**
+
+The [phase 1 results](PHASE_1_RESULTS.md) support the [accepted decisions](adr/README.md). Sections below that describe unbuilt modules are the target design, not finished work.
 
 Start with one falsifiable scenario. Import a screen recording with linked sound, crop a face camera onto a second track, remove a silence, split and undo, move a title across the cut, save, reopen and export. Compare frames and audio against the same edit evaluated headlessly. This touches timing, linking, decoding, composition, persistence and recovery before a full editor is built.
 
-## Candidate design
+## Design
 
-Use a native headless core and a thin Qt Quick shell. Test C++20 with a narrow C boundary to FFmpeg first. Compare a Rust edit core on the same fixtures before accepting a second toolchain. Evaluate MLT and GStreamer Editing Services against the identical edit plan. Prefer an existing backend if it meets timing, fidelity, cancellation, packaging and maintenance gates.
+Use one C++20 toolchain. A headless core owns the timeline, commands and immutable plans. A media engine calls the FFmpeg libraries directly. A thin Qt Quick shell shows D3D11 surfaces. MLT stays outside the product as a comparison engine in tests. The core and the CPU evaluator run without Qt or a GPU.
+
+Four measured rules shape the engine:
+
+1. Drain the decoder after every flush and verify the returned timestamp. Bound attempts, pictures and time per request.
+2. Prepare known jumps on a standby decoder and pace that work. A decode burst delays the presentation queued behind it on the shared D3D11 context.
+3. Key cached pictures by source, frame, crop, size, color and device generation. Count leased textures inside the byte bound.
+4. Register the interface and render threads for multimedia scheduling during playback, and follow the device clock at 1 ms resolution.
 
 ```mermaid
 flowchart TD
@@ -62,16 +71,9 @@ On Windows first test D3D11VA decode and a D3D11 Qt Quick surface on the same ad
 
 Use capability-limited workers for probes and untrusted input. A process alone does not restrict filesystem access. Test [AppContainer isolation](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation), [Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects), explicit handle inheritance, protocol allowlists and budgets. Treat hardware access as an independent capability. If isolation prevents a driver path, keep software decode or use a reviewed broker. A failed worker cannot own the user's only project copy.
 
-## Proposed architecture decision records
+## Architecture decision records
 
-| ADR | Status | Preferred option and consequence | Reject or revisit when |
-|---|---|---|---|
-| 001 | Proposed | Pure timeline model, commands and immutable render plans. Additional compiler work buys one edit contract. | A tested framework represents every reference edit without lossy round trips. |
-| 002 | Proposed | C++20 and Qt Quick pilot. One debugger and direct Qt access, with explicit lifetime review. | Rust ownership model materially improves implementation safety at acceptable FFI and packaging cost. |
-| 003 | Proposed | Compare libav libraries to MLT and GES. Keep a versioned adapter boundary. | A framework passes all fixture and install gates with less custom code. |
-| 004 | Proposed | Start D3D11 on Windows, keep a CPU oracle. | Device loss, copy or driver tests fail, or another backend passes with lower effort. |
-| 005 | Proposed | Portable manifest and independent journal. | Recovery, large-document or migration tests favor a transactional container. |
-| 006 | Accepted | GPL-3.0-only for original project contributions. | Changes require a new rights and contributor review. See [license analysis](LICENSE_ANALYSIS.md). |
+ADR 001 to 006 are accepted. The [decision records](adr/README.md) hold the reasons, the evidence and the conditions that would reopen each one.
 
 ## Repository plan
 
@@ -93,4 +95,4 @@ docs/{architecture,adr,development,user-guide,benchmarks}/
 .github/{ISSUE_TEMPLATE,workflows}/
 ```
 
-Keep the headless target free of GUI dependencies. Enforce layering with build targets and a CI dependency check. Promote records into individual ADRs when accepted, with rationale, validation evidence and superseded decisions. See [roadmap](../ROADMAP.md) for gates.
+Keep the headless target free of GUI dependencies. Enforce layering with build targets and a CI dependency check. See [roadmap](../ROADMAP.md) for gates.

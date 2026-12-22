@@ -1,6 +1,6 @@
 # LibreStory | Performance strategy
 
-**Proposed targets.** No production editor or native performance results are available yet. Use a fixed Windows 11 reference laptop with 32 GiB RAM and an 8 GiB discrete GPU. Publish a machine profile with each future result.
+**Proposed targets.** The [first native experiments](TRIALS.md) measure selected paths. End-to-end editor performance remains unqualified. Use a fixed Windows 11 reference laptop with 32 GiB RAM and an 8 GiB discrete GPU. Publish a machine profile with each future result.
 
 ## Proposed acceptance budgets
 

@@ -2,6 +2,17 @@
 
 **Initial assessment.** Likelihood and impact are ordinal estimates from 1 (low) to 3 (high). Score is their product. A score of 9 blocks the affected milestone. Scores of 6 require a tested mitigation before adoption. Scores of 4 or below require monitoring. Any unresolved data-loss, unsafe distribution or security issue overrides the score.
 
+**After phase 1.** Scores stay unchanged until production code passes the same gates. The [results](PHASE_1_RESULTS.md) give this evidence.
+
+| Risk | Evidence | Still open |
+|---|---|---|
+| R01, R02 | Journal prototype survives every write boundary, disk full, truncation and process kills | Power loss, network and synchronized folders, antivirus locks |
+| R03, R04 | One plan is exact on two engines. VFR and trimmed inputs seek exactly | Negative-origin containers, physical A/V output, long camera footage |
+| R05, R07 | 10,000 clips meet the input budget during 4K decode and across two display scales | Live resize, scale above 175 %, keyboard, IME, screen reader, four-hour soak |
+| R08, R09 | No CPU copies in the monitor path. A simulated loss releases every resource and reaches the CPU proxy | AMD, driver-forced loss, 3.6 to 4.2 GiB of private memory with standby decoders |
+| R12, R13 | Runtime closure is complete, offline and isolated | Clean VM, two C runtimes in one process, jbigkit terms, reduced FFmpeg, source bundle |
+| R14 | Cache keys, leases and byte bound pass with planted defects detected | Same-path source replacement in a real project |
+
 The maintainer owns release decisions. Domain owners below are roles to assign, not staffed teams. Reassess after each experiment, backend change and dependency upgrade. Record evidence and residual score before closing an item.
 
 | ID / owner | Failure | L × I | Prevention | Fallback | Validation gate |

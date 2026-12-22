@@ -1,6 +1,8 @@
 # LibreStory | Technology benchmark
 
-**20 December 2026 · Comparative engineering review.** The tables describe design trade-offs. No comparative CPU, GPU or memory timings have been collected for candidate stacks. The only implemented public experiment is a [timing oracle](../experiments/timebase.py). A framework cannot pass on reputation alone.
+**20 December 2026 · Comparative engineering review.** The tables describe initial design trade-offs. See [Windows trials](TRIALS.md) for measurements and unresolved gates. A framework cannot pass on reputation alone.
+
+**Update, 22 December 2026.** The [phase 1 results](PHASE_1_RESULTS.md) compare persistent FFmpeg and MLT engines on one plan and test Qt Quick with 10,000 clips. They favor C++20, Qt Quick, direct FFmpeg and D3D11.
 
 ## Shortlist
 
