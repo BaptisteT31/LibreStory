@@ -33,6 +33,7 @@ if(LIBRESTORY_DESKTOP)
 endif()
 if(LIBRESTORY_MEDIA)
     add_subdirectory(engine)
+    add_subdirectory(workers/media)
 endif()
 
 add_subdirectory(apps/headless)

@@ -34,6 +34,7 @@ enum class Error {
     NoPicture,
     LimitReached,
     Cancelled,
+    WorkerStopped, // keep last, the media protocol checks it
 };
 
 constexpr std::string_view name(Error error) {
@@ -65,6 +66,7 @@ constexpr std::string_view name(Error error) {
     case Error::NoPicture: return "no-picture";
     case Error::LimitReached: return "limit-reached";
     case Error::Cancelled: return "cancelled";
+    case Error::WorkerStopped: return "worker-stopped";
     }
     return "unknown";
 }

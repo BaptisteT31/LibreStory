@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include <algorithm>
+#include <chrono>
+#include <thread>
+
+#include "platform/windows/service.hpp"
+#include "tests/check.hpp"
+#include "tests/media/fixture.hpp"
+#include "workers/media/client.hpp"
+
+using namespace librestory;
+namespace fs = std::filesystem;
+using Clock = std::chrono::steady_clock;
+
+namespace {
+
+double since(Clock::time_point start) { return std::chrono::duration<double, std::milli>(Clock::now() - start).count(); }
+
+int shown(const Image& image) {
+    std::vector<std::uint8_t> light;
+    for (const auto pixel : image.pixels) light.push_back(static_cast<std::uint8_t>(pixel >> 8));
+    return number(light.data(), image.width);
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    CHECK(argc == 3);
+    const fs::path program = argv[1], faulty = argv[2];
+    const fs::path folder = fs::temp_directory_path() / L"librestory-worker-t\u00e9st";
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    const fs::path video = folder / L"\u00e9t\u00e9.mkv", sound = folder / "sound.wav", both = folder / "both.mkv";
+    Fixture picture;
+    for (int i = 0; i < 60; ++i) picture.times.push_back(i * 1001);
+    AudioFixture noise;
+    for (std::int64_t i = 0; i < 2 * 96000; ++i) noise.samples.push_back(static_cast<float>(i * 7919 % 20011 - 10005) / 32768.f);
+    write(folder / "plain.mkv", picture);
+    fs::rename(folder / "plain.mkv", video);
+    write(sound, noise);
+    write(folder / "plain.mkv", picture);
+    mux(both, folder / "plain.mkv", sound);
+
+    { // The same answers as inside this process.
+        MediaProcess media([&] { return startService(program); });
+        const auto source = media.inspect(both), local = inspect(both);
+        CHECK(source && local && source->video && source->audio && source->frameRate == local->frameRate);
+        CHECK(source->video->start == local->video->start && source->video->end == local->video->end);
+        CHECK(source->audio->end == local->audio->end && source->audio->stream == local->audio->stream);
+        auto remote = std::move(RemoteVideo::open(media, video, 0)).value();
+        for (const std::size_t i : {0u, 59u, 20u, 21u, 47u, 48u}) {
+            const auto index = remote.indexAt(Rational(static_cast<std::int64_t>(i) * 1001 + 500, 30000));
+            CHECK(index && *index == i);
+            const auto image = remote.read(i, 4000, 4000);
+            CHECK(image && image->width == fixtureWidth && image->height == fixtureHeight && shown(*image) == static_cast<int>(i));
+        }
+        const auto small = remote.read(3, 100, 100);
+        CHECK(small && small->width == 100 && small->height == 55);
+        CHECK(remote.indexAt(Rational{100}).error() == Error::NoPicture && remote.read(60, 100, 100).error() == Error::NoPicture);
+        auto audio = std::move(RemoteAudio::open(media, sound, 0)).value();
+        CHECK(audio.rate() == 48000 && audio.channels() == 2 && audio.start() == 0 && audio.end() == 96000);
+        const auto block = audio.read(4000, 50000);
+        CHECK(block && std::equal(block->samples.begin(), block->samples.end(), noise.samples.begin() + 8000));
+        CHECK(audio.read(95999, 2).error() == Error::OutsideSource);
+        CHECK(media.inspect(folder / "none.mkv").error() == Error::NotFound);
+        CHECK(RemoteVideo::open(media, sound, 0).error() == Error::InvalidArgument);
+        CHECK(media.failures() == 0);
+
+        // A closed process releases the files, and readers come back by themselves.
+        media.close();
+        fs::rename(video, folder / "moved.mkv");
+        CHECK(remote.read(5, 400, 400).error() == Error::NotFound);
+        fs::rename(folder / "moved.mkv", video);
+        const auto again = remote.read(5, 400, 400);
+        CHECK(again && shown(*again) == 5 && audio.read(0, 10) && media.failures() == 0);
+        write(sound, AudioFixture{"pcm_s16le", std::vector<float>(2 * 1000), 0, 0}); // not possible while it is open
+    }
+
+    MediaProcess media([&] { return startService(faulty, {std::size_t{512} << 20}); });
+    const auto named = [&](const char* name) {
+        const fs::path file = folder / name;
+        fs::copy_file(both, file, fs::copy_options::overwrite_existing);
+        return file;
+    };
+    auto kept = std::move(RemoteVideo::open(media, both, 0)).value();
+    const auto alive = [&] {
+        const auto image = kept.read(7, 400, 400);
+        CHECK(image && shown(*image) == 7);
+    };
+    alive();
+
+    // Each fault is an error for its file and changes nothing for the others.
+    int failures = 0;
+    for (const char* fault : {"crash.mkv", "garbage.mkv", "partial.mkv"}) {
+        const auto file = named(fault);
+        CHECK(media.inspect(file).error() == Error::WorkerStopped && media.failures() == ++failures);
+        alive();
+        CHECK(RemoteVideo::open(media, file, 0).error() == Error::WorkerStopped && media.failures() == ++failures);
+        alive();
+        const auto start = Clock::now();
+        CHECK(media.inspect(file).error() == Error::WorkerStopped && media.failures() == failures); // refused without a try
+        CHECK(since(start) < 50);
+        alive();
+    }
+    const auto once = named("once.mkv");
+    CHECK(RemoteVideo::open(media, once, 0).error() == Error::WorkerStopped && media.failures() == ++failures);
+    CHECK(RemoteVideo::open(media, once, 0));
+
+    CHECK(media.inspect(named("memory.mkv")).error() == Error::LimitReached && media.failures() == failures);
+    alive();
+
+    // A process that hangs is stopped after its limit, or soon after a cancel.
+    const auto hang = named("hang.mkv");
+    const ReadLimits brief{.open = std::chrono::milliseconds{200}};
+    auto start = Clock::now();
+    CHECK(RemoteVideo::open(media, hang, 0, {}, brief).error() == Error::WorkerStopped && media.failures() == ++failures);
+    std::printf("Hang noticed after %.0f ms\n", since(start));
+    CHECK(since(start) < 8000);
+    alive();
+    std::stop_source stop;
+    std::jthread later([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds{200});
+        stop.request_stop();
+    });
+    start = Clock::now();
+    CHECK(media.inspect(hang, stop.get_token()).error() == Error::Cancelled && media.failures() == ++failures);
+    CHECK(since(start) > 150 && since(start) < 8000);
+    alive();
+
+    // A healthy process gives up a request and keeps its files.
+    for (int i = 0; i < 100; ++i) {
+        std::stop_source now;
+        std::jthread cancel([&] { std::this_thread::sleep_for(std::chrono::microseconds{i * 30}); now.request_stop(); });
+        const auto result = kept.read(static_cast<std::size_t>(i * 37 % 60), 400, 400, now.get_token());
+        CHECK(result ? shown(*result) == i * 37 % 60 : result.error() == Error::Cancelled);
+        alive();
+    }
+    CHECK(media.failures() == failures);
+
+    MediaProcess absent([&] { return startService(folder / "none.exe"); });
+    CHECK(absent.inspect(both).error() == Error::WorkerStopped && absent.inspect(both).error() == Error::WorkerStopped);
+
+    start = Clock::now();
+    for (int i = 0; i < 10; ++i) {
+        media.close();
+        CHECK(media.inspect(both));
+    }
+    std::printf("Start and one file: %.0f ms\n", since(start) / 10);
+    media.close();
+    fs::remove_all(folder);
+}

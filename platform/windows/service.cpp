@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "platform/windows/service.hpp"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cwchar>
+#include <vector>
+
+namespace librestory {
+namespace {
+
+struct Close {
+    void operator()(void* handle) const { CloseHandle(handle); }
+};
+using Handle = std::unique_ptr<void, Close>;
+
+Handle own(HANDLE handle) { return Handle(handle == INVALID_HANDLE_VALUE ? nullptr : handle); }
+
+bool writeAll(HANDLE file, const void* data, std::size_t size) {
+    for (auto* at = static_cast<const char*>(data); size;) {
+        DWORD done = 0;
+        if (!WriteFile(file, at, static_cast<DWORD>(std::min<std::size_t>(size, 1u << 20)), &done, nullptr) || !done) return false;
+        at += done;
+        size -= done;
+    }
+    return true;
+}
+
+bool readAll(HANDLE file, void* data, std::size_t size) {
+    for (auto* at = static_cast<char*>(data); size;) {
+        DWORD done = 0;
+        if (!ReadFile(file, at, static_cast<DWORD>(std::min<std::size_t>(size, 1u << 20)), &done, nullptr) || !done) return false;
+        at += done;
+        size -= done;
+    }
+    return true;
+}
+
+class Process : public Service {
+public:
+    ~Process() override {
+        if (pending_) {
+            CancelIo(answers_.get());
+            DWORD ignored = 0;
+            GetOverlappedResult(answers_.get(), &overlapped_, &ignored, TRUE);
+        }
+        if (process_) {
+            TerminateProcess(process_.get(), 1);
+            WaitForSingleObject(process_.get(), 5000); // its files are closed after this
+        }
+    }
+
+    bool start(const std::filesystem::path& program, const ServiceLimits& limits) {
+        SECURITY_ATTRIBUTES inherited{sizeof inherited, nullptr, TRUE};
+        HANDLE read = nullptr, write = nullptr;
+        if (!CreatePipe(&read, &write, &inherited, 1u << 16)) return false;
+        const Handle requestsEnd = own(read);
+        requests_ = own(write);
+        if (!CreatePipe(&read, &write, &inherited, 4096)) return false;
+        const Handle cancelsEnd = own(read);
+        cancels_ = own(write);
+        // Only a named pipe can be read with a time limit.
+        static std::atomic<unsigned> count{0};
+        const std::wstring name = L"\\\\.\\pipe\\librestory-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                                  std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(++count);
+        answers_ = own(CreateNamedPipeW(name.c_str(), PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                                        PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, 4u << 20, 0, nullptr));
+        const Handle answersEnd = own(CreateFileW(name.c_str(), GENERIC_WRITE, 0, &inherited, OPEN_EXISTING, 0, nullptr));
+        event_ = own(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        job_ = own(CreateJobObjectW(nullptr, nullptr));
+        if (!answers_ || !answersEnd || !event_ || !job_) return false;
+        SetHandleInformation(requests_.get(), HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(cancels_.get(), HANDLE_FLAG_INHERIT, 0);
+
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
+        limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
+                                                 JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+        limit.BasicLimitInformation.ActiveProcessLimit = 1;
+        limit.ProcessMemoryLimit = limits.memory;
+        if (!SetInformationJobObject(job_.get(), JobObjectExtendedLimitInformation, &limit, sizeof limit)) return false;
+
+        std::array<HANDLE, 3> handles{requestsEnd.get(), answersEnd.get(), cancelsEnd.get()};
+        std::wstring command = L"\"" + program.wstring() + L"\" --pipes";
+        for (const HANDLE handle : handles) command += L" " + std::to_wstring(reinterpret_cast<std::uintptr_t>(handle));
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        std::vector<char> memory(size);
+        auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(memory.data());
+        if (!InitializeProcThreadAttributeList(attributes, 1, 0, &size)) return false;
+        STARTUPINFOEXW startup{};
+        startup.StartupInfo.cb = sizeof startup;
+        startup.lpAttributeList = attributes;
+        PROCESS_INFORMATION made{};
+        // Suspended until the limits apply.
+        const bool started =
+            UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles.data(), sizeof handles, nullptr, nullptr) &&
+            CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE,
+                           CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr,
+                           &startup.StartupInfo, &made);
+        DeleteProcThreadAttributeList(attributes);
+        if (!started) return false;
+        process_ = own(made.hProcess);
+        const Handle thread = own(made.hThread);
+        return AssignProcessToJobObject(job_.get(), process_.get()) && ResumeThread(thread.get()) != static_cast<DWORD>(-1);
+    }
+
+    bool send(const void* data, std::size_t size) override { return writeAll(requests_.get(), data, size); }
+    void cancel(std::uint64_t request) override { writeAll(cancels_.get(), &request, sizeof request); }
+
+    Read receive(void* data, std::size_t size, std::chrono::milliseconds limit) override {
+        const auto end = GetTickCount64() + static_cast<ULONGLONG>(limit.count());
+        while (filled_ < size) {
+            DWORD done = 0;
+            if (!pending_) {
+                overlapped_ = {};
+                overlapped_.hEvent = event_.get();
+                const auto wanted = static_cast<DWORD>(std::min<std::size_t>(size - filled_, 1u << 24));
+                if (!ReadFile(answers_.get(), static_cast<char*>(data) + filled_, wanted, nullptr, &overlapped_) &&
+                    GetLastError() != ERROR_IO_PENDING)
+                    return Read::Gone;
+                pending_ = true;
+            }
+            const auto now = GetTickCount64();
+            if (WaitForSingleObject(event_.get(), static_cast<DWORD>(end > now ? end - now : 0)) == WAIT_TIMEOUT) return Read::Waiting;
+            pending_ = false;
+            if (!GetOverlappedResult(answers_.get(), &overlapped_, &done, FALSE) || !done) return Read::Gone;
+            filled_ += done;
+        }
+        filled_ = 0;
+        return Read::Done;
+    }
+
+private:
+    Handle requests_, cancels_, answers_, event_, job_, process_;
+    OVERLAPPED overlapped_{};
+    bool pending_ = false;
+    std::size_t filled_ = 0;
+};
+
+} // namespace
+
+std::unique_ptr<Service> startService(const std::filesystem::path& program, const ServiceLimits& limits) {
+    auto process = std::make_unique<Process>();
+    if (!process->start(program, limits)) return nullptr;
+    return process;
+}
+
+std::unique_ptr<ServiceEnd> ServiceEnd::connect(const std::wstring& line) {
+    const auto at = line.rfind(L"--pipes ");
+    unsigned long long in = 0, out = 0, cancels = 0;
+    if (at == std::wstring::npos || std::swscanf(line.c_str() + at, L"--pipes %llu %llu %llu", &in, &out, &cancels) != 3) return nullptr;
+    // A crash ends the process at once, without a dialog.
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    const auto handle = [](unsigned long long value) { return reinterpret_cast<void*>(static_cast<std::uintptr_t>(value)); };
+    return std::unique_ptr<ServiceEnd>(new ServiceEnd(handle(in), handle(out), handle(cancels)));
+}
+
+ServiceEnd::~ServiceEnd() {
+    for (void* handle : {in_, out_, cancels_}) CloseHandle(handle);
+}
+bool ServiceEnd::receive(void* data, std::size_t size) { return readAll(in_, data, size); }
+bool ServiceEnd::send(const void* data, std::size_t size) { return writeAll(out_, data, size); }
+std::uint64_t ServiceEnd::cancelled() {
+    std::uint64_t request = 0;
+    return readAll(cancels_, &request, sizeof request) ? request : 0;
+}
+
+std::filesystem::path programFolder() {
+    std::wstring name(32768, L'\0');
+    name.resize(GetModuleFileNameW(nullptr, name.data(), static_cast<DWORD>(name.size())));
+    return std::filesystem::path(name).parent_path();
+}
+
+std::wstring commandLine() { return GetCommandLineW(); }
+
+} // namespace librestory
