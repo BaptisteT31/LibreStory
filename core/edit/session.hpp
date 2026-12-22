@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <deque>
+#include <optional>
+#include <variant>
+
+#include "core/edit/model.hpp"
+
+namespace librestory {
+
+// Every command that names a clip applies to its whole link group, or fails
+// without changing anything.
+struct InsertClip {
+    TrackId track;
+    Clip clip; // the session assigns the id. A new link is taken from newLink().
+};
+struct RemoveClip { ClipId clip; };
+struct MoveClip { ClipId clip; std::int64_t delta = 0; };
+struct SplitClip { ClipId clip; std::int64_t at = 0; };
+struct TrimHead { ClipId clip; std::int64_t delta = 0; }; // positive shortens
+struct TrimTail { ClipId clip; std::int64_t delta = 0; }; // positive extends
+struct RollTail { ClipId clip; std::int64_t delta = 0; }; // moves the cut after the clip
+struct SlipClip { ClipId clip; Rational delta; };         // moves the source, in seconds
+using Command = std::variant<std::vector<InsertClip>, RemoveClip, MoveClip, SplitClip,
+                             TrimHead, TrimTail, RollTail, SlipClip>;
+
+struct ClipChange {
+    TrackId track;
+    std::optional<Clip> before;
+    std::optional<Clip> after;
+};
+
+struct ChangeSet {
+    std::uint64_t revision = 0;
+    std::vector<ClipChange> clips;
+    std::vector<Range> dirty; // merged, sorted
+};
+
+// Owns the current revision and a bounded history. Not thread safe: one thread
+// edits, any thread may read a snapshot.
+class Session {
+public:
+    static Result<Session> create(Rational rate, std::int32_t sampleRate, std::size_t maxHistory = 1000);
+
+    Result<AssetId> addAsset(Asset);
+    TrackId addTrack(TrackKind);
+    Result<std::uint64_t> setLocked(TrackId, bool);
+    LinkId newLink() { return {nextId_++}; }
+
+    Result<ChangeSet> apply(std::uint64_t base, const Command&);
+    Result<ChangeSet> undo(std::uint64_t base);
+    Result<ChangeSet> redo(std::uint64_t base);
+
+    std::uint64_t revision() const { return revision_; }
+    std::shared_ptr<const Sequence> snapshot() const { return current_; }
+
+private:
+    using Changes = std::vector<ClipChange>;
+    Session() = default;
+    Result<ChangeSet> commit(Changes, std::uint64_t nextId);
+
+    std::shared_ptr<const Sequence> current_;
+    std::uint64_t revision_ = 0;
+    std::uint64_t nextId_ = 1;
+    std::size_t maxHistory_ = 0;
+    std::deque<Changes> undo_;
+    std::vector<Changes> redo_;
+};
+
+} // namespace librestory
