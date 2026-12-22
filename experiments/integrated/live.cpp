@@ -138,6 +138,8 @@ int main(int argc,char** argv) try {
     require(count>=90 && count<=frames,"Invalid frame count");
     std::string policy=argc>2 ? argv[2] : "normal";
     require(policy=="normal" || policy=="mmcss","Unknown scheduling policy");
+    const int poll=argc>3 ? std::stoi(argv[3]) : 4;
+    require(poll>=1 && poll<=4,"Invalid clock poll interval");
     QString label=count==frames ? "hour" : "short";
     QFile log(label+".csv"),state(label+".txt");
     require(log.open(QIODevice::WriteOnly) && state.open(QIODevice::WriteOnly),"Cannot log playback");
@@ -235,7 +237,7 @@ int main(int argc,char** argv) try {
                     detail.write(QString::asprintf("%d,%lld,%lld,%lld,%lld\n",s.n,(long long)s.due,
                                  (long long)s.posted,(long long)s.painted,(long long)s.swapped).toLatin1());
                 require(detail.flush(),"Cannot write stages");
-                printf("policy=%s max_tick_gap_ms=%.3f\n",policy.c_str(),tickGap);
+                printf("policy=%s poll_ms=%d max_tick_gap_ms=%.3f\n",policy.c_str(),poll,tickGap);
                 finished=true;
                 app.quit();
             }
@@ -247,7 +249,7 @@ int main(int argc,char** argv) try {
         started=tickLast=Clock::now();
         if (waveOutRestart(sound.out)) { stop("Cannot start device"); return; }
         running=true;
-        tick.start(4);
+        tick.start(poll);
     });
     int status=app.exec();
     QObject::disconnect(connection);

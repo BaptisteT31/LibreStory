@@ -29,7 +29,7 @@ python -B experiments/integrated/live_report.py
 
 A second console can read checkpoints with `python -B experiments/integrated/live_report.py --progress`. Only a run with a completion record counts. The five one-second audio blocks carry actual PCM with isolated one-LSB pulses on both channels. The test makes no volume changes and captures no microphone or desktop audio. The live video is the raw flash stream in a Qt Quick item. It does not decode 4K footage. The test is independent of the simultaneous 4K workload.
 
-The second argument selects thread scheduling. `normal` is the default and `mmcss` registers the interface and render threads for multimedia playback. `live_report.py --check` returns 1 when a strict limit fails and 2 when the log is unusable.
+The second argument selects thread scheduling. `normal` is the default and `mmcss` registers the interface and render threads for multimedia playback. The third argument is the clock poll interval, 1 to 4 ms. `live_report.py --check` returns 1 when a strict limit fails and 2 when the log is unusable.
 
 ## Archived and traced runs
 
