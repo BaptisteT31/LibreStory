@@ -11,6 +11,7 @@
 #include <mutex>
 #include <source_location>
 
+#include "apps/desktop/exporter.hpp"
 #include "apps/desktop/player.hpp"
 #include "apps/desktop/preview.hpp"
 #include "platform/windows/files.hpp"
@@ -84,6 +85,7 @@ int main(int argc, char** argv) {
     qmlRegisterType<Timeline>("LibreStory", 1, 0, "Timeline");
     qmlRegisterType<Preview>("LibreStory", 1, 0, "Preview");
     qmlRegisterType<Player>("LibreStory", 1, 0, "Player");
+    qmlRegisterType<Exporter>("LibreStory", 1, 0, "Exporter");
     qmlRegisterUncreatableType<Editor>("LibreStory", 1, 0, "Editor", QString());
     QTemporaryDir first, second, fourth, fifth; // outlive the editor, which locks its project
     const auto files = std::make_shared<FullDisk>();
@@ -550,6 +552,111 @@ int main(int argc, char** argv) {
         CHECK(goTo(5) == 5 && preview->message().isEmpty());
         for (const int frame : {12, 13, 30}) CHECK(goTo(frame) == frame && preview->message().contains(QStringLiteral("decoder stop")));
         CHECK(goTo(6) == 6 && preview->message().isEmpty());
+    }
+
+    // Export. Every picture and every sample is read back from the file.
+    auto* exporter = window->findChild<Exporter*>();
+    CHECK(exporter && !exporter->running());
+    {
+        Sequence empty;
+        empty.rate = Rational(30000, 1001);
+        empty.width = fixtureWidth;
+        empty.height = fixtureHeight;
+        Session cut = *Session::restore(empty, 1, 1);
+        const Rational length(90 * 1001, 30000);
+        const AssetId film = *cut.addAsset({Rational{0}, length, file("picture.mkv").generic_string(), 0});
+        const AssetId tone = *cut.addAsset({Rational{0}, length, file("noise.wav").generic_string(), 0});
+        const TrackId lower = cut.addTrack(TrackKind::Video), upper = cut.addTrack(TrackKind::Video);
+        const TrackId voice = cut.addTrack(TrackKind::Audio);
+        const auto moment = [](int frame) { return Rational(frame * 1001, 30000); };
+        CHECK(cut.apply(cut.revision(), std::vector<InsertClip>{
+            {lower, {{}, {}, film, {3, 40}, moment(0), Rational{1}, false}},
+            {lower, {{}, {}, film, {45, 60}, moment(20), Rational{1}, false}},
+            {upper, {{}, {}, film, {10, 20}, moment(70), Rational{1}, false}},
+            {voice, {{}, {}, tone, {5, 50}, moment(30), Rational{1}, false}}}));
+        const auto expected = [](int frame) {
+            if (frame >= 10 && frame < 20) return 70 + frame - 10;
+            if (frame >= 3 && frame < 40) return frame - 3;
+            if (frame >= 45) return 20 + frame - 45;
+            return 0; // black, as picture 0
+        };
+        CHECK(place.mkdir(QStringLiteral("cut")) && ProjectStore::create(files, file("cut"), cut));
+        CHECK(editor.openProject(url("cut")));
+        const auto partial = [&](const char* name) { return QFile::exists(place.filePath(QLatin1String(name)) + QStringLiteral(".librestory-partial")); };
+        const auto finish = [&] { wait([&] { return !exporter->running(); }); };
+        const auto samples = [&](int frame) { return *sampleBoundary(frame, empty.rate, 48000); };
+        for (const char* name : {"out.mkv", "out été.mp4"}) {
+            const QString target = place.filePath(QString::fromUtf8(name));
+            CHECK(exporter->start(QUrl::fromLocalFile(target)) && exporter->running() && !exporter->start(url("other.mkv")));
+            CHECK(editor.apply(SplitClip{clips(editor, 0)[0].id, 30}) && editor.undo()); // editing goes on
+            finish();
+            if (!exporter->succeeded()) std::fprintf(stderr, "%s\n", qPrintable(exporter->message()));
+            CHECK(exporter->succeeded() && exporter->message().contains(QStringLiteral("Exported")));
+            CHECK(!QFile::exists(target + QStringLiteral(".librestory-partial")));
+            const std::filesystem::path written = target.toStdWString();
+            auto reader = std::move(VideoReader::open(written, 0)).value();
+            CHECK(reader.size() == 60);
+            for (int frame = 0; frame < 60; ++frame) {
+                const auto shownPicture = toImage(*reader.read(static_cast<std::size_t>(frame)), reader.info(), fixtureWidth, fixtureHeight);
+                CHECK(shownPicture && shownPicture->width == fixtureWidth && shownPicture->height == fixtureHeight);
+                int value = 0;
+                for (int bit = 0; bit < 16; ++bit) {
+                    const auto pixel = static_cast<std::size_t>((48 + bit / 8 * 64) * fixtureWidth + 48 + bit % 8 * 32);
+                    if ((shownPicture->pixels[pixel] >> 8 & 255) > 125) value |= 1 << bit;
+                }
+                if (value != expected(frame)) std::fprintf(stderr, "%s frame %d shows %d\n", name, frame, value);
+                CHECK(value == expected(frame));
+            }
+            auto heardBack = std::move(AudioReader::open(written, 1)).value();
+            CHECK(heardBack.start() == 0 && heardBack.end() == samples(60));
+            const auto block = *heardBack.read(0, static_cast<int>(samples(60)));
+            if (target.endsWith(QStringLiteral("mkv")))
+                for (std::int64_t i = 0; i < samples(60) * 2; ++i) {
+                    const std::int64_t source = i - samples(5) * 2 + samples(30) * 2;
+                    const bool sounds = i >= samples(5) * 2 && i < samples(50) * 2;
+                    CHECK(block.samples[static_cast<std::size_t>(i)] == (sounds ? noise.samples[static_cast<std::size_t>(source)] : 0.f));
+                }
+        }
+
+        // What could go wrong leaves an earlier export as it was, and no rest.
+        const auto bytes = [&](const char* name) {
+            QFile content(place.filePath(QLatin1String(name)));
+            return content.open(QIODevice::ReadOnly) ? content.readAll() : QByteArray();
+        };
+        const QByteArray good = bytes("out.mkv"), source = bytes("picture.mkv");
+        const auto untouched = [&] { return bytes("out.mkv") == good && !partial("out.mkv"); };
+        CHECK(!exporter->start(url("picture.mkv")) && exporter->message().contains(QStringLiteral("used by this project")));
+        CHECK(!exporter->start(url("PICTURE.MKV")) && bytes("picture.mkv") == source);
+        CHECK(!exporter->start(url("out.avi")) && !exporter->start(QUrl(QStringLiteral("file://server/share/a.mp4"))));
+        files->full = true;
+        CHECK(exporter->start(url("out.mkv")));
+        finish();
+        CHECK(!exporter->succeeded() && exporter->message().contains(QStringLiteral("disk")) && untouched());
+        files->full = false;
+        {
+            const auto taken = std::filesystem::path(place.filePath(QStringLiteral("out.mkv")).toStdWString());
+            auto playing = std::move(VideoReader::open(taken, 0)).value(); // another program shows it
+            CHECK(exporter->start(url("out.mkv")));
+            finish();
+            CHECK(!exporter->succeeded());
+        }
+        CHECK(untouched());
+        CHECK(exporter->start(url("out.mkv")));
+        wait([&] { return partial("out.mkv"); });
+        exporter->cancel();
+        CHECK(!exporter->running() && exporter->message().contains(QStringLiteral("stopped")));
+        wait([&] { return !partial("out.mkv"); });
+        QTest::qWait(100);
+        CHECK(untouched() && !exporter->running() && exporter->message().contains(QStringLiteral("stopped")));
+        CHECK(QFile::rename(place.filePath(QStringLiteral("noise.wav")), place.filePath(QStringLiteral("away.wav"))));
+        CHECK(exporter->start(url("out.mkv")));
+        finish();
+        CHECK(!exporter->succeeded() && exporter->message().contains(QStringLiteral("noise.wav")) && untouched());
+        CHECK(QFile::rename(place.filePath(QStringLiteral("away.wav")), place.filePath(QStringLiteral("noise.wav"))));
+        CHECK(editor.openProject(url("broken")) && exporter->start(url("out.mkv")));
+        finish();
+        CHECK(!exporter->succeeded() && exporter->message().contains(QStringLiteral("crash.mkv")) && untouched());
+        CHECK(place.mkdir(QStringLiteral("nothing")) && editor.createProject(url("nothing")) && !exporter->start(url("out.mkv")));
     }
 
     // 10,000 clips: the whole edit in view, then one screen of it.

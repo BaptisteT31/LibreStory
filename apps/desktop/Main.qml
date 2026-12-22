@@ -22,7 +22,7 @@ ApplicationWindow {
     required property Editor editor
 
     // Space plays, so it must not press the button that was clicked last.
-    component Tool: Button { implicitWidth: contentItem.implicitWidth + 22; focusPolicy: Qt.NoFocus }
+    component Tool: Button { leftPadding: 7; rightPadding: 7; implicitWidth: contentItem.implicitWidth + 14; focusPolicy: Qt.NoFocus }
 
     Shortcut { sequences: [StandardKey.Undo]; onActivated: window.editor.undo() }
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; onActivated: window.editor.redo() }
@@ -39,6 +39,11 @@ ApplicationWindow {
         timeline: timeline
     }
 
+    Exporter {
+        id: exporter
+        editor: window.editor
+    }
+
     Connections {
         target: window.editor
         function onImported(frame) { timeline.goTo(frame); }
@@ -51,6 +56,14 @@ ApplicationWindow {
         fileMode: FileDialog.OpenFiles
         nameFilters: [qsTr("Media files") + " (*.mp4 *.mov *.m4v *.mkv *.webm *.avi *.ts *.mts *.m2ts *.wav *.mp3 *.m4a *.aac *.flac *.ogg *.opus)", qsTr("All files") + " (*)"]
         onAccepted: window.editor.importMedia(selectedFiles)
+    }
+    FileDialog {
+        id: exportFile
+        title: qsTr("Export the edit")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "mp4"
+        nameFilters: [qsTr("Video for sharing, H.264") + " (*.mp4)", qsTr("Lossless video, large file") + " (*.mkv)"]
+        onAccepted: { player.pause(); exporter.start(selectedFile); }
     }
     FolderDialog {
         id: newFolder
@@ -79,6 +92,12 @@ ApplicationWindow {
                 text: window.editor.importing ? qsTr("Stop import") : qsTr("Import…")
                 enabled: window.editor.importing || importFiles.allowed
                 onClicked: window.editor.importing ? window.editor.cancelImport() : importFiles.open()
+            }
+            Tool {
+                objectName: "export"
+                text: exporter.running ? qsTr("Stop export") : qsTr("Export…")
+                enabled: exporter.running || window.editor.open
+                onClicked: exporter.running ? exporter.cancel() : exportFile.open()
             }
             ToolSeparator {}
             Tool { text: qsTr("Undo"); enabled: window.editor.canUndo; onClicked: window.editor.undo() }
@@ -287,7 +306,7 @@ ApplicationWindow {
 
     footer: Label {
         padding: 8
-        text: (player.playing && player.message) || window.editor.message || (window.editor.open ? (window.editor.saved ? qsTr("All changes saved") : qsTr("Changes not saved")) : " ")
+        text: exporter.message || (player.playing && player.message) || window.editor.message || (window.editor.open ? (window.editor.saved ? qsTr("All changes saved") : qsTr("Changes not saved")) : " ")
         color: "#aebacd"
         background: Rectangle { color: "#1b2027" }
         Accessible.role: Accessible.StatusBar

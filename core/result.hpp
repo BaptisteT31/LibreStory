@@ -31,6 +31,7 @@ enum class Error {
     ReadOnly,
     UnsupportedMedia,
     DecodeFailed,
+    EncodeFailed,
     NoPicture,
     LimitReached,
     Cancelled,
@@ -63,6 +64,7 @@ constexpr std::string_view name(Error error) {
     case Error::ReadOnly: return "read-only";
     case Error::UnsupportedMedia: return "unsupported-media";
     case Error::DecodeFailed: return "decode-failed";
+    case Error::EncodeFailed: return "encode-failed";
     case Error::NoPicture: return "no-picture";
     case Error::LimitReached: return "limit-reached";
     case Error::Cancelled: return "cancelled";

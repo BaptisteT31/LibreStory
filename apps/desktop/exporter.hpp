@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <QUrl>
+#include <atomic>
+
+#include "apps/desktop/editor.hpp"
+
+namespace librestory {
+
+// Writes the whole sequence to a video file, in the background and as it was
+// when the export started. The file appears under its name only when it is
+// complete, so a stopped or failed export never damages an earlier one.
+// ponytail: encodes inside the editor. The pictures are our own, but a broken
+// GPU driver could close the window. Edits are stored, so nothing would be lost.
+class Exporter : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(librestory::Editor* editor READ editor WRITE setEditor NOTIFY editorChanged)
+    Q_PROPERTY(bool running READ running NOTIFY changed)
+    Q_PROPERTY(QString message READ message NOTIFY changed)
+
+public:
+    explicit Exporter(QObject* parent = nullptr) : QObject(parent) {}
+
+    Editor* editor() const { return editor_; }
+    void setEditor(Editor*);
+    bool running() const { return running_; }
+    // Progress or the result. Empty after the next edit.
+    QString message() const { return message_; }
+    bool succeeded() const { return succeeded_; }
+
+    // The extension chooses the format: .mp4 for sharing, .mkv without loss.
+    // Replaces an existing file, but never one that the project uses.
+    Q_INVOKABLE bool start(const QUrl& file);
+    Q_INVOKABLE void cancel();
+
+Q_SIGNALS:
+    void editorChanged();
+    void changed();
+
+private:
+    struct Job {
+        std::shared_ptr<const Sequence> sequence;
+        std::map<AssetId, std::filesystem::path> paths;
+        std::filesystem::path file, partial;
+        std::int64_t end = 0; // frame after the last clip
+        bool lossless = false;
+        std::shared_ptr<Files> files;
+        std::uint64_t number = 0;
+    };
+    void work(const Job&, std::stop_token);
+    // Why it failed, or nothing.
+    std::optional<QString> write(const Job&, bool hardware, bool& encoderFailed, std::stop_token);
+    void report(const Job&, bool finished, bool success, const QString&);
+    bool refuse(const QString&);
+
+    Editor* editor_ = nullptr;
+    bool running_ = false;
+    bool succeeded_ = false;
+    QString message_;
+    std::uint64_t number_ = 0; // of the newest export, so that older ones stay silent
+    std::jthread worker_;      // last, so that it stops first
+};
+
+} // namespace librestory
