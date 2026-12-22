@@ -20,4 +20,18 @@ private:
     void* task_ = nullptr;
 };
 
+// Waits for about a millisecond. A normal wait of that length takes about 16,
+// and Windows 11 can ignore a request for finer timers.
+class ShortWait {
+public:
+    ShortWait();
+    ~ShortWait();
+    ShortWait(const ShortWait&) = delete;
+    ShortWait& operator=(const ShortWait&) = delete;
+    void operator()();
+
+private:
+    void* timer_ = nullptr;
+};
+
 } // namespace librestory

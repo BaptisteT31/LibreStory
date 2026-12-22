@@ -95,6 +95,20 @@ std::unique_ptr<SoundOutput> openWindowsSound(int rate) {
     return output;
 }
 
+ShortWait::ShortWait()
+    : timer_(CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS)) {}
+
+ShortWait::~ShortWait() {
+    if (timer_) CloseHandle(timer_);
+}
+
+void ShortWait::operator()() {
+    LARGE_INTEGER due{};
+    due.QuadPart = -10'000; // 1 ms from now
+    if (!timer_ || !SetWaitableTimer(timer_, &due, 0, nullptr, nullptr, FALSE) || WaitForSingleObject(timer_, 100) != WAIT_OBJECT_0)
+        Sleep(1);
+}
+
 PlaybackPriority::PlaybackPriority() {
     DWORD index = 0;
     task_ = AvSetMmThreadCharacteristicsW(L"Playback", &index);

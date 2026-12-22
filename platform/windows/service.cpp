@@ -155,6 +155,7 @@ std::unique_ptr<ServiceEnd> ServiceEnd::connect(const std::wstring& line) {
     // A crash ends the process at once, without a dialog.
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     // Windows slows down processes without a window, but the editor waits for this one.
+    SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
     PROCESS_POWER_THROTTLING_STATE speed{};
     speed.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
     speed.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
