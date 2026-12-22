@@ -191,11 +191,16 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
     const std::int64_t denominator = unit.den();
     const std::int64_t advance = floor(part * Rational{denominator});
     std::int64_t at = floor(start), fraction = floor(offset * Rational{denominator});
+    const double frame = static_cast<double>(sequence_->rate.num()) / static_cast<double>(sequence_->rate.den()) / sequence_->sampleRate;
+    const double volume = static_cast<double>(clip.levels.volume.num()) / static_cast<double>(clip.levels.volume.den());
     float* output = out.data() + (samples.start - first) * 2;
     for (std::int64_t n = 0; n < length; ++n, output += 2) {
+        // From the position in the sequence, so that it does not depend on the request.
+        const double moment = static_cast<double>(samples.start + n) * frame - static_cast<double>(clip.frames.start);
+        const double gain = volume * faded(clip, moment);
         if (fraction == 0 && cutoff == 1) {
-            output[0] += input[(at - low) * 2];
-            output[1] += input[(at - low) * 2 + 1];
+            output[0] += static_cast<float>(gain * static_cast<double>(input[(at - low) * 2]));
+            output[1] += static_cast<float>(gain * static_cast<double>(input[(at - low) * 2 + 1]));
         } else {
             const double shift = static_cast<double>(fraction) / static_cast<double>(denominator);
             double left = 0, right = 0;
@@ -207,8 +212,8 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
                 left += weight * static_cast<double>(input[(at - low + k) * 2]);
                 right += weight * static_cast<double>(input[(at - low + k) * 2 + 1]);
             }
-            output[0] += static_cast<float>(left * cutoff);
-            output[1] += static_cast<float>(right * cutoff);
+            output[0] += static_cast<float>(left * cutoff * gain);
+            output[1] += static_cast<float>(right * cutoff * gain);
         }
         if (clip.reversed) {
             at -= whole;

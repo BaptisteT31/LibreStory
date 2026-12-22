@@ -43,6 +43,15 @@ struct Placement {
     friend bool operator==(const Placement&, const Placement&) = default;
 };
 
+// How loud a sound is, and how a clip appears and disappears. A picture fades
+// through its opacity.
+struct Levels {
+    Rational volume{1};       // factor, sounds only
+    std::int64_t fadeIn = 0;  // frames at the start of the clip
+    std::int64_t fadeOut = 0; // frames at its end. Both together fit into the clip
+    friend bool operator==(const Levels&, const Levels&) = default;
+};
+
 struct Clip {
     ClipId id;
     LinkId link;
@@ -52,6 +61,7 @@ struct Clip {
     Rational speed{1}; // source seconds per sequence second, always positive
     bool reversed = false;
     Placement placement = {}; // pictures only
+    Levels levels = {};
     friend bool operator==(const Clip&, const Clip&) = default;
 };
 
@@ -77,6 +87,9 @@ struct Sequence {
 
 // Source time covered by a number of frames at the speed of a clip.
 Rational sourceSpan(const Sequence&, const Clip&, std::int64_t frames);
+// Share of a clip that is visible or audible, from 0 to 1, at a moment in frames
+// after its start.
+double faded(const Clip&, double moment);
 bool equal(const Sequence&, const Sequence&);
 // Stable across runs and platforms. Covers everything that defines the edit.
 std::uint64_t digest(const Sequence&);

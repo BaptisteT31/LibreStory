@@ -152,14 +152,15 @@ ApplicationWindow {
         }
     }
 
-    // Values in percent, for the selected picture. Always there, so that a
+    // Values of the selected clip. Always there, so that a
     // selection does not resize the preview.
     ScrollView {
         id: placing
         anchors { right: parent.right; top: parent.top; bottom: editing.top }
         width: 240
         visible: window.editor.open
-        enabled: timeline.placement.scale !== undefined && !window.editor.readOnly
+        readonly property var values: Object.assign({}, timeline.placement, timeline.levels)
+        enabled: values.fadeIn !== undefined && !window.editor.readOnly
         contentWidth: availableWidth
         GridLayout {
             columns: 2
@@ -169,41 +170,47 @@ ApplicationWindow {
             Label {
                 Layout.columnSpan: 2
                 Layout.margins: 8
-                text: placing.enabled ? qsTr("Selected picture (%)") : qsTr("Select a picture")
+                text: placing.enabled ? (placing.values.volume === undefined ? qsTr("Selected picture") : qsTr("Selected sound")) : qsTr("Select a clip")
                 color: "#aebacd"
             }
             Repeater {
                 model: [
-                    { field: "x", label: qsTr("Horizontal"), from: -10000, to: 10000 },
-                    { field: "y", label: qsTr("Vertical"), from: -10000, to: 10000 },
-                    { field: "scale", label: qsTr("Scale"), from: 0.1, to: 10000 },
-                    { field: "opacity", label: qsTr("Opacity"), from: 0, to: 100 },
-                    { field: "left", label: qsTr("Crop left"), from: 0, to: 99.9 },
-                    { field: "right", label: qsTr("Crop right"), from: 0, to: 99.9 },
-                    { field: "top", label: qsTr("Crop top"), from: 0, to: 99.9 },
-                    { field: "bottom", label: qsTr("Crop bottom"), from: 0, to: 99.9 }
+                    { field: "volume", label: qsTr("Volume (%)"), from: 0, to: 1000 },
+                    { field: "fadeIn", label: qsTr("Fade in (s)"), from: 0, to: 3600, step: 1 },
+                    { field: "fadeOut", label: qsTr("Fade out (s)"), from: 0, to: 3600, step: 1 },
+                    { field: "x", label: qsTr("Horizontal (%)"), from: -10000, to: 10000 },
+                    { field: "y", label: qsTr("Vertical (%)"), from: -10000, to: 10000 },
+                    { field: "scale", label: qsTr("Scale (%)"), from: 0.1, to: 10000 },
+                    { field: "opacity", label: qsTr("Opacity (%)"), from: 0, to: 100 },
+                    { field: "left", label: qsTr("Crop left (%)"), from: 0, to: 99.9 },
+                    { field: "right", label: qsTr("Crop right (%)"), from: 0, to: 99.9 },
+                    { field: "top", label: qsTr("Crop top (%)"), from: 0, to: 99.9 },
+                    { field: "bottom", label: qsTr("Crop bottom (%)"), from: 0, to: 99.9 }
                 ]
                 RowLayout {
                     id: line
                     required property var modelData
                     Layout.columnSpan: 2
                     Layout.leftMargin: 8
-                    Label { text: line.modelData.label; Layout.preferredWidth: 78; opacity: placing.enabled ? 1 : 0.4 }
+                    // Only what the selected clip has.
+                    visible: placing.values[modelData.field] !== undefined || (placing.values.fadeIn === undefined && modelData.field !== "volume")
+                    Label { text: line.modelData.label; Layout.preferredWidth: 92; opacity: placing.enabled ? 1 : 0.4 }
                     SpinBox {
                         id: box
                         objectName: line.modelData.field
-                        Layout.preferredWidth: 136
+                        Layout.preferredWidth: 122
                         Layout.preferredHeight: 28
                         editable: true
-                        // Tenths of a percent, because a SpinBox only holds integers.
+                        // Tenths, because a SpinBox only holds integers.
                         from: Math.round(line.modelData.from * 10)
                         to: Math.round(line.modelData.to * 10)
-                        stepSize: 10
-                        value: Math.round((timeline.placement[line.modelData.field] ?? 0) * 10)
+                        stepSize: line.modelData.step ?? 10
+                        value: Math.round((placing.values[line.modelData.field] ?? 0) * 10)
                         textFromValue: (value, locale) => Number(value / 10).toLocaleString(locale, "f", 1)
                         valueFromText: (text, locale) => Math.round(Number.fromLocaleString(locale, text) * 10)
                         validator: DoubleValidator { decimals: 1; notation: DoubleValidator.StandardNotation }
-                        onValueModified: timeline.place(line.modelData.field, value / 10)
+                        onValueModified: line.modelData.field in timeline.levels ? timeline.setLevel(line.modelData.field, value / 10)
+                                                                                : timeline.place(line.modelData.field, value / 10)
                         Accessible.name: line.modelData.label
                         // Enter ends the typing, so that Ctrl+Z and Space work on the edit again.
                         Connections {
@@ -218,7 +225,7 @@ ApplicationWindow {
                 Layout.margins: 8
                 text: qsTr("Reset")
                 enabled: placing.enabled
-                onClicked: timeline.resetPlacement()
+                onClicked: timeline.resetSelected()
             }
         }
     }

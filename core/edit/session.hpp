@@ -9,8 +9,8 @@
 namespace librestory {
 
 // Every command that names a clip applies to its whole link group, or fails
-// without changing anything. PlaceClip is the exception: a placement belongs to
-// one picture.
+// without changing anything. PlaceClip is the exception: a placement and
+// levels belong to one clip.
 struct InsertClip {
     TrackId track;
     Clip clip; // the session assigns the id. A new link is taken from newLink().
@@ -26,7 +26,11 @@ struct TrimHead { ClipId clip; std::int64_t delta = 0; }; // positive shortens
 struct TrimTail { ClipId clip; std::int64_t delta = 0; }; // positive extends
 struct RollTail { ClipId clip; std::int64_t delta = 0; }; // moves the cut after the clip
 struct SlipClip { ClipId clip; Rational delta; };         // moves the source, in seconds
-struct PlaceClip { ClipId clip; Placement placement; };
+struct PlaceClip {
+    ClipId clip;
+    Placement placement;
+    std::optional<Levels> levels = {}; // unchanged if absent
+};
 using Command = std::variant<std::vector<InsertClip>, RemoveClip, MoveClip, SplitClip,
                              TrimHead, TrimTail, RollTail, SlipClip, PlaceClip>;
 

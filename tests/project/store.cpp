@@ -69,6 +69,7 @@ Session sample() {
         inserts.push_back({video, clip});
         if (i == 1) inserts.back().clip.placement = {Rational(1, 3), Rational(-1, 4), Rational(1, 2), Rational(1, 9), {}, Rational(2, 9), {}, Rational(3, 5)};
         inserts.push_back({audio, clip});
+        if (i == 2) inserts.back().clip.levels = {Rational(2, 3), 7, 11};
     }
     CHECK(session.apply(session.revision(), inserts));
     return session;
@@ -93,7 +94,7 @@ void edit(Run& run, const std::shared_ptr<Files>& files, const fs::path& path) {
                                            return a.frames.end - a.frames.start < b.frames.end - b.frames.start;
                                        });
         Command command = SlipClip{clip.id, Rational(1, 11 + i)};
-        if (i % 6 == 2) command = PlaceClip{clip.id, {Rational(i, 100), {}, Rational(1, 1 + i), {}, Rational(1, 5), {}, {}, Rational{1}}};
+        if (i % 6 == 2) command = PlaceClip{clip.id, {Rational(i, 100), {}, Rational(1, 1 + i), {}, Rational(1, 5), {}, {}, Rational{1}}, Levels{Rational{1}, 1 + i % 2, 1}};
         if (i % 3 == 1) command = SplitClip{clip.id, clip.frames.start + 3};
         const auto change = i % 5 == 4 ? session.undo(session.revision()) : session.apply(session.revision(), command);
         CHECK(change);
@@ -242,7 +243,7 @@ void refusals() {
     CHECK(format::readManifest(sealed(body)));
     // A newer project is never replaced by its older generation.
     std::string newer = body;
-    newer.replace(newer.find("\"schema\":3"), 10, "\"schema\":4");
+    newer.replace(newer.find("\"schema\":4"), 10, "\"schema\":5");
     CHECK(real->write(path / "project.json", sealed(newer)));
     CHECK(ProjectStore::open(real, path).error() == Error::NewerVersion);
 
@@ -251,10 +252,19 @@ void refusals() {
     const auto placed = plain.snapshot(); // keeps the clips alive during the edits
     for (const auto& clip : placed->tracks[0]->clips)
         CHECK(plain.apply(plain.revision(), PlaceClip{clip.id, {}}));
+    for (const auto& clip : placed->tracks[1]->clips)
+        CHECK(plain.apply(plain.revision(), PlaceClip{clip.id, {}, Levels{}}));
     std::string older = format::manifest(plain);
     older.erase(older.rfind(",\n\"checksum\""));
+    CHECK(older.find("levels") == std::string::npos);
+    { // Schema 3 had no levels.
+        std::string third = older;
+        third.replace(third.find("\"schema\":4"), 10, "\"schema\":3");
+        const auto read = format::readManifest(sealed(third));
+        CHECK(read && digest(*read->snapshot()) == digest(*plain.snapshot()) && !format::isCurrent(third));
+    }
     CHECK(older.find("placement") == std::string::npos);
-    older.replace(older.find("\"schema\":3"), 10, "\"schema\":2");
+    older.replace(older.find("\"schema\":4"), 10, "\"schema\":2");
     const std::string canvas = ",\n\"canvas\":[1920,1080]";
     CHECK(older.find(canvas) != std::string::npos);
     older.erase(older.find(canvas), canvas.size());
@@ -271,7 +281,7 @@ void refusals() {
         const auto change = opened.session.apply(opened.session.revision(),
                                                  PlaceClip{plain.snapshot()->tracks[0]->clips[0].id, half});
         CHECK(change && opened.store.record(opened.session, *change));
-        CHECK(real->read(old / "project.json", 1u << 20)->starts_with("{\"schema\":3,"));
+        CHECK(real->read(old / "project.json", 1u << 20)->starts_with("{\"schema\":4,"));
         const auto next = opened.session.undo(opened.session.revision());
         const std::string kept = *real->read(old / "project.json", 1u << 20);
         CHECK(next && opened.store.record(opened.session, *next)); // the journal again

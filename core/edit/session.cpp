@@ -32,16 +32,24 @@ std::vector<Member> group(const Sequence& sequence, ClipId id) {
     return members;
 }
 
+// A shorter clip keeps as much of its fades as fits.
+Clip fitted(Clip clip) {
+    const std::int64_t length = std::max<std::int64_t>(0, clip.frames.end - clip.frames.start);
+    clip.levels.fadeIn = std::min(clip.levels.fadeIn, length);
+    clip.levels.fadeOut = std::min(clip.levels.fadeOut, length - clip.levels.fadeIn);
+    return clip;
+}
+
 Clip trimmedHead(const Sequence& sequence, Clip clip, std::int64_t delta) {
     if (!clip.reversed) clip.sourceIn = clip.sourceIn + sourceSpan(sequence, clip, delta);
     clip.frames.start = checkedAdd(clip.frames.start, delta);
-    return clip;
+    return fitted(clip);
 }
 
 Clip trimmedTail(const Sequence& sequence, Clip clip, std::int64_t delta) {
     if (clip.reversed) clip.sourceIn = clip.sourceIn - sourceSpan(sequence, clip, delta);
     clip.frames.end = checkedAdd(clip.frames.end, delta);
-    return clip;
+    return fitted(clip);
 }
 
 struct Builder {
@@ -94,8 +102,11 @@ struct Builder {
         for (const auto& member : members) {
             const Clip& clip = *member.clip;
             if (inside(clip)) {
-                change(member, trimmedTail(sequence, clip, command.at - clip.frames.end));
-                Clip tail = trimmedHead(sequence, clip, command.at - clip.frames.start);
+                // No fade at the cut, so that it stays invisible.
+                Clip head = clip, tail = clip;
+                head.levels.fadeOut = tail.levels.fadeIn = 0;
+                change(member, trimmedTail(sequence, head, command.at - clip.frames.end));
+                tail = trimmedHead(sequence, tail, command.at - clip.frames.start);
                 tail.id = {nextId++};
                 tail.link = right;
                 changes.push_back({member.track, std::nullopt, tail});
@@ -150,6 +161,7 @@ struct Builder {
             if (member.clip->id != command.clip) continue;
             Clip clip = *member.clip;
             clip.placement = command.placement;
+            if (command.levels) clip.levels = *command.levels;
             change(member, clip);
         }
     }
@@ -175,12 +187,18 @@ void validate(const Placement& place) {
 void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
     if (kind == TrackKind::Audio && clip.placement != Placement{}) throw Rejected{Error::InvalidArgument};
     validate(clip.placement);
+    const Levels& levels = clip.levels;
+    if (kind == TrackKind::Video && levels.volume != Rational{1}) throw Rejected{Error::InvalidArgument};
+    if (levels.volume < Rational{0} || levels.volume > Rational{10}) throw Rejected{Error::InvalidArgument};
     if (clip.frames.start < 0) throw Rejected{Error::BeforeStart};
     if (clip.frames.empty()) throw Rejected{Error::EmptyClip};
+    const std::int64_t length = clip.frames.end - clip.frames.start;
+    if (levels.fadeIn < 0 || levels.fadeOut < 0 || levels.fadeIn > length || levels.fadeOut > length - levels.fadeIn)
+        throw Rejected{Error::InvalidArgument};
     if (clip.speed <= Rational{0}) throw Rejected{Error::InvalidArgument};
     const auto asset = sequence.assets.find(clip.asset);
     if (asset == sequence.assets.end()) throw Rejected{Error::UnknownAsset};
-    const Rational end = clip.sourceIn + sourceSpan(sequence, clip, clip.frames.end - clip.frames.start);
+    const Rational end = clip.sourceIn + sourceSpan(sequence, clip, length);
     if (clip.sourceIn < asset->second.start || end > asset->second.end)
         throw Rejected{Error::OutsideSource};
 }
@@ -266,6 +284,14 @@ Rational sourceSpan(const Sequence& sequence, const Clip& clip, std::int64_t fra
     return Rational{frames} / sequence.rate * clip.speed;
 }
 
+double faded(const Clip& clip, double moment) {
+    const double left = static_cast<double>(clip.frames.end - clip.frames.start) - moment;
+    double share = 1;
+    if (clip.levels.fadeIn > 0) share = std::min(share, moment / static_cast<double>(clip.levels.fadeIn));
+    if (clip.levels.fadeOut > 0) share = std::min(share, left / static_cast<double>(clip.levels.fadeOut));
+    return std::max(0., share);
+}
+
 bool equal(const Sequence& a, const Sequence& b) {
     return a.rate == b.rate && a.sampleRate == b.sampleRate && a.width == b.width && a.height == b.height && a.assets == b.assets &&
            std::equal(a.tracks.begin(), a.tracks.end(), b.tracks.begin(), b.tracks.end(),
@@ -305,6 +331,9 @@ std::uint64_t digest(const Sequence& sequence) {
             const Placement& place = clip.placement;
             for (const Rational& value : {place.x, place.y, place.scale, place.left, place.top, place.right, place.bottom, place.opacity})
                 hash.add(value);
+            hash.add(clip.levels.volume);
+            hash.add(clip.levels.fadeIn);
+            hash.add(clip.levels.fadeOut);
         }
     }
     return hash.value();

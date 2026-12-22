@@ -2,6 +2,7 @@
 #include "apps/desktop/renderer.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <future>
 #include <utility>
 
@@ -51,9 +52,17 @@ Renderer::Targets Renderer::targets(const Sequence& sequence, const Plan& plan, 
     const auto& layers = plan.at(frame)->video;
     for (auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
         const Clip& clip = layer->clip;
-        if (clip.placement.opacity == Rational{0}) continue;
+        // Half a frame later, so that a fade over one frame shows it at half.
+        const double share = faded(clip, static_cast<double>(frame - clip.frames.start) + 0.5);
+        Placement placement = clip.placement;
+        if (share < 1) {
+            // In steps as fine as compose() uses. An exact product could overflow.
+            const double opacity = static_cast<double>(placement.opacity.num()) / static_cast<double>(placement.opacity.den());
+            placement.opacity = Rational(std::llround(opacity * share * 65536), 65536);
+        }
+        if (placement.opacity == Rational{0}) continue;
         const Asset& asset = sequence.assets.at(clip.asset);
-        Target target{layer->track, mediaPath(asset), {}, asset.stream, {}, clip.placement, {}};
+        Target target{layer->track, mediaPath(asset), {}, asset.stream, {}, placement, {}};
         if (target.file.empty())
             target.problem = asset.file.empty() ? tr("This clip has no media file")
                                                 : tr("The media file is on a network path, which is not supported");
