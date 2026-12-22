@@ -87,6 +87,7 @@ private:
     std::optional<std::size_t> dropTrack(qreal y) const;
     std::optional<Hit> hit(QPointF) const;
     void setPlayhead(std::int64_t);
+    std::int64_t shownCrossfade(std::size_t track, const Clip&) const;
     void setView(qreal origin, qreal zoom);
     void refresh();
 

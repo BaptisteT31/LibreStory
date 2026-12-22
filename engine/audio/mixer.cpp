@@ -6,6 +6,7 @@
 #include <deque>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 
 namespace librestory {
 namespace {
@@ -75,9 +76,9 @@ void Mixer::load(std::shared_ptr<const Sequence> sequence, Paths paths) {
     });
 }
 
-Mixer::Source* Mixer::open(TrackId track, const Asset& asset, const std::filesystem::path& file, std::stop_token stop) {
+Mixer::Source* Mixer::open(TrackId track, bool side, const Asset& asset, const std::filesystem::path& file, std::stop_token stop) {
     const auto found = std::find_if(sources_.begin(), sources_.end(), [&](const Source& s) {
-        return s.track == track && s.file == file && s.stream == asset.stream;
+        return s.track == track && s.side == side && s.file == file && s.stream == asset.stream;
     });
     if (found != sources_.end()) {
         sources_.splice(sources_.begin(), sources_, found);
@@ -89,34 +90,46 @@ Mixer::Source* Mixer::open(TrackId track, const Asset& asset, const std::filesys
         if (!stop.stop_requested()) failed_.insert(file);
         return nullptr;
     }
-    sources_.push_front({track, file, asset.stream, std::move(reader).value(), 0, {}});
+    sources_.push_front({track, side, file, asset.stream, std::move(reader).value(), 0, {}});
     if (sources_.size() > openSources) sources_.pop_back();
     return &sources_.front();
 }
 
 void Mixer::prepare(std::int64_t first, std::stop_token stop) {
     if (!sequence_) return;
-    std::vector<std::pair<std::int64_t, const Clip*>> next;
-    std::map<const Clip*, TrackId> tracks;
+    struct Use {
+        const Clip* clip;
+        TrackId track;
+        bool side; // as in Plan
+    };
+    std::vector<Use> next;
     for (const auto& track : sequence_->tracks) {
         if (track->kind != TrackKind::Audio) continue;
+        const Clip* before = nullptr;
+        bool side = false;
         for (const auto& clip : track->clips) {
+            const std::int64_t cross = clip.levels.crossfade ? crossfade(*sequence_, before, clip) : 0;
+            if (cross) {
+                // The clip that leaves goes on after its end.
+                const auto left = sampleBoundary(clip.frames.start + cross, sequence_->rate, sequence_->sampleRate);
+                if (left && *left > first) next.push_back({before, track->id, side});
+                side = !side;
+            }
             const auto end = sampleBoundary(clip.frames.end, sequence_->rate, sequence_->sampleRate);
-            if (!end || *end <= first) continue;
-            next.emplace_back(clip.frames.start, &clip);
-            tracks.emplace(&clip, track->id);
+            if (end && *end > first) next.push_back({&clip, track->id, side});
+            before = &clip;
         }
     }
-    std::stable_sort(next.begin(), next.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    std::set<std::tuple<TrackId, std::filesystem::path, int>> opened;
-    for (const auto& [start, clip] : next) {
+    std::stable_sort(next.begin(), next.end(), [](const Use& a, const Use& b) { return a.clip->frames.start < b.clip->frames.start; });
+    std::set<std::tuple<TrackId, bool, std::filesystem::path, int>> opened;
+    for (const auto& [clip, track, side] : next) {
         if (stop.stop_requested()) return;
         const Asset& asset = sequence_->assets.at(clip->asset);
         const auto path = paths_.find(clip->asset);
         if (path == paths_.end() || path->second.empty()) continue;
-        if (!opened.emplace(tracks.at(clip), path->second, asset.stream).second) continue;
+        if (!opened.emplace(track, side, path->second, asset.stream).second) continue;
         if (opened.size() > openSources) return;
-        open(tracks.at(clip), asset, path->second, stop);
+        open(track, side, asset, path->second, stop);
     }
 }
 
@@ -164,7 +177,7 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
     const Asset& asset = sequence_->assets.at(clip.asset);
     const auto path = paths_.find(clip.asset);
     if (path == paths_.end() || path->second.empty()) return;
-    Source* source = open(layer.track, asset, path->second, stop);
+    Source* source = open(layer.track, layer.side, asset, path->second, stop);
     if (!source) return;
 
     // Exact source position of the first sample, then a constant step. Positions
@@ -199,7 +212,11 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
     for (std::int64_t n = 0; n < length; ++n, output += 2) {
         // From the position in the sequence, so that it does not depend on the request.
         const double moment = static_cast<double>(samples.start + n) * frame - static_cast<double>(clip.frames.start);
-        const double gain = volume * faded(clip, moment);
+        double gain = volume * faded(clip, moment);
+        if (layer.partner) {
+            const double turn = layer.entered(moment + static_cast<double>(clip.frames.start)) * std::numbers::pi / 2;
+            gain *= layer.leaving ? std::cos(turn) : std::sin(turn);
+        }
         if (fraction == 0 && cutoff == 1) {
             output[0] += static_cast<float>(gain * static_cast<double>(input[(at - low) * 2]));
             output[1] += static_cast<float>(gain * static_cast<double>(input[(at - low) * 2 + 1]));

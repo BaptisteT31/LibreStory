@@ -10,6 +10,9 @@ namespace librestory {
 struct Drawing {
     const Image* picture; // already reduced to about its size on the canvas
     Placement placement;
+    // Below 1 this is a crossfade from the drawing before it: both are drawn over
+    // the same background, and this is the share of the second result.
+    Rational share{1};
 };
 
 // Draws the pictures over black, bottom to top. This is the reference that a GPU

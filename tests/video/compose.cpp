@@ -147,6 +147,28 @@ int main() {
     const std::array over{Drawing{&red, {}}, Drawing{&inset, corner}}, under{Drawing{&inset, corner}, Drawing{&red, {}}};
     CHECK(at(compose(over, 64, 36), 60, 2) == white && at(compose(under, 64, 36), 60, 2) == 0xffff0000);
 
+    // A crossfade mixes two finished pictures, whatever their size and opacity.
+    {
+        std::mt19937 noisy(3);
+        const Image below = noise(64, 36, noisy), first = noise(20, 20, noisy), second = noise(30, 12, noisy);
+        Placement left, right;
+        left.x = Rational(-1, 5);
+        left.opacity = Rational(4, 5);
+        right.x = Rational(1, 5);
+        for (const int percent : {1, 30, 50, 99}) {
+            const std::array pair{Drawing{&below, {}}, Drawing{&first, left}, Drawing{&second, right, Rational(percent, 100)}, Drawing{&inset, corner}};
+            const std::array a{Drawing{&below, {}}, Drawing{&first, left}}, b{Drawing{&below, {}}, Drawing{&second, right}};
+            const Image got = compose(pair, 64, 36), from = compose(a, 64, 36), to = compose(b, 64, 36);
+            for (int y = 0; y < 36; ++y)
+                for (int x = 0; x < 64; ++x)
+                    for (int shift = 0; shift < 24; shift += 8) {
+                        const auto code = [&](const Image& image) { return static_cast<double>(at(image, x, y) >> shift & 255); };
+                        const double light = toLight(code(from) / 255) * (1 - percent / 100.) + toLight(code(to) / 255) * percent / 100;
+                        CHECK(x >= 48 && y < 9 ? code(got) == 255 : std::abs(code(got) - 255 * toCode(light)) < .6);
+                    }
+        }
+    }
+
     // Sizes that were rounded separately leave no black line. A picture is never
     // decoded larger than its box.
     for (const auto& [w, h] : {std::pair{64, 35}, {63, 36}}) {

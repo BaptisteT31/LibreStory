@@ -21,7 +21,8 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Export to an MP4 file (H.264 and AAC) or a lossless MKV file (FFV1 and 24-bit FLAC), with a choice of size, quality and part. The keys I and O mark a part. The file gets its name only when it is complete.
 - A sound level meter. Sound that would exceed full scale is lowered smoothly instead of being cut off.
 - Volume for each sound, and fades for sounds and pictures.
-- Project format 4. Formats 1 to 3 still open.
+- Crossfades between two neighboring clips, for pictures and sounds.
+- Project format 5. Formats 1 to 4 still open.
 - `librestory-headless`, a runner that applies edit commands and prints plans.
 - CMake build with debug and release presets, native tests and an independent Python model that checks random edits.
 - Architecture decision records 001 to 006.

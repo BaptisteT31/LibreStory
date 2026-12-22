@@ -99,6 +99,30 @@ std::uint32_t mixed(const Curve& curve, std::uint32_t below, std::uint32_t above
     return result;
 }
 
+void draw(const Curve& curve, const Drawing& drawing, Image& canvas) {
+    const Image& picture = *drawing.picture;
+    const auto [x, y] = area(drawing, canvas.width, canvas.height);
+    const auto opacity = static_cast<std::uint32_t>(real(drawing.placement.opacity) * 65536 + 0.5);
+    if (opacity == 0 || x.first >= x.last || y.first >= y.last) return;
+    const auto columns = taps(x, picture.width);
+    const auto rows = taps(y, picture.height);
+    const auto stride = static_cast<std::size_t>(picture.width);
+    for (std::size_t j = 0; j < rows.size(); ++j) {
+        const std::uint32_t* a = picture.pixels.data() + rows[j].a * stride;
+        const std::uint32_t* b = picture.pixels.data() + rows[j].b * stride;
+        std::uint32_t* out = canvas.pixels.data() + (static_cast<std::size_t>(y.first) + j) * static_cast<std::size_t>(canvas.width) + x.first;
+        if (x.exact && y.exact && opacity == 65536) {
+            for (std::size_t i = 0; i < columns.size(); ++i) out[i] = a[columns[i].a];
+            continue;
+        }
+        for (std::size_t i = 0; i < columns.size(); ++i) {
+            const Tap& c = columns[i];
+            const std::uint32_t pixel = between(between(a[c.a], a[c.b], c.share), between(b[c.a], b[c.b], c.share), rows[j].share);
+            out[i] = opacity == 65536 ? pixel | 0xff000000 : mixed(curve, out[i], pixel, opacity);
+        }
+    }
+}
+
 } // namespace
 
 bool covers(const Drawing& drawing, int width, int height) {
@@ -111,28 +135,17 @@ Image compose(std::span<const Drawing> drawings, int width, int height) {
     static const Curve curve;
     Image canvas{width, height, {}};
     canvas.pixels.assign(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), 0xff000000);
-    for (const Drawing& drawing : drawings) {
-        const Image& picture = *drawing.picture;
-        const auto [x, y] = area(drawing, width, height);
-        const auto opacity = static_cast<std::uint32_t>(real(drawing.placement.opacity) * 65536 + 0.5);
-        if (opacity == 0 || x.first >= x.last || y.first >= y.last) continue;
-        const auto columns = taps(x, picture.width);
-        const auto rows = taps(y, picture.height);
-        const auto stride = static_cast<std::size_t>(picture.width);
-        for (std::size_t j = 0; j < rows.size(); ++j) {
-            const std::uint32_t* a = picture.pixels.data() + rows[j].a * stride;
-            const std::uint32_t* b = picture.pixels.data() + rows[j].b * stride;
-            std::uint32_t* out = canvas.pixels.data() + (static_cast<std::size_t>(y.first) + j) * static_cast<std::size_t>(width) + x.first;
-            if (x.exact && y.exact && opacity == 65536) {
-                for (std::size_t i = 0; i < columns.size(); ++i) out[i] = a[columns[i].a];
-                continue;
-            }
-            for (std::size_t i = 0; i < columns.size(); ++i) {
-                const Tap& c = columns[i];
-                const std::uint32_t pixel = between(between(a[c.a], a[c.b], c.share), between(b[c.a], b[c.b], c.share), rows[j].share);
-                out[i] = opacity == 65536 ? pixel | 0xff000000 : mixed(curve, out[i], pixel, opacity);
-            }
+    Image background; // of the first picture of a crossfade
+    for (std::size_t i = 0; i < drawings.size(); ++i) {
+        if (i + 1 < drawings.size() && drawings[i + 1].share < Rational{1}) background = canvas;
+        if (i == 0 || drawings[i].share >= Rational{1}) {
+            draw(curve, drawings[i], canvas);
+            continue;
         }
+        draw(curve, drawings[i], background);
+        const auto share = static_cast<std::uint32_t>(real(drawings[i].share) * 65536 + 0.5);
+        for (std::size_t at = 0; at < canvas.pixels.size(); ++at)
+            canvas.pixels[at] = mixed(curve, canvas.pixels[at], background.pixels[at], share);
     }
     return canvas;
 }

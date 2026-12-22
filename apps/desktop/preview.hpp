@@ -50,11 +50,13 @@ protected:
 
 private:
     static constexpr std::int64_t lookahead = 8; // frames
+    static constexpr std::int64_t preparation = 60; // frames, because opening a long file takes a while
     struct Job {
         std::uint64_t number = 0;
         std::int64_t frame = 0;
         Renderer::Targets layers;
         std::vector<Renderer::Targets> next;
+        std::vector<Renderer::Target> soon; // clips that a crossfade brings in
         QSize size;
         std::stop_token stop;
     };

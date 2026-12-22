@@ -119,6 +119,52 @@ int main() {
         CHECK(pieces == *all);
     }
 
+    { // A crossfade between two places of one file, forward and backward, however it is read.
+        for (const bool reversed : {false, true}) {
+            Edit e = edit(Rational{25}, 48000);
+            CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {0, 10}, Rational{1, 2}, Rational{1}, reversed}}));
+            CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {10, 25}, Rational{1}, Rational{1}, false, {}, {Rational{1}, 0, 0, 5}}}));
+            Mixer m = mixer(e, file);
+            const auto all = m.read(0, 48000);
+            CHECK(all && m.reduction() == 1);
+            for (int n = 0; n < 48000; ++n)
+                for (int c = 0; c < 2; ++c) {
+                    const double share = std::clamp((n - 19200) / 9600., 0., 1.) * std::numbers::pi / 2;
+                    const double first = n < 28800 ? static_cast<double>(source(reversed ? 24000 + 19199 - n : 24000 + n, c)) : 0;
+                    const double second = n >= 19200 ? static_cast<double>(source(48000 + n - 19200, c)) : 0;
+                    CHECK(std::abs(static_cast<double>((*all)[static_cast<std::size_t>(n * 2 + c)]) - (first * std::cos(share) + second * std::sin(share))) < 1e-6);
+                }
+            std::vector<float> pieces;
+            for (int at = 0; at < 48000; at += 1024) {
+                const auto piece = m.read(at, std::min(1024, 48000 - at));
+                CHECK(piece);
+                pieces.insert(pieces.end(), piece->begin(), piece->end());
+            }
+            CHECK(pieces == *all);
+
+            // Both places are open before playback begins, because opening a long file takes a while.
+            int openings = 0;
+            Mixer counted([&](const fs::path& path, int stream, std::stop_token stop) -> Result<std::unique_ptr<SoundSource>> {
+                ++openings;
+                auto reader = AudioReader::open(path, stream, stop);
+                if (!reader) return reader.error();
+                return std::unique_ptr<SoundSource>(std::make_unique<SoundOf<AudioReader>>(std::move(reader).value()));
+            });
+            for (const int start : {0, 25000}) { // also from the middle of the crossfade
+                counted.load(e.session.snapshot(), {{e.asset, file}});
+                counted.prepare(start);
+                CHECK(openings == 2);
+                std::vector<float> played;
+                for (int at = start; at < 48000; at += 1024) {
+                    const auto piece = counted.read(at, std::min(1024, 48000 - at));
+                    CHECK(piece);
+                    played.insert(played.end(), piece->begin(), piece->end());
+                }
+                CHECK(openings == 2 && std::equal(played.begin(), played.end(), all->begin() + start * 2, all->end()));
+            }
+        }
+    }
+
     { // Too loud: lowered smoothly, never above full scale, and exact elsewhere.
         Edit e = edit(Rational{25}, 48000);
         const TrackId other = e.session.addTrack(TrackKind::Audio);

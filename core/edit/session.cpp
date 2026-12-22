@@ -36,7 +36,8 @@ std::vector<Member> group(const Sequence& sequence, ClipId id) {
 Clip fitted(Clip clip) {
     const std::int64_t length = std::max<std::int64_t>(0, clip.frames.end - clip.frames.start);
     clip.levels.fadeIn = std::min(clip.levels.fadeIn, length);
-    clip.levels.fadeOut = std::min(clip.levels.fadeOut, length - clip.levels.fadeIn);
+    clip.levels.crossfade = std::min(clip.levels.crossfade, length);
+    clip.levels.fadeOut = std::min(clip.levels.fadeOut, length - std::max(clip.levels.fadeIn, clip.levels.crossfade));
     return clip;
 }
 
@@ -104,7 +105,7 @@ struct Builder {
             if (inside(clip)) {
                 // No fade at the cut, so that it stays invisible.
                 Clip head = clip, tail = clip;
-                head.levels.fadeOut = tail.levels.fadeIn = 0;
+                head.levels.fadeOut = tail.levels.fadeIn = tail.levels.crossfade = 0;
                 change(member, trimmedTail(sequence, head, command.at - clip.frames.end));
                 tail = trimmedHead(sequence, tail, command.at - clip.frames.start);
                 tail.id = {nextId++};
@@ -195,6 +196,8 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
     const std::int64_t length = clip.frames.end - clip.frames.start;
     if (levels.fadeIn < 0 || levels.fadeOut < 0 || levels.fadeIn > length || levels.fadeOut > length - levels.fadeIn)
         throw Rejected{Error::InvalidArgument};
+    if (levels.crossfade < 0 || levels.crossfade > length - levels.fadeOut || (levels.crossfade && levels.fadeIn))
+        throw Rejected{Error::InvalidArgument};
     if (clip.speed <= Rational{0}) throw Rejected{Error::InvalidArgument};
     const auto asset = sequence.assets.find(clip.asset);
     if (asset == sequence.assets.end()) throw Rejected{Error::UnknownAsset};
@@ -203,11 +206,25 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
         throw Rejected{Error::OutsideSource};
 }
 
-std::vector<Range> dirtyRanges(const std::vector<ClipChange>& changes) {
+std::vector<Range> dirtyRanges(const std::vector<ClipChange>& changes, const Sequence& base, const Sequence& next) {
     std::vector<Range> ranges;
+    // The end of a clip can show in a crossfade to the one after it.
+    const auto after = [&](const Sequence& sequence, TrackId id, const Clip& changedClip) {
+        for (const auto& track : sequence.tracks)
+            if (track->id == id)
+                for (const auto& clip : track->clips)
+                    if (clip.frames.start == changedClip.frames.end && clip.levels.crossfade)
+                        ranges.push_back({clip.frames.start, clip.frames.start + clip.levels.crossfade});
+    };
     for (const auto& change : changes) {
-        if (change.before) ranges.push_back(change.before->frames);
-        if (change.after) ranges.push_back(change.after->frames);
+        if (change.before) {
+            ranges.push_back(change.before->frames);
+            after(base, change.track, *change.before);
+        }
+        if (change.after) {
+            ranges.push_back(change.after->frames);
+            after(next, change.track, *change.after);
+        }
     }
     std::sort(ranges.begin(), ranges.end(), [](const Range& a, const Range& b) { return a.start < b.start; });
     std::vector<Range> merged;
@@ -284,6 +301,14 @@ Rational sourceSpan(const Sequence& sequence, const Clip& clip, std::int64_t fra
     return Rational{frames} / sequence.rate * clip.speed;
 }
 
+std::int64_t crossfade(const Sequence& sequence, const Clip* before, const Clip& clip) {
+    if (!clip.levels.crossfade || !before || before->frames.end != clip.frames.start || before->levels.fadeOut) return 0;
+    const Asset& asset = sequence.assets.at(before->asset);
+    const Rational end = before->sourceIn + sourceSpan(sequence, *before, before->frames.end - before->frames.start);
+    const Rational rest = before->reversed ? before->sourceIn - asset.start : asset.end - end;
+    return std::min(clip.levels.crossfade, floor(rest * sequence.rate / before->speed));
+}
+
 double faded(const Clip& clip, double moment) {
     const double left = static_cast<double>(clip.frames.end - clip.frames.start) - moment;
     double share = 1;
@@ -334,6 +359,7 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(clip.levels.volume);
             hash.add(clip.levels.fadeIn);
             hash.add(clip.levels.fadeOut);
+            hash.add(clip.levels.crossfade);
         }
     }
     return hash.value();
@@ -431,7 +457,7 @@ Result<ChangeSet> Session::commit(Changes changes, std::uint64_t nextId) {
     try {
         auto next = std::make_shared<const Sequence>(changed(*current_, changes));
         ChangeSet result{revision_ + 1, std::move(changes), {}};
-        result.dirty = dirtyRanges(result.clips);
+        result.dirty = dirtyRanges(result.clips, *current_, *next);
         current_ = std::move(next);
         nextId_ = nextId;
         ++revision_;

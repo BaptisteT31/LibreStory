@@ -70,6 +70,7 @@ Session sample() {
         if (i == 1) inserts.back().clip.placement = {Rational(1, 3), Rational(-1, 4), Rational(1, 2), Rational(1, 9), {}, Rational(2, 9), {}, Rational(3, 5)};
         inserts.push_back({audio, clip});
         if (i == 2) inserts.back().clip.levels = {Rational(2, 3), 7, 11};
+        if (i == 3) inserts.back().clip.levels = {Rational{1}, 0, 5, 9};
     }
     CHECK(session.apply(session.revision(), inserts));
     return session;
@@ -243,9 +244,19 @@ void refusals() {
     CHECK(format::readManifest(sealed(body)));
     // A newer project is never replaced by its older generation.
     std::string newer = body;
-    newer.replace(newer.find("\"schema\":4"), 10, "\"schema\":5");
+    newer.replace(newer.find("\"schema\":5"), 10, "\"schema\":6");
     CHECK(real->write(path / "project.json", sealed(newer)));
     CHECK(ProjectStore::open(real, path).error() == Error::NewerVersion);
+
+    { // Schema 4 had levels without a crossfade.
+        std::string fourth = body;
+        fourth.replace(fourth.find("\"schema\":5"), 10, "\"schema\":4");
+        const std::string field = ",\"crossfade\":0";
+        CHECK(fourth.find(field) != std::string::npos);
+        for (auto at = fourth.find(field); at != std::string::npos; at = fourth.find(field)) fourth.erase(at, field.size());
+        const auto read = format::readManifest(sealed(fourth));
+        CHECK(read && digest(*read->snapshot()) == digest(*run.session.snapshot()) && !format::isCurrent(fourth));
+    }
 
     // Schema 2 had no canvas and no placement.
     Session plain = sample();
@@ -259,12 +270,12 @@ void refusals() {
     CHECK(older.find("levels") == std::string::npos);
     { // Schema 3 had no levels.
         std::string third = older;
-        third.replace(third.find("\"schema\":4"), 10, "\"schema\":3");
+        third.replace(third.find("\"schema\":5"), 10, "\"schema\":3");
         const auto read = format::readManifest(sealed(third));
         CHECK(read && digest(*read->snapshot()) == digest(*plain.snapshot()) && !format::isCurrent(third));
     }
     CHECK(older.find("placement") == std::string::npos);
-    older.replace(older.find("\"schema\":4"), 10, "\"schema\":2");
+    older.replace(older.find("\"schema\":5"), 10, "\"schema\":2");
     const std::string canvas = ",\n\"canvas\":[1920,1080]";
     CHECK(older.find(canvas) != std::string::npos);
     older.erase(older.find(canvas), canvas.size());
@@ -281,7 +292,7 @@ void refusals() {
         const auto change = opened.session.apply(opened.session.revision(),
                                                  PlaceClip{plain.snapshot()->tracks[0]->clips[0].id, half});
         CHECK(change && opened.store.record(opened.session, *change));
-        CHECK(real->read(old / "project.json", 1u << 20)->starts_with("{\"schema\":4,"));
+        CHECK(real->read(old / "project.json", 1u << 20)->starts_with("{\"schema\":5,"));
         const auto next = opened.session.undo(opened.session.revision());
         const std::string kept = *real->read(old / "project.json", 1u << 20);
         CHECK(next && opened.store.record(opened.session, *next)); // the journal again

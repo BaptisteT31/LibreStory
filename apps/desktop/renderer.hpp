@@ -4,8 +4,10 @@
 #include <QSize>
 #include <atomic>
 #include <functional>
+#include <future>
 #include <list>
 #include <map>
+#include <mutex>
 #include <tuple>
 
 #include "apps/desktop/media_service.hpp"
@@ -29,12 +31,22 @@ public:
         Rational time;
         Placement placement;
         QSize box; // largest size at which the whole picture is needed
+        ClipId clip;
+        ClipId partner = {}; // the other clip of a crossfade
+        double share = 1;    // of this clip in the crossfade
+        bool entering = false;
+        bool side = false; // see Layer
     };
     using Targets = std::vector<Target>; // top to bottom
     using Shared = std::shared_ptr<const Image>;
     struct Layers {
-        std::vector<std::pair<Shared, Placement>> pictures; // top to bottom
-        QString problem;                                    // why others are missing, or nothing
+        struct Picture {
+            Shared image;
+            Placement placement;
+            Rational share{1}; // see Drawing
+        };
+        std::vector<Picture> pictures; // top to bottom
+        QString problem;               // why others are missing, or nothing
     };
 
     // What a frame needs on a canvas of this size. The plan must contain it.
@@ -43,6 +55,9 @@ public:
     static std::int64_t bytes(QSize);
     // Only the layers that can be seen. Later calls are faster, thanks to a cache.
     Layers visible(const Targets&, QSize, std::stop_token);
+    // Opens and decodes a picture that is needed soon, without waiting for it. Only
+    // for a lane that nothing uses until then.
+    void prepare(const Target&, std::stop_token);
     // Null without a picture.
     static Shared draw(const Layers&, QSize);
     // Closes all files.
@@ -56,18 +71,22 @@ private:
         std::uint64_t number; // tells apart two openings of one file
         std::size_t last = 0; // picture of the previous request
     };
-    // One for each track: tracks decode at the same time, and two of them can use
-    // different times of one file.
+    // One for each track, and a second one for crossfades: they decode at the same
+    // time, and two of them can use different times of one file.
     struct Lane {
         MediaProcess media{mediaServices()};
         std::list<Source> sources; // most recent first
+        std::mutex mutex;          // prepare() works beside the others
+        ClipId prepared;
+        std::future<void> preparing; // last, so that it ends first
     };
     using Key = std::tuple<std::uint64_t, std::size_t, int, int>; // opening, picture, box
 
-    // Runs on several threads, each with its own lane.
-    std::pair<Shared, QString> decode(Lane&, const Target&, std::stop_token);
+    // Runs on several threads, usually each with its own lane.
+    std::pair<Shared, QString> decode(Lane&, const Target&, std::size_t sources, std::stop_token);
+    std::size_t sourcesPerLane() const;
 
-    std::map<TrackId, Lane> lanes_;
+    std::map<std::pair<TrackId, bool>, Lane> lanes_;
     std::map<std::tuple<std::filesystem::path, int, int, int>, QSize> sizes_; // of a picture, by file, stream and box
     std::atomic<std::uint64_t> openings_ = 0;
     LeaseCache<Key, Shared> images_{cacheBytes};
