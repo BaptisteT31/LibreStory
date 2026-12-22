@@ -30,6 +30,9 @@ if(LIBRESTORY_MEDIA)
     add_executable(test_mixer media/mixer.cpp media/fixture.cpp)
     target_link_libraries(test_mixer PRIVATE librestory_media FFmpeg::libraries)
     add_test(NAME media.mixer COMMAND test_mixer)
+    add_executable(test_writer media/writer.cpp)
+    target_link_libraries(test_writer PRIVATE librestory_media)
+    add_test(NAME media.writer COMMAND test_writer)
     add_executable(test_compose video/compose.cpp)
     target_link_libraries(test_compose PRIVATE librestory_media)
     add_test(NAME video.compose COMMAND test_compose)
@@ -42,7 +45,7 @@ if(LIBRESTORY_MEDIA)
     add_test(NAME media.codecs COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/media/codecs.py $<TARGET_FILE:test_media>
         $<TARGET_FILE:test_audio>)
-    set_tests_properties(video.compose media.reader media.audio media.mixer media.worker media.codecs PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77
+    set_tests_properties(video.compose media.writer media.reader media.audio media.mixer media.worker media.codecs PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${FFMPEG_ROOT}/bin")
 endif()
 

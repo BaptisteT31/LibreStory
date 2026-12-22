@@ -2,6 +2,7 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 
+#include "apps/desktop/exporter.hpp"
 #include "apps/desktop/player.hpp"
 #include "apps/desktop/preview.hpp"
 #include "platform/windows/sound_output.hpp"
@@ -14,6 +15,7 @@ int main(int argc, char** argv) {
     qmlRegisterType<Timeline>("LibreStory", 1, 0, "Timeline");
     qmlRegisterType<Preview>("LibreStory", 1, 0, "Preview");
     qmlRegisterType<Player>("LibreStory", 1, 0, "Player");
+    qmlRegisterType<Exporter>("LibreStory", 1, 0, "Exporter");
     qmlRegisterUncreatableType<Editor>("LibreStory", 1, 0, "Editor", QStringLiteral("Created by the application"));
 
     const PlaybackPriority priority; // this thread moves the picture

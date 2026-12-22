@@ -33,13 +33,6 @@ QString explain(Error error) {
 
 std::filesystem::path path(const QUrl& url) { return url.toLocalFile().toStdWString(); }
 
-// Letter drives and relative paths. Not server shares or device paths.
-bool isLocal(const std::filesystem::path& file) {
-    const std::wstring& text = file.native(); // the generic form merges leading slashes
-    const auto slash = [&](std::size_t i) { return i < text.size() && (text[i] == L'/' || text[i] == L'\\'); };
-    return !text.empty() && !(slash(0) && slash(1));
-}
-
 std::int64_t ceiling(const Rational& value) { return -floor(Rational{0} - value); }
 
 // ponytail: opening reads every packet, so a huge recording can take minutes.
@@ -100,6 +93,12 @@ bool Editor::createProject(const QUrl& folder) {
     if (!store) return say(explain(store.error()), false);
     adopt(std::move(store).value(), std::move(session).value(), path(folder));
     return say(tr("Project created"), true);
+}
+
+bool Editor::isLocal(const std::filesystem::path& file) {
+    const std::wstring& text = file.native(); // the generic form merges leading slashes
+    const auto slash = [&](std::size_t i) { return i < text.size() && (text[i] == L'/' || text[i] == L'\\'); };
+    return !text.empty() && !(slash(0) && slash(1));
 }
 
 std::filesystem::path Editor::mediaPath(const Asset& asset) const {

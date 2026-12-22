@@ -43,6 +43,9 @@ public:
     // Where the file of an asset is now. Empty if it has none, or if it is on a
     // network path: a project from someone else must not contact a server.
     std::filesystem::path mediaPath(const Asset&) const;
+    // Letter drives and relative paths. Not server shares or device paths.
+    static bool isLocal(const std::filesystem::path&);
+    const std::shared_ptr<Files>& files() const { return files_; }
 
     // Both refuse a folder that already has a project.
     Q_INVOKABLE bool createProject(const QUrl& folder);
