@@ -223,8 +223,87 @@ ApplicationWindow {
             editor: window.editor
             frame: timeline.playhead
             playing: player.playing
+            timeline: timeline
+            clip: true
             Accessible.role: Accessible.Graphic
             Accessible.name: qsTr("Picture at the playhead")
+
+            // Outline of the selected picture. Dragging it moves the picture, and a
+            // corner changes its size around its centre. The release is one edit.
+            Item {
+                id: outline
+                objectName: "outline"
+                readonly property var place: timeline.placement
+                property point moved: Qt.point(0, 0) // while dragging, in pixels
+                property real factor: 1
+                readonly property real wide: preview.fitted.width * (place.scale ?? 100) / 100 * factor
+                readonly property real tall: preview.fitted.height * (place.scale ?? 100) / 100 * factor
+                readonly property real middleX: preview.canvas.x + preview.canvas.width * (0.5 + (place.x ?? 0) / 100) + moved.x
+                readonly property real middleY: preview.canvas.y + preview.canvas.height * (0.5 + (place.y ?? 0) / 100) + moved.y
+                function finish() {
+                    const x = (place.x ?? 0) + 100 * moved.x / preview.canvas.width;
+                    const y = (place.y ?? 0) + 100 * moved.y / preview.canvas.height;
+                    const scale = Math.max(0.1, Math.min(10000, (place.scale ?? 100) * factor));
+                    moved = Qt.point(0, 0);
+                    factor = 1;
+                    timeline.placeAt(x, y, scale);
+                }
+                visible: preview.fitted.width > 0 && place.scale !== undefined && !player.playing && !window.editor.readOnly
+                x: middleX - wide / 2 + wide * (place.left ?? 0) / 100
+                y: middleY - tall / 2 + tall * (place.top ?? 0) / 100
+                width: wide * (1 - ((place.left ?? 0) + (place.right ?? 0)) / 100)
+                height: tall * (1 - ((place.top ?? 0) + (place.bottom ?? 0)) / 100)
+                Rectangle { anchors.fill: parent; color: "transparent"; border { color: "#ffb363"; width: 1 } }
+                MouseArea {
+                    property point from
+                    property bool dragging: false
+                    anchors.fill: parent
+                    cursorShape: Qt.SizeAllCursor
+                    preventStealing: true
+                    onPressed: mouse => { from = mapToItem(preview, mouse.x, mouse.y); dragging = false; }
+                    onPositionChanged: mouse => {
+                        const at = mapToItem(preview, mouse.x, mouse.y);
+                        let x = at.x - from.x, y = at.y - from.y;
+                        // A click that shakes a little is not a move.
+                        if (!dragging && Math.abs(x) < Application.styleHints.startDragDistance && Math.abs(y) < Application.styleHints.startDragDistance) return;
+                        dragging = true;
+                        // The middle of the canvas attracts the picture.
+                        const toX = -preview.canvas.width * (outline.place.x ?? 0) / 100, toY = -preview.canvas.height * (outline.place.y ?? 0) / 100;
+                        if (Math.abs(x - toX) < 6) x = toX;
+                        if (Math.abs(y - toY) < 6) y = toY;
+                        outline.moved = Qt.point(x, y);
+                    }
+                    onReleased: if (dragging) outline.finish()
+                    onCanceled: outline.moved = Qt.point(0, 0)
+                }
+                Repeater {
+                    model: 4
+                    Rectangle {
+                        required property int index
+                        objectName: "corner" + index
+                        // Inside the preview, also when the picture is larger.
+                        x: Math.max(-outline.x, Math.min(preview.width - outline.x - width, (index % 2 ? outline.width : 0) - width / 2))
+                        y: Math.max(-outline.y, Math.min(preview.height - outline.y - height, (index > 1 ? outline.height : 0) - height / 2))
+                        width: 10
+                        height: 10
+                        color: "#ffb363"
+                        MouseArea {
+                            property real from
+                            function reach(mouse) {
+                                const at = mapToItem(preview, mouse.x, mouse.y);
+                                return Math.max(1, Math.hypot(at.x - outline.middleX, at.y - outline.middleY));
+                            }
+                            anchors { fill: parent; margins: -4 }
+                            cursorShape: index % 3 ? Qt.SizeBDiagCursor : Qt.SizeFDiagCursor
+                            preventStealing: true
+                            onPressed: mouse => from = reach(mouse)
+                            onPositionChanged: mouse => outline.factor = reach(mouse) / from
+                            onReleased: outline.finish()
+                            onCanceled: outline.factor = 1
+                        }
+                    }
+                }
+            }
         }
         Label {
             anchors.centerIn: parent

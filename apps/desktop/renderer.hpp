@@ -44,6 +44,7 @@ public:
             Shared image;
             Placement placement;
             Rational share{1}; // see Drawing
+            ClipId clip = {};
         };
         std::vector<Picture> pictures; // top to bottom
         QString problem;               // why others are missing, or nothing

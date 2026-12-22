@@ -53,9 +53,31 @@ void Preview::setPlaying(bool playing) {
     if (playing_) request();
 }
 
+void Preview::setTimeline(Timeline* timeline) {
+    if (timeline == timeline_) return;
+    if (timeline_) disconnect(timeline_, nullptr, this, nullptr);
+    timeline_ = timeline;
+    if (timeline_) connect(timeline_, &Timeline::selectionChanged, this, &Preview::outlineChanged);
+    Q_EMIT timelineChanged();
+    Q_EMIT outlineChanged();
+}
+
+QRectF Preview::canvas() const {
+    if (image_.isNull()) return {};
+    const QSizeF size = QSizeF(image_.size()).scaled(boundingRect().size(), Qt::KeepAspectRatio);
+    return {QPointF((width() - size.width()) / 2, (height() - size.height()) / 2), size};
+}
+
+QSizeF Preview::fitted() const {
+    if (!timeline_) return {};
+    const auto found = std::ranges::find_if(sizes_, [&](const auto& entry) { return entry.first == timeline_->selected(); });
+    return found == sizes_.end() ? QSizeF() : QSizeF(found->second).scaled(canvas().size(), Qt::KeepAspectRatio);
+}
+
 void Preview::geometryChange(const QRectF& now, const QRectF& before) {
     QQuickItem::geometryChange(now, before);
     if (now.size() != before.size()) request();
+    Q_EMIT outlineChanged();
     update();
 }
 
@@ -81,11 +103,11 @@ void Preview::request() {
     const QSize canvas(sequence->width, sequence->height);
     const QSize size = canvas.width() <= box.width() && canvas.height() <= box.height()
                            ? canvas : canvas.scaled(box, Qt::KeepAspectRatio).expandedTo({1, 1});
-    if (!plan || (*plan)->spans().front().video.empty()) return publish(number, frame_, {}, {});
+    if (!plan || (*plan)->spans().front().video.empty()) return publish(number, frame_, {}, {}, {});
     const auto pathOf = [this](const Asset& asset) { return editor_->mediaPath(asset); };
     Job job{number, frame_, Renderer::targets(*sequence, **plan, frame_, size, pathOf), {}, {}, size, reading_.get_token()};
     if (std::ranges::all_of(job.layers, [](const Renderer::Target& target) { return target.file.empty(); }))
-        return publish(number, frame_, {}, job.layers.empty() ? QString() : job.layers.front().problem);
+        return publish(number, frame_, {}, job.layers.empty() ? QString() : job.layers.front().problem, {});
     if (playing_) {
         // Half of the cache, so that pictures stay until they are shown.
         std::int64_t room = Renderer::cacheBytes / 2;
@@ -109,14 +131,16 @@ void Preview::request() {
     wake_.notify_one();
 }
 
-void Preview::publish(std::uint64_t number, std::int64_t frame, QImage image, const QString& message) {
+void Preview::publish(std::uint64_t number, std::int64_t frame, QImage image, const QString& message, Sizes sizes) {
     if (number <= published_) return;
     published_ = number;
     shownFrame_ = frame;
     message_ = message;
     image_ = std::move(image);
     newImage_ = true;
+    sizes_ = std::move(sizes);
     Q_EMIT shown();
+    Q_EMIT outlineChanged();
     update();
 }
 
@@ -135,17 +159,19 @@ void Preview::work(std::stop_token stop) {
         const Job& job = *next;
         QImage image;
         QString message;
+        Sizes sizes;
         {
             const auto layers = renderer_.visible(job.layers, job.size, job.stop);
             message = layers.problem;
+            for (const auto& picture : layers.pictures) sizes.emplace_back(picture.clip, QSize(picture.image->width, picture.image->height));
             if (auto drawn = Renderer::draw(layers, job.size)) image = wrapped(std::move(drawn));
         }
         if (job.stop.stop_requested()) continue;
         for (const Renderer::Target& target : job.soon)
             if (std::ranges::none_of(job.layers, [&](const Renderer::Target& now) { return now.track == target.track && now.side == target.side; }))
                 renderer_.prepare(target, job.stop);
-        QMetaObject::invokeMethod(this, [this, job = job, image, message] {
-            if (!job.stop.stop_requested()) publish(job.number, job.frame, image, message);
+        QMetaObject::invokeMethod(this, [this, job = job, image, message, sizes] {
+            if (!job.stop.stop_requested()) publish(job.number, job.frame, image, message, sizes);
         }, Qt::QueuedConnection);
         for (const Renderer::Targets& later : job.next) {
             if (stop.stop_requested() || superseded()) break;
@@ -173,8 +199,7 @@ QSGNode* Preview::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
     }
     if (newImage_) node->setTexture(window()->createTextureFromImage(image_));
     newImage_ = false;
-    const QSizeF size = QSizeF(image_.size()).scaled(boundingRect().size(), Qt::KeepAspectRatio);
-    node->setRect(QRectF(QPointF((width() - size.width()) / 2, (height() - size.height()) / 2), size));
+    node->setRect(canvas());
     return node;
 }
 

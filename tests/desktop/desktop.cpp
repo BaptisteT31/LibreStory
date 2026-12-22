@@ -558,6 +558,57 @@ int main(int argc, char** argv) {
         QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
         CHECK(clips(editor, 1)[0].placement == Placement{} && timeline->placement()[QStringLiteral("left")] == 0.);
         CHECK(clips(editor, 0)[0].placement == Placement{});
+        // The mouse in the preview: one drag moves, a corner resizes, and each is one edit.
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(12, 1));
+        CHECK(goTo(12) == 52);
+        auto* outline = named(window->contentItem(), QStringLiteral("outline"));
+        const QRectF canvas = preview->canvas();
+        const auto edges = [&] { return QRectF(outline->position(), outline->size()); };
+        const auto near = [](const QRectF& a, const QRectF& b) {
+            return std::abs(a.x() - b.x()) < 1 && std::abs(a.y() - b.y()) < 1 && std::abs(a.width() - b.width()) < 1 && std::abs(a.height() - b.height()) < 1;
+        };
+        const auto pull = [&](QPointF grip, QPointF by) {
+            const QPoint begin = preview->mapToScene(grip).toPoint(), finish = (preview->mapToScene(grip) + by).toPoint();
+            QTest::mousePress(window, Qt::LeftButton, {}, begin);
+            QTest::mouseMove(window, (begin + finish) / 2);
+            QTest::mouseMove(window, finish);
+            save("window-outline.png");
+            QTest::mouseRelease(window, Qt::LeftButton, {}, finish);
+        };
+        CHECK(outline && outline->isVisible() && near(edges(), canvas));
+        const auto untouched = digest(*editor.sequence());
+        pull(canvas.center(), {3, 2}); // a click that shakes
+        pull(canvas.center(), {0, 0});
+        CHECK(digest(*editor.sequence()) == untouched);
+        // Half the size, by the corner at the bottom right.
+        const QPointF inside = canvas.bottomRight() - QPointF(3, 3), middle = canvas.center();
+        pull(inside, (middle - inside) / 2);
+        const Placement halved = clips(editor, 1)[0].placement;
+        CHECK(halved.x == Rational{0} && halved.y == Rational{0} && std::abs(100 * halved.scale.num() - 50 * halved.scale.den()) <= halved.scale.den());
+        wait([&] { return preview->settled(); });
+        CHECK(near(edges(), {middle - QPointF(canvas.width(), canvas.height()) / 4, canvas.size() / 2}));
+        // A quarter of the canvas to the left, straight although the hand is not.
+        pull(middle, {-canvas.width() / 4, 4});
+        const Placement aside = clips(editor, 1)[0].placement;
+        CHECK(aside.y == Rational{0} && aside.scale == halved.scale && std::abs(100 * aside.x.num() + 25 * aside.x.den()) <= aside.x.den());
+        wait([&] { return preview->settled(); });
+        CHECK(std::abs(edges().center().x() - (middle.x() - canvas.width() / 4)) < 1.5);
+        // Away from the middle, which attracts the picture, a shaking click changes nothing either.
+        const auto settledAside = digest(*editor.sequence());
+        pull(edges().center(), {4, 0});
+        CHECK(digest(*editor.sequence()) == settledAside);
+        // The outline follows a crop, and hides with the picture.
+        timeline->place(QStringLiteral("left"), 50);
+        CHECK(std::abs(edges().width() - canvas.width() / 4) < 1.5);
+        timeline->goTo(50);
+        wait([&] { return preview->settled(); });
+        CHECK(!outline->isVisible());
+        timeline->goTo(12);
+        for (int i = 0; i < 3; ++i) CHECK(editor.undo());
+        CHECK(digest(*editor.sequence()) == untouched && goTo(12) == 52 && near(edges(), canvas));
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(5, 0)); // another clip is chosen, below this one
+        wait([&] { return preview->settled(); });
+
         // Fades, in seconds. The picture of the lower track shines through.
         QTest::mouseClick(window, Qt::LeftButton, {}, at(12, 1));
         CHECK(!timeline->levels().contains(QStringLiteral("volume")) && timeline->levels()[QStringLiteral("fadeIn")] == 0.);

@@ -7,6 +7,7 @@
 
 #include "apps/desktop/editor.hpp"
 #include "apps/desktop/renderer.hpp"
+#include "apps/desktop/timeline.hpp"
 
 namespace librestory {
 
@@ -19,6 +20,12 @@ class Preview : public QQuickItem {
     Q_PROPERTY(qint64 frame READ frame WRITE setFrame NOTIFY frameChanged)
     Q_PROPERTY(bool playing READ playing WRITE setPlaying NOTIFY playingChanged)
     Q_PROPERTY(QString message READ message NOTIFY shown)
+    // Whose selected clip can be placed with the mouse.
+    Q_PROPERTY(librestory::Timeline* timeline READ timeline WRITE setTimeline NOTIFY timelineChanged)
+    // The canvas in this item, and the size that the whole picture of the selected
+    // clip has on it at scale 1. Empty if that clip is not on screen.
+    Q_PROPERTY(QRectF canvas READ canvas NOTIFY outlineChanged)
+    Q_PROPERTY(QSizeF fitted READ fitted NOTIFY outlineChanged)
 
 public:
     explicit Preview(QQuickItem* parent = nullptr);
@@ -30,6 +37,10 @@ public:
     void setFrame(qint64);
     // While playing, the pictures after the playhead are prepared.
     bool playing() const { return playing_; }
+    Timeline* timeline() const { return timeline_; }
+    void setTimeline(Timeline*);
+    QRectF canvas() const;
+    QSizeF fitted() const;
     void setPlaying(bool);
     // Why there is no picture, or nothing.
     QString message() const { return message_; }
@@ -42,6 +53,8 @@ Q_SIGNALS:
     void editorChanged();
     void frameChanged();
     void playingChanged();
+    void timelineChanged();
+    void outlineChanged();
     void shown();
 
 protected:
@@ -61,7 +74,8 @@ private:
         std::stop_token stop;
     };
     void request();
-    void publish(std::uint64_t number, std::int64_t frame, QImage, const QString& message);
+    using Sizes = std::vector<std::pair<ClipId, QSize>>; // of the pictures on screen
+    void publish(std::uint64_t number, std::int64_t frame, QImage, const QString& message, Sizes sizes);
     void work(std::stop_token);
     bool superseded();
 
@@ -74,6 +88,8 @@ private:
     std::uint64_t published_ = 0;
     QString message_;
     QImage image_;
+    Sizes sizes_;
+    Timeline* timeline_ = nullptr;
     bool newImage_ = false;
     std::stop_source reading_; // stops when another project opens
 
