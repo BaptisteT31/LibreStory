@@ -44,7 +44,7 @@ The window test runs without a display or a GPU. It sends events to its own wind
 
 ## Build the media engine
 
-LibreStory uses its own reduced FFmpeg: shared libraries under LGPL 2.1 or later, local files only, made with the same compiler as Qt. Build it once from Git Bash. It takes about ten minutes, mostly for its configuration step.
+LibreStory uses its own reduced FFmpeg: shared libraries under LGPL 2.1 or later, local files only, made with the same compiler as Qt. Build it once from Git Bash. It takes 10 to 15 minutes, mostly for its configuration step.
 
 ```sh
 scripts/build_ffmpeg.sh --download
