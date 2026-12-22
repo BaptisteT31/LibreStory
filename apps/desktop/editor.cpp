@@ -152,6 +152,9 @@ bool Editor::insert(const std::filesystem::path& file, const MediaSource& source
         source.frameRate <= Rational{240}) {
         Sequence sequence = *before;
         sequence.rate = source.frameRate;
+        const auto side = [](int pixels) { return std::clamp((pixels + 1) / 2 * 2, 16, 16384); };
+        sequence.width = side(source.width);
+        sequence.height = side(source.height);
         auto adapted = Session::restore(std::move(sequence), next.revision() + 1, next.nextId());
         if (!adapted) return say(explain(adapted.error()), false);
         next = std::move(adapted).value();

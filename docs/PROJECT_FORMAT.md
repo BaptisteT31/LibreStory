@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 2 · Not stable yet.** Schema 1 projects still open, and become schema 2 when saved. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 3 · Not stable yet.** Schema 1 and 2 projects still open. The first edit or save writes them as schema 3. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -13,7 +13,18 @@ A project is one folder. Everything in it is UTF-8 text.
 
 ## Manifest
 
-One JSON object with `schema`, `revision`, `nextId`, `rate`, `sampleRate`, `assets`, `tracks` and `checksum`. Numbers are integers. Exact times and rates are `[numerator, denominator]`. A clip stores its frame range in the sequence, the lowest source time it uses in seconds, its speed and its direction.
+One JSON object with `schema`, `revision`, `nextId`, `rate`, `sampleRate`, `canvas`, `assets`, `tracks` and `checksum`. Numbers are integers. Exact times and rates are `[numerator, denominator]`. A clip stores its frame range in the sequence, the lowest source time it uses in seconds, its speed and its direction.
+
+`canvas` is the picture size of the sequence in pixels, `[width, height]`. Both are even. Schema 1 and 2 had none and use 1920 by 1080.
+
+A picture clip that does not simply fill the canvas also has a `placement`. All its values are fractions:
+
+| Field | Meaning |
+|---|---|
+| `x`, `y` | Centre of the picture, measured from the centre of the canvas in canvas widths and heights. Positive is right and down |
+| `scale` | 1 fits the whole picture on the canvas |
+| `left`, `top`, `right`, `bottom` | Hidden part on each side, as a share of the picture. The rest stays in place |
+| `opacity` | From 0 to 1 |
 
 An asset is one stream of one media file: its extent in seconds, `file` and `stream`, the position in that file. `file` uses forward slashes. It is relative to the project folder if the file is inside it, so the folder can move as a whole, and absolute otherwise. It is empty for a clip without media. Schema 1 had neither field.
 
@@ -25,7 +36,7 @@ The checksum is CRC-64/XZ over every byte before `,\n"checksum"`. It is verified
 
 One record per line: a decimal checksum, a space and a JSON object with `revision`, `nextId` and `changes`. Each change is `[track, before, after]`, where a missing side is `null`. The checksum continues from the previous record, so records cannot be removed, repeated or reordered unnoticed.
 
-Applying a record requires the exact `before` value and passes the same checks as a new edit. A new generation is written when a journal reaches 16 MiB.
+Applying a record requires the exact `before` value and passes the same checks as a new edit. A new generation is written when a journal reaches 16 MiB, and at the first edit of a project with an older schema.
 
 ## Saving
 

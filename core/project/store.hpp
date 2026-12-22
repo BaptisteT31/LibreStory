@@ -49,6 +49,7 @@ private:
     std::uint64_t chain_ = 0;  // checksum of the last valid record
     std::uint64_t valid_ = 0;  // journal bytes up to that record
     bool readOnly_ = false;
+    bool outdated_ = false; // the current manifest has an older schema
 };
 
 struct ProjectStore::Opened {

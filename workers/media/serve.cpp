@@ -64,7 +64,7 @@ public:
                 out.put<std::uint8_t>(extent.has_value());
                 if (extent) out.put(extent->stream).put(extent->start).put(extent->end);
             }
-            out.put(media.frameRate).put(media.skippedStreams);
+            out.put(media.frameRate).put(media.width).put(media.height).put(media.skippedStreams);
             break;
         }
         case Request::OpenVideo: {

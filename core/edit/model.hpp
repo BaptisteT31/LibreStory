@@ -31,6 +31,18 @@ struct Asset {
     friend bool operator==(const Asset&, const Asset&) = default;
 };
 
+// Where a picture goes on the canvas. Everything is a fraction, so an edit looks
+// the same at every output size.
+struct Placement {
+    Rational x; // centre of the picture, from the centre of the canvas, in canvas widths
+    Rational y; // the same in canvas heights, positive is down
+    Rational scale{1}; // 1 fits the whole picture on the canvas
+    // Hidden part on each side, as a fraction of the picture. The rest stays in place.
+    Rational left, top, right, bottom;
+    Rational opacity{1};
+    friend bool operator==(const Placement&, const Placement&) = default;
+};
+
 struct Clip {
     ClipId id;
     LinkId link;
@@ -39,6 +51,7 @@ struct Clip {
     Rational sourceIn; // lowest source time used, also for a reversed clip
     Rational speed{1}; // source seconds per sequence second, always positive
     bool reversed = false;
+    Placement placement = {}; // pictures only
     friend bool operator==(const Clip&, const Clip&) = default;
 };
 
@@ -56,6 +69,8 @@ struct Track {
 struct Sequence {
     Rational rate{25};
     std::int32_t sampleRate = 48000;
+    std::int32_t width = 1920; // canvas, both sides even because video formats need it
+    std::int32_t height = 1080;
     std::map<AssetId, Asset> assets;
     std::vector<std::shared_ptr<const Track>> tracks; // bottom to top
 };
