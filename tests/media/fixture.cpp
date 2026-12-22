@@ -116,3 +116,66 @@ void write(const std::filesystem::path& path, const Fixture& fixture) {
     avio_closep(&file->pb);
     avformat_free_context(file);
 }
+
+void write(const std::filesystem::path& path, const AudioFixture& fixture) {
+    const std::string name = path.string();
+    AVFormatContext* file = nullptr;
+    CHECK(avformat_alloc_output_context2(&file, nullptr, nullptr, name.c_str()) >= 0);
+    const AVCodec* encoder = avcodec_find_encoder_by_name(fixture.codec.c_str());
+    CHECK(encoder);
+    AVCodecContext* codec = avcodec_alloc_context3(encoder);
+    const bool planar = fixture.codec == "aac";
+    codec->sample_fmt = planar                          ? AV_SAMPLE_FMT_FLTP
+                        : fixture.codec == "pcm_f32le"  ? AV_SAMPLE_FMT_FLT
+                        : fixture.codec == "pcm_s24le"  ? AV_SAMPLE_FMT_S32
+                                                        : AV_SAMPLE_FMT_S16;
+    codec->sample_rate = 48000;
+    codec->time_base = {1, 48000};
+    codec->bit_rate = 256000;
+    av_channel_layout_default(&codec->ch_layout, 2);
+    if (file->oformat->flags & AVFMT_GLOBALHEADER) codec->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+    CHECK(avcodec_open2(codec, encoder, nullptr) >= 0);
+    AVStream* stream = avformat_new_stream(file, nullptr);
+    stream->time_base = codec->time_base;
+    CHECK(avcodec_parameters_from_context(stream->codecpar, codec) >= 0);
+    CHECK(avio_open(&file->pb, name.c_str(), AVIO_FLAG_WRITE) >= 0);
+    CHECK(avformat_write_header(file, nullptr) >= 0);
+    AVFrame* frame = av_frame_alloc();
+    AVPacket* packet = av_packet_alloc();
+    const std::size_t total = fixture.samples.size() / 2;
+    const std::size_t step = codec->frame_size ? static_cast<std::size_t>(codec->frame_size) : 1024;
+    for (std::size_t at = 0;; at += step) {
+        const bool more = at < total;
+        if (more) {
+            const std::size_t count = std::min(step, total - at);
+            frame->format = codec->sample_fmt;
+            frame->nb_samples = static_cast<int>(count);
+            frame->sample_rate = 48000;
+            CHECK(av_channel_layout_copy(&frame->ch_layout, &codec->ch_layout) >= 0);
+            CHECK(av_frame_get_buffer(frame, 0) >= 0);
+            for (std::size_t i = 0; i < count * 2; ++i) {
+                const float value = fixture.samples[at * 2 + i];
+                if (planar) reinterpret_cast<float*>(frame->data[i % 2])[i / 2] = value;
+                else if (codec->sample_fmt == AV_SAMPLE_FMT_FLT) reinterpret_cast<float*>(frame->data[0])[i] = value;
+                else if (codec->sample_fmt == AV_SAMPLE_FMT_S32)
+                    reinterpret_cast<std::int32_t*>(frame->data[0])[i] = static_cast<std::int32_t>(value * 32768.0f) * 65536;
+                else reinterpret_cast<std::int16_t*>(frame->data[0])[i] = static_cast<std::int16_t>(value * 32768.0f);
+            }
+            frame->pts = static_cast<std::int64_t>(at) + (static_cast<std::int64_t>(at) >= fixture.gapAt ? fixture.gap : 0);
+        }
+        CHECK(avcodec_send_frame(codec, more ? frame : nullptr) >= 0);
+        if (more) av_frame_unref(frame);
+        while (avcodec_receive_packet(codec, packet) >= 0) {
+            av_packet_rescale_ts(packet, codec->time_base, stream->time_base);
+            packet->stream_index = 0;
+            CHECK(av_interleaved_write_frame(file, packet) >= 0);
+        }
+        if (!more) break;
+    }
+    CHECK(av_write_trailer(file) >= 0);
+    av_packet_free(&packet);
+    av_frame_free(&frame);
+    avcodec_free_context(&codec);
+    avio_closep(&file->pb);
+    avformat_free_context(file);
+}

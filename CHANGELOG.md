@@ -8,7 +8,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 
 - Headless core: exact rational time, linked edit commands with bounded undo, immutable render plans, request cancellation and byte-bounded leases.
 - Project storage with two generations, a checksummed journal and recovery. See the [format](docs/PROJECT_FORMAT.md).
-- Media engine: file analysis and exact picture access by time, on a reduced FFmpeg 9.1 build.
+- Media engine: file analysis, exact pictures by time and exact sound by sample, on a reduced FFmpeg 9.1 build.
 - A first desktop window that opens a project and edits its timeline. It cannot import or play media.
 - `librestory-headless`, a runner that applies edit commands and prints plans.
 - CMake build with debug and release presets, native tests and an independent Python model that checks random edits.

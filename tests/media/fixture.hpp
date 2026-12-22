@@ -21,5 +21,15 @@ inline constexpr int fixtureWidth = 320;
 inline constexpr int fixtureHeight = 176;
 
 void write(const std::filesystem::path&, const Fixture&);
+// Two channels at 48 kHz, interleaved. Time jumps ahead by `gap` samples at the
+// sample `gapAt`, which must be a multiple of 1024.
+struct AudioFixture {
+    std::string codec = "pcm_s16le";
+    std::vector<float> samples;
+    std::int64_t gapAt = 0;
+    std::int64_t gap = 0;
+};
+
+void write(const std::filesystem::path&, const AudioFixture&);
 // The number drawn as sixteen gray blocks in the first plane, or -1.
 int number(const std::uint8_t* plane, int stride, int bytesPerSample = 1, int maximum = 255);
