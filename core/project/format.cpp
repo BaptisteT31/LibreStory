@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "core/project/format.hpp"
+
+#include <array>
+#include <charconv>
+#include <stdexcept>
+#include <utility>
+#include <variant>
+
+namespace librestory::format {
+namespace {
+
+struct Malformed : std::runtime_error {
+    Malformed() : std::runtime_error("Malformed project text") {}
+};
+
+// The subset of JSON that the format uses. Fractional numbers are refused.
+struct Json {
+    using Array = std::vector<Json>;
+    using Object = std::vector<std::pair<std::string, Json>>;
+    std::variant<std::nullptr_t, bool, std::int64_t, std::string, Array, Object> value;
+
+    template <class T>
+    const T& as() const {
+        if (const T* found = std::get_if<T>(&value)) return *found;
+        throw Malformed();
+    }
+    const Json& operator[](std::string_view key) const {
+        for (const auto& [name, item] : as<Object>())
+            if (name == key) return item;
+        throw Malformed();
+    }
+    std::uint64_t id() const {
+        const auto number = as<std::int64_t>();
+        if (number < 0) throw Malformed();
+        return static_cast<std::uint64_t>(number);
+    }
+    Rational rational() const {
+        const auto& pair = as<Array>();
+        if (pair.size() != 2 || pair[1].as<std::int64_t>() <= 0) throw Malformed();
+        return {pair[0].as<std::int64_t>(), pair[1].as<std::int64_t>()};
+    }
+};
+
+class Parser {
+public:
+    explicit Parser(std::string_view text) : text_(text) {}
+
+    Json document() {
+        Json result = value(0);
+        if (peek() != '\0' || at_ != text_.size()) throw Malformed();
+        return result;
+    }
+
+private:
+    char peek() {
+        while (at_ < text_.size() && std::string_view(" \t\r\n").find(text_[at_]) != std::string_view::npos) ++at_;
+        return at_ < text_.size() ? text_[at_] : '\0';
+    }
+    bool take(char wanted) {
+        if (peek() != wanted) return false;
+        ++at_;
+        return true;
+    }
+    void expect(char wanted) {
+        if (!take(wanted)) throw Malformed();
+    }
+    Json word(std::string_view expected, Json result) {
+        if (text_.substr(at_, expected.size()) != expected) throw Malformed();
+        at_ += expected.size();
+        return result;
+    }
+    // ponytail: no escapes, since nothing stores free text yet. Media paths will need them.
+    std::string string() {
+        expect('"');
+        const auto end = text_.find('"', at_);
+        if (end == std::string_view::npos) throw Malformed();
+        const auto content = text_.substr(at_, end - at_);
+        for (const char c : content)
+            if (c == '\\' || static_cast<unsigned char>(c) < 0x20) throw Malformed();
+        at_ = end + 1;
+        return std::string(content);
+    }
+    Json number() {
+        std::int64_t result = 0;
+        const auto [end, error] = std::from_chars(text_.data() + at_, text_.data() + text_.size(), result);
+        if (error != std::errc{}) throw Malformed();
+        at_ = static_cast<std::size_t>(end - text_.data());
+        return {result};
+    }
+    Json value(int depth) {
+        if (depth > 16) throw Malformed();
+        switch (peek()) {
+        case '{': {
+            ++at_;
+            Json::Object object;
+            if (take('}')) return {object};
+            do {
+                (void)peek();
+                auto key = string();
+                expect(':');
+                for (const auto& [name, item] : object)
+                    if (name == key) throw Malformed();
+                object.emplace_back(std::move(key), value(depth + 1));
+            } while (take(','));
+            expect('}');
+            return {std::move(object)};
+        }
+        case '[': {
+            ++at_;
+            Json::Array array;
+            if (take(']')) return {array};
+            do array.push_back(value(depth + 1));
+            while (take(','));
+            expect(']');
+            return {std::move(array)};
+        }
+        case '"': return {string()};
+        case 't': return word("true", {true});
+        case 'f': return word("false", {false});
+        case 'n': return word("null", {nullptr});
+        default: return number();
+        }
+    }
+
+    std::string_view text_;
+    std::size_t at_ = 0;
+};
+
+std::string text(const Rational& value) {
+    return "[" + std::to_string(value.num()) + "," + std::to_string(value.den()) + "]";
+}
+
+std::string text(const Clip& clip) {
+    return "{\"id\":" + std::to_string(clip.id.value) + ",\"link\":" + std::to_string(clip.link.value) +
+           ",\"asset\":" + std::to_string(clip.asset.value) + ",\"start\":" + std::to_string(clip.frames.start) +
+           ",\"end\":" + std::to_string(clip.frames.end) + ",\"in\":" + text(clip.sourceIn) +
+           ",\"speed\":" + text(clip.speed) + ",\"reversed\":" + (clip.reversed ? "true}" : "false}");
+}
+
+std::string text(const std::optional<Clip>& clip) { return clip ? text(*clip) : "null"; }
+
+Clip clip(const Json& json) {
+    return {{json["id"].id()},
+            {json["link"].id()},
+            {json["asset"].id()},
+            {json["start"].as<std::int64_t>(), json["end"].as<std::int64_t>()},
+            json["in"].rational(),
+            json["speed"].rational(),
+            json["reversed"].as<bool>()};
+}
+
+std::optional<Clip> optionalClip(const Json& json) {
+    if (std::holds_alternative<std::nullptr_t>(json.value)) return std::nullopt;
+    return clip(json);
+}
+
+std::string hex(std::uint64_t value) {
+    std::string result(16, '0');
+    for (std::size_t i = 16; i-- > 0; value >>= 4) result[i] = "0123456789abcdef"[value & 15];
+    return result;
+}
+
+constexpr std::string_view seal = ",\n\"checksum\":\"";
+constexpr std::string_view closing = "\"}\n";
+
+} // namespace
+
+std::uint64_t checksum(std::string_view data, std::uint64_t previous) {
+    static const auto table = [] {
+        std::array<std::uint64_t, 256> entries{};
+        for (std::uint64_t i = 0; i < 256; ++i) {
+            std::uint64_t entry = i;
+            for (int bit = 0; bit < 8; ++bit) entry = entry & 1 ? (entry >> 1) ^ 0xc96c5795d7870f42 : entry >> 1;
+            entries[i] = entry;
+        }
+        return entries;
+    }();
+    std::uint64_t state = ~previous;
+    for (const char c : data) state = table[(state ^ static_cast<unsigned char>(c)) & 0xff] ^ (state >> 8);
+    return ~state;
+}
+
+std::string manifest(const Session& session) {
+    const auto sequence = session.snapshot();
+    std::string out = "{\"schema\":" + std::to_string(schema) + ",\n\"revision\":" + std::to_string(session.revision()) +
+                      ",\n\"nextId\":" + std::to_string(session.nextId()) + ",\n\"rate\":" + text(sequence->rate) +
+                      ",\n\"sampleRate\":" + std::to_string(sequence->sampleRate) + ",\n\"assets\":[";
+    const char* separator = "\n";
+    for (const auto& [id, asset] : sequence->assets) {
+        out += separator + ("{\"id\":" + std::to_string(id.value)) + ",\"start\":" + text(asset.start) +
+               ",\"end\":" + text(asset.end) + "}";
+        separator = ",\n";
+    }
+    out += "],\n\"tracks\":[";
+    separator = "\n";
+    for (const auto& track : sequence->tracks) {
+        out += separator + ("{\"id\":" + std::to_string(track->id.value)) + ",\"kind\":\"" +
+               (track->kind == TrackKind::Audio ? "audio" : "video") + "\",\"locked\":" +
+               (track->locked ? "true" : "false") + ",\"clips\":[";
+        separator = "\n";
+        for (const auto& item : track->clips) {
+            out += separator + text(item);
+            separator = ",\n";
+        }
+        out += "]}";
+        separator = ",\n";
+    }
+    out += "]";
+    const std::string sum = hex(checksum(out));
+    return out.append(seal).append(sum).append(closing);
+}
+
+Result<Session> readManifest(std::string_view data) {
+    // Check the bytes first. Only an intact file is worth interpreting.
+    const std::size_t tail = seal.size() + 16 + closing.size();
+    if (data.size() < tail || !data.ends_with(closing)) return Error::Damaged;
+    const auto body = data.substr(0, data.size() - tail);
+    const auto end = data.substr(body.size());
+    if (!end.starts_with(seal) || end.substr(seal.size(), 16) != hex(checksum(body))) return Error::Damaged;
+    try {
+        const Json json = Parser(data).document();
+        const auto version = json["schema"].as<std::int64_t>();
+        if (version > schema) return Error::NewerVersion;
+        if (version != schema) return Error::Damaged;
+        const auto hz = json["sampleRate"].as<std::int64_t>();
+        if (!std::in_range<std::int32_t>(hz)) return Error::Damaged;
+        Sequence sequence{json["rate"].rational(), static_cast<std::int32_t>(hz), {}, {}};
+        for (const auto& item : json["assets"].as<Json::Array>())
+            if (!sequence.assets.emplace(AssetId{item["id"].id()},
+                                         Asset{item["start"].rational(), item["end"].rational()}).second)
+                return Error::Damaged;
+        for (const auto& item : json["tracks"].as<Json::Array>()) {
+            const auto& kind = item["kind"].as<std::string>();
+            if (kind != "video" && kind != "audio") return Error::Damaged;
+            Track track{{item["id"].id()}, kind == "audio" ? TrackKind::Audio : TrackKind::Video,
+                        item["locked"].as<bool>(), {}};
+            for (const auto& entry : item["clips"].as<Json::Array>()) track.clips.push_back(clip(entry));
+            sequence.tracks.push_back(std::make_shared<const Track>(std::move(track)));
+        }
+        return Session::restore(std::move(sequence), json["revision"].id(), json["nextId"].id());
+    } catch (const Malformed&) {
+        return Error::Damaged;
+    }
+}
+
+std::string record(const Record& record) {
+    std::string out = "{\"revision\":" + std::to_string(record.revision) + ",\"nextId\":" +
+                      std::to_string(record.nextId) + ",\"changes\":[";
+    const char* separator = "";
+    for (const auto& change : record.changes) {
+        out += separator + ("[" + std::to_string(change.track.value)) + "," + text(change.before) + "," +
+               text(change.after) + "]";
+        separator = ",";
+    }
+    return out + "]}";
+}
+
+Result<Record> readRecord(std::string_view data) {
+    try {
+        const Json json = Parser(data).document();
+        Record result{json["revision"].id(), json["nextId"].id(), {}};
+        for (const auto& item : json["changes"].as<Json::Array>()) {
+            const auto& parts = item.as<Json::Array>();
+            if (parts.size() != 3) return Error::Damaged;
+            result.changes.push_back({{parts[0].id()}, optionalClip(parts[1]), optionalClip(parts[2])});
+        }
+        return result;
+    } catch (const Malformed&) {
+        return Error::Damaged;
+    }
+}
+
+} // namespace librestory::format

@@ -17,6 +17,7 @@ target_compile_options(librestory_options INTERFACE
     -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
 
 add_subdirectory(core)
+add_subdirectory(platform)
 add_subdirectory(apps/headless)
 
 include(CTest)

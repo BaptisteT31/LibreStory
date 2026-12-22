@@ -42,6 +42,12 @@ class Session {
 public:
     static Result<Session> create(Rational rate, std::int32_t sampleRate, std::size_t maxHistory = 1000);
 
+    // Rebuild a stored revision. Everything is checked as if it were new input.
+    static Result<Session> restore(Sequence, std::uint64_t revision, std::uint64_t nextId,
+                                   std::size_t maxHistory = 1000);
+    // Repeat changes made in an earlier run. They do not enter the undo history.
+    Result<ChangeSet> replay(std::vector<ClipChange>, std::uint64_t nextId);
+
     Result<AssetId> addAsset(Asset);
     TrackId addTrack(TrackKind);
     Result<std::uint64_t> setLocked(TrackId, bool);
@@ -52,6 +58,7 @@ public:
     Result<ChangeSet> redo(std::uint64_t base);
 
     std::uint64_t revision() const { return revision_; }
+    std::uint64_t nextId() const { return nextId_; }
     std::shared_ptr<const Sequence> snapshot() const { return current_; }
 
 private:

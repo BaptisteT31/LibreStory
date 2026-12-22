@@ -7,6 +7,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 ### Added
 
 - Headless core: exact rational time, linked edit commands with bounded undo, immutable render plans, request cancellation and byte-bounded leases.
+- Project storage with two generations, a checksummed journal and recovery. See the [format](docs/PROJECT_FORMAT.md).
 - `librestory-headless`, a runner that applies edit commands and prints plans.
 - CMake build with debug and release presets, native tests and an independent Python model that checks random edits.
 - Architecture decision records 001 to 006.

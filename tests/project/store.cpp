@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "core/project/store.hpp"
+
+#include <algorithm>
+#include <fstream>
+#include <functional>
+#include <map>
+
+#include "core/project/format.hpp"
+#include "platform/windows/files.hpp"
+#include "tests/check.hpp"
+
+using namespace librestory;
+namespace fs = std::filesystem;
+
+namespace {
+
+struct Stop {};
+
+// Real files that stop the process or run out of space at one chosen step.
+class FaultyFiles : public WindowsFiles {
+public:
+    int stopAt = -1;
+    int failAt = -1;
+    int steps = 0;
+
+    bool write(const fs::path& path, std::string_view data) override {
+        return step([&] { return WindowsFiles::write(path, data); },
+                    [&] { (void)WindowsFiles::write(path, data.substr(0, data.size() / 2)); });
+    }
+    bool writeAt(const fs::path& path, std::uint64_t offset, std::string_view data) override {
+        return step([&] { return WindowsFiles::writeAt(path, offset, data); },
+                    [&] { (void)WindowsFiles::writeAt(path, offset, data.substr(0, data.size() / 2)); });
+    }
+    bool replace(const fs::path& from, const fs::path& to) override {
+        return step([&] { return WindowsFiles::replace(from, to); }, [] {});
+    }
+    bool remove(const fs::path& path) override {
+        return step([&] { return WindowsFiles::remove(path); }, [] {});
+    }
+
+private:
+    bool step(const std::function<bool()>& complete, const std::function<void()>& partial) {
+        const int index = steps++;
+        if (index != stopAt && index != failAt) return complete();
+        partial();
+        if (index == stopAt) throw Stop{};
+        return false;
+    }
+};
+
+const fs::path root = fs::temp_directory_path() / ("librestory-store-" + std::to_string(std::hash<std::string>{}(fs::current_path().string())));
+
+fs::path folder(const std::string& name) {
+    const auto path = root / name;
+    fs::remove_all(path);
+    fs::create_directories(path);
+    return path;
+}
+
+Session sample() {
+    Session session = *Session::create({30000, 1001}, 48000);
+    const AssetId asset = *session.addAsset({Rational(-1, 3), Rational{100}});
+    const TrackId video = session.addTrack(TrackKind::Video);
+    const TrackId audio = session.addTrack(TrackKind::Audio);
+    std::vector<InsertClip> inserts;
+    for (std::int64_t i = 0; i < 4; ++i) {
+        const Clip clip{{}, session.newLink(), asset, {i * 50, i * 50 + 40}, Rational(i, 7), Rational(3, 2), i == 2};
+        inserts.push_back({video, clip});
+        inserts.push_back({audio, clip});
+    }
+    CHECK(session.apply(session.revision(), inserts));
+    return session;
+}
+
+struct Run {
+    std::map<std::uint64_t, std::uint64_t> digests; // every revision the session reached
+    std::uint64_t acknowledged = 0;                 // last revision reported as durable
+    Session session = sample();
+};
+
+// Fourteen edits. Every fourth one is stored by a new generation, not by the journal.
+void edit(Run& run, const std::shared_ptr<Files>& files, const fs::path& path) {
+    Session& session = run.session;
+    run.digests[session.revision()] = digest(*session.snapshot());
+    auto store = ProjectStore::create(files, path, session);
+    if (store) run.acknowledged = store->storedRevision();
+    for (std::int64_t i = 0; i < 14 && store; ++i) {
+        const auto& clips = session.snapshot()->tracks[0]->clips;
+        const Clip clip = i % 3 != 1 ? clips[static_cast<std::size_t>(i) % 4]
+                                     : *std::max_element(clips.begin(), clips.end(), [](const Clip& a, const Clip& b) {
+                                           return a.frames.end - a.frames.start < b.frames.end - b.frames.start;
+                                       });
+        Command command = SlipClip{clip.id, Rational(1, 11 + i)};
+        if (i % 3 == 1) command = SplitClip{clip.id, clip.frames.start + 3};
+        const auto change = i % 5 == 4 ? session.undo(session.revision()) : session.apply(session.revision(), command);
+        CHECK(change);
+        run.digests[session.revision()] = digest(*session.snapshot());
+        auto& writable = const_cast<ProjectStore&>(*store);
+        const auto saved = i % 4 == 3 ? writable.save(session) : writable.record(session, *change);
+        if (saved) run.acknowledged = *saved;
+        else CHECK(saved.error() == Error::WriteFailed);
+    }
+}
+
+void matches(const ProjectStore::Opened& opened, const Run& run) {
+    const auto expected = run.digests.find(opened.session.revision());
+    CHECK(expected != run.digests.end());
+    CHECK(digest(*opened.session.snapshot()) == expected->second);
+    CHECK(opened.store.storedRevision() == opened.session.revision());
+}
+
+const auto real = std::make_shared<WindowsFiles>();
+
+void roundTrip() {
+    const auto path = folder("round-trip");
+    Run run;
+    edit(run, real, path);
+    const auto opened = ProjectStore::open(real, path);
+    CHECK(opened);
+    matches(*opened, run);
+    CHECK(equal(*opened->session.snapshot(), *run.session.snapshot()));
+    CHECK(opened->session.nextId() == run.session.nextId());
+    CHECK(!opened->store.readOnly() && !opened->report.tornTail && !opened->report.previousGeneration);
+    CHECK(format::manifest(opened->session) == format::manifest(run.session));
+    // One writer at a time, and never over an existing project.
+    CHECK(ProjectStore::open(real, path).error() == Error::InUse);
+    CHECK(ProjectStore::create(real, path, run.session).error() == Error::InUse);
+}
+
+int everyStop() {
+    Run complete;
+    const auto counter = std::make_shared<FaultyFiles>();
+    edit(complete, counter, folder("count"));
+    for (int step = 0; step < counter->steps; ++step) {
+        const auto path = folder("stop");
+        const auto files = std::make_shared<FaultyFiles>();
+        files->stopAt = step;
+        Run run;
+        try {
+            edit(run, files, path);
+            CHECK(!"The stop was not reached");
+        } catch (const Stop&) {
+        }
+        auto opened = ProjectStore::open(real, path);
+        if (!opened) {
+            // Only a project whose creation never finished may be missing.
+            CHECK(run.acknowledged == 0 && opened.error() == Error::NotFound);
+            continue;
+        }
+        matches(*opened, run);
+        CHECK(opened->session.revision() >= run.acknowledged && !opened->store.readOnly());
+        // Work continues after the recovery, and the result reopens.
+        auto recovered = std::move(opened).value();
+        const ClipId id = recovered.session.snapshot()->tracks[0]->clips[0].id;
+        const auto change = recovered.session.apply(recovered.session.revision(), SlipClip{id, Rational(1, 5)});
+        CHECK(change && recovered.store.record(recovered.session, *change));
+        const auto expected = digest(*recovered.session.snapshot());
+        recovered.store = std::move(ProjectStore::create(real, folder("other"), recovered.session)).value();
+        const auto again = ProjectStore::open(real, path);
+        CHECK(again && digest(*again->session.snapshot()) == expected);
+    }
+    return counter->steps;
+}
+
+void everyFullDisk(int steps) {
+    for (int step = 0; step < steps; ++step) {
+        const auto path = folder("full");
+        const auto files = std::make_shared<FaultyFiles>();
+        files->failAt = step;
+        Run run;
+        edit(run, files, path);
+        const auto opened = ProjectStore::open(real, path);
+        if (!opened) {
+            CHECK(run.acknowledged == 0 && opened.error() == Error::NotFound);
+            continue;
+        }
+        matches(*opened, run);
+        CHECK(opened->session.revision() >= run.acknowledged);
+        // Only a failure of the very last write may leave the last edit unsaved.
+        CHECK(opened->session.revision() == run.session.revision() || run.acknowledged < run.session.revision());
+    }
+}
+
+// Damage must be recovered from or reported. It must never change an edit silently.
+int everyDamage() {
+    const auto path = folder("damage");
+    Run run;
+    edit(run, real, path);
+    const std::uint64_t last = run.session.revision();
+    int cases = 0;
+    for (const auto& file : real->list(path)) {
+        const std::string original = *real->read(file, 1u << 20);
+        const bool isMain = file.filename() == "project.json";
+        const bool isPrevious = file.filename() == "project.prev.json";
+        const auto probe = [&](const std::string& data) {
+            std::ofstream(file, std::ios::binary | std::ios::trunc) << data; // no flush needed here
+            const auto opened = ProjectStore::open(real, path);
+            CHECK(opened);
+            matches(*opened, run);
+            const auto& report = opened->report;
+            // A journal cut exactly after a record looks like a stop before the next write.
+            // It opens at that earlier revision, which matches() has verified.
+            const bool cleanCut = original.starts_with(data) && (data.empty() || data.back() == '\n');
+            if (opened->session.revision() != last) CHECK(report.tornTail || report.damagedJournal || cleanCut);
+            if (isMain) CHECK(opened->session.revision() == last && report.previousGeneration && opened->store.readOnly());
+            if (isPrevious) CHECK(opened->session.revision() == last && !opened->store.readOnly());
+            ++cases;
+        };
+        const std::size_t stride = isMain || isPrevious ? 11 : 3;
+        for (std::size_t end = 0; !isMain && !isPrevious && end != std::string::npos; end = original.find('\n', end + 1))
+            probe(original.substr(0, end ? end + 1 : 0));
+        for (std::size_t i = 0; i < original.size(); i += stride) {
+            std::string data = original;
+            data[i] = static_cast<char>(data[i] ^ (1 << (i % 8)));
+            probe(data);
+            if (i % (stride * 3) == 0) probe(original.substr(0, i));
+        }
+        CHECK(real->write(file, original));
+    }
+    // With both generations damaged, the project is refused and left untouched.
+    CHECK(real->write(path / "project.json", "{}") && real->write(path / "project.prev.json", ""));
+    CHECK(ProjectStore::open(real, path).error() == Error::Damaged);
+    CHECK(real->read(path / "project.json", 10) == "{}");
+    return cases;
+}
+
+std::string sealed(std::string body) {
+    char sum[17];
+    std::snprintf(sum, sizeof sum, "%016llx", static_cast<unsigned long long>(format::checksum(body)));
+    return body + ",\n\"checksum\":\"" + sum + "\"}\n";
+}
+
+void refusals() {
+    const auto path = folder("newer");
+    Run run;
+    edit(run, real, path);
+    const std::string text = format::manifest(run.session);
+    const std::string body = text.substr(0, text.rfind(",\n\"checksum\""));
+    CHECK(format::readManifest(sealed(body)));
+    // A newer project is never replaced by its older generation.
+    std::string newer = body;
+    newer.replace(newer.find("\"schema\":1"), 10, "\"schema\":2");
+    CHECK(real->write(path / "project.json", sealed(newer)));
+    CHECK(ProjectStore::open(real, path).error() == Error::NewerVersion);
+
+    // Well-formed files that describe an impossible edit are refused as well.
+    const auto broken = [&](const std::string& from, const std::string& to) {
+        std::string changed = body;
+        CHECK(changed.find(from) != std::string::npos);
+        changed.replace(changed.find(from), from.size(), to);
+        CHECK(!format::readManifest(sealed(changed)));
+    };
+    broken("\"nextId\":", "\"nextId\":1,\"x\":");
+    broken("\"rate\":[30000,1001]", "\"rate\":[30000,0]");
+    broken("\"sampleRate\":48000", "\"sampleRate\":48000.5");
+    broken("\"kind\":\"video\"", "\"kind\":\"other\"");
+    broken("\"start\":0,", "\"start\":-1,");
+    broken("\"start\":50,", "\"start\":1,");
+    broken("\"asset\":1", "\"asset\":2");
+    broken("\"assets\":", "\"revision\":1,\"assets\":");
+    broken("\"assets\":[", "\"assets\":" + std::string(100000, '['));
+    CHECK(format::checksum("123456789") == 0x995dc9bbdf1939fa); // published CRC-64/XZ check value
+}
+
+} // namespace
+
+int main() {
+    roundTrip();
+    const int steps = everyStop();
+    everyFullDisk(steps);
+    const int cases = everyDamage();
+    refusals();
+    fs::remove_all(root);
+    std::printf("%d stops, %d full disks, %d damaged files\n", steps, steps, cases);
+}
