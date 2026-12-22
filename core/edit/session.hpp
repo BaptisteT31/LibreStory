@@ -16,7 +16,11 @@ struct InsertClip {
     Clip clip; // the session assigns the id. A new link is taken from newLink().
 };
 struct RemoveClip { ClipId clip; };
-struct MoveClip { ClipId clip; std::int64_t delta = 0; };
+struct MoveClip {
+    ClipId clip;
+    std::int64_t delta = 0;
+    TrackId track = {}; // new track of the named clip, of the same kind. Linked clips stay on theirs.
+};
 struct SplitClip { ClipId clip; std::int64_t at = 0; };
 struct TrimHead { ClipId clip; std::int64_t delta = 0; }; // positive shortens
 struct TrimTail { ClipId clip; std::int64_t delta = 0; }; // positive extends

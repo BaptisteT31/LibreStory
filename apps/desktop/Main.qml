@@ -22,7 +22,7 @@ ApplicationWindow {
     required property Editor editor
 
     // Space plays, so it must not press the button that was clicked last.
-    component Tool: Button { implicitWidth: contentItem.implicitWidth + 28; focusPolicy: Qt.NoFocus }
+    component Tool: Button { implicitWidth: contentItem.implicitWidth + 22; focusPolicy: Qt.NoFocus }
 
     Shortcut { sequences: [StandardKey.Undo]; onActivated: window.editor.undo() }
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; onActivated: window.editor.redo() }
@@ -88,6 +88,13 @@ ApplicationWindow {
                 enabled: window.editor.open && !window.editor.readOnly
                 onClicked: timeline.splitAtPlayhead()
             }
+            Tool {
+                text: qsTr("Add track")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Add a video track above the others")
+                enabled: window.editor.open && !window.editor.readOnly
+                onClicked: window.editor.addTrack(true)
+            }
             ToolSeparator {}
             Tool {
                 text: player.playing ? qsTr("Pause") : qsTr("Play")
@@ -104,7 +111,7 @@ ApplicationWindow {
     }
 
     Rectangle {
-        anchors { left: parent.left; right: parent.right; top: parent.top; bottom: editing.top }
+        anchors { left: parent.left; right: placing.left; top: parent.top; bottom: editing.top }
         visible: window.editor.open
         color: "#000000"
         Preview {
@@ -123,6 +130,77 @@ ApplicationWindow {
             wrapMode: Text.Wrap
             text: preview.message
             color: "#aebacd"
+        }
+    }
+
+    // Values in percent, for the selected picture. Always there, so that a
+    // selection does not resize the preview.
+    ScrollView {
+        id: placing
+        anchors { right: parent.right; top: parent.top; bottom: editing.top }
+        width: 240
+        visible: window.editor.open
+        enabled: timeline.placement.scale !== undefined && !window.editor.readOnly
+        contentWidth: availableWidth
+        GridLayout {
+            columns: 2
+            columnSpacing: 8
+            rowSpacing: 2
+            width: placing.availableWidth
+            Label {
+                Layout.columnSpan: 2
+                Layout.margins: 8
+                text: placing.enabled ? qsTr("Selected picture (%)") : qsTr("Select a picture")
+                color: "#aebacd"
+            }
+            Repeater {
+                model: [
+                    { field: "x", label: qsTr("Horizontal"), from: -10000, to: 10000 },
+                    { field: "y", label: qsTr("Vertical"), from: -10000, to: 10000 },
+                    { field: "scale", label: qsTr("Scale"), from: 0.1, to: 10000 },
+                    { field: "opacity", label: qsTr("Opacity"), from: 0, to: 100 },
+                    { field: "left", label: qsTr("Crop left"), from: 0, to: 99.9 },
+                    { field: "right", label: qsTr("Crop right"), from: 0, to: 99.9 },
+                    { field: "top", label: qsTr("Crop top"), from: 0, to: 99.9 },
+                    { field: "bottom", label: qsTr("Crop bottom"), from: 0, to: 99.9 }
+                ]
+                RowLayout {
+                    id: line
+                    required property var modelData
+                    Layout.columnSpan: 2
+                    Layout.leftMargin: 8
+                    Label { text: line.modelData.label; Layout.preferredWidth: 78; opacity: placing.enabled ? 1 : 0.4 }
+                    SpinBox {
+                        id: box
+                        objectName: line.modelData.field
+                        Layout.preferredWidth: 136
+                        Layout.preferredHeight: 28
+                        editable: true
+                        // Tenths of a percent, because a SpinBox only holds integers.
+                        from: Math.round(line.modelData.from * 10)
+                        to: Math.round(line.modelData.to * 10)
+                        stepSize: 10
+                        value: Math.round((timeline.placement[line.modelData.field] ?? 0) * 10)
+                        textFromValue: (value, locale) => Number(value / 10).toLocaleString(locale, "f", 1)
+                        valueFromText: (text, locale) => Math.round(Number.fromLocaleString(locale, text) * 10)
+                        validator: DoubleValidator { decimals: 1; notation: DoubleValidator.StandardNotation }
+                        onValueModified: timeline.place(line.modelData.field, value / 10)
+                        Accessible.name: line.modelData.label
+                        // Enter ends the typing, so that Ctrl+Z and Space work on the edit again.
+                        Connections {
+                            target: box.contentItem
+                            function onAccepted() { timeline.forceActiveFocus(); }
+                        }
+                    }
+                }
+            }
+            Tool {
+                Layout.columnSpan: 2
+                Layout.margins: 8
+                text: qsTr("Reset")
+                enabled: placing.enabled
+                onClicked: timeline.resetPlacement()
+            }
         }
     }
 

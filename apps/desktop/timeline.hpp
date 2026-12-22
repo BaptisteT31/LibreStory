@@ -17,6 +17,8 @@ class Timeline : public QQuickItem {
     Q_PROPERTY(qreal seconds READ seconds NOTIFY viewChanged)
     Q_PROPERTY(qreal framesPerSecond READ framesPerSecond NOTIFY viewChanged)
     Q_PROPERTY(QStringList trackNames READ trackNames NOTIFY tracksChanged)
+    // Placement of the selected picture in percent. Empty for sound or no selection.
+    Q_PROPERTY(QVariantMap placement READ placement NOTIFY selectionChanged)
 
 public:
     explicit Timeline(QQuickItem* parent = nullptr);
@@ -31,10 +33,14 @@ public:
     qreal seconds() const { return static_cast<qreal>(playhead_) / framesPerSecond(); }
     QStringList trackNames() const;
     ClipId selected() const { return selected_; }
+    QVariantMap placement() const;
     QPointF position(std::int64_t frame, std::size_t track) const;
 
     Q_INVOKABLE void splitAtPlayhead();
     Q_INVOKABLE void removeSelected();
+    // One value of placement(), exact to a tenth of a percent.
+    Q_INVOKABLE void place(const QString& field, double percent);
+    Q_INVOKABLE void resetPlacement();
     Q_INVOKABLE void step(qint64 frames);
     Q_INVOKABLE void goTo(qint64 frame);
 
@@ -42,6 +48,7 @@ Q_SIGNALS:
     void editorChanged();
     void viewChanged();
     void tracksChanged();
+    void selectionChanged();
 
 protected:
     void mousePressEvent(QMouseEvent*) override;
@@ -61,6 +68,8 @@ private:
     // Track index of each line: pictures with the topmost layer first, then sound.
     static std::vector<std::size_t> lines(const Sequence&);
     std::int64_t frameAt(qreal x) const;
+    std::optional<Hit> chosen() const;
+    std::optional<std::size_t> dropTrack(qreal y) const;
     std::optional<Hit> hit(QPointF) const;
     void setPlayhead(std::int64_t);
     void setView(qreal origin, qreal zoom);
@@ -72,8 +81,9 @@ private:
     std::int64_t playhead_ = 0;
     ClipId selected_;
     LinkId selectedLink_;
-    std::optional<qreal> grabbed_; // x where the drag of the selected clip began
+    std::optional<QPointF> grabbed_; // where the drag of the selected clip began
     std::int64_t drag_ = 0;
+    std::optional<std::size_t> dragTrack_; // where the selected clip would go, if not its own track
 };
 
 } // namespace librestory

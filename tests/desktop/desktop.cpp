@@ -67,6 +67,14 @@ const std::vector<Clip>& clips(const Editor& editor, std::size_t track) {
     return keep->tracks[track]->clips;
 }
 
+// Items made by a Repeater are not QObject children of the window.
+QQuickItem* named(QQuickItem* root, const QString& name) {
+    if (root->objectName() == name) return root;
+    for (auto* child : root->childItems())
+        if (auto* found = named(child, name)) return found;
+    return nullptr;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -470,6 +478,58 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 5; ++i) CHECK(editor.undo());
         CHECK(!editor.canUndo() && onScreen() == 52);
         for (const int frame : {38, 11, 9, 25, 10}) CHECK(goTo(frame) == (frame < 10 ? frame : frame + 40));
+
+        // A new track on top, and a clip that moves to it and back in one edit each.
+        timeline->goTo(0);
+        CHECK(editor.addTrack(true) && editor.saved() && timeline->trackNames() == QStringList({"V3", "V2", "V1"}));
+        QTest::qWait(50); // the lines move down
+        const auto state = digest(*editor.sequence());
+        const auto drag = [&](QPoint begin, QPoint finish) {
+            QTest::mousePress(window, Qt::LeftButton, {}, begin);
+            QTest::mouseMove(window, (begin + finish) / 2);
+            QTest::mouseMove(window, finish);
+            save("window-drag.png");
+            QTest::mouseRelease(window, Qt::LeftButton, {}, finish);
+        };
+        const QPoint low = at(20, 0), up = at(20, 2);
+        drag(low, up);
+        CHECK(clips(editor, 0).empty() && clips(editor, 2).size() == 1 && clips(editor, 2)[0].frames == base.frames);
+        CHECK(onScreen() == 20); // the lower clip now hides the other one
+        CHECK(editor.undo() && digest(*editor.sequence()) == state);
+        drag(low, at(20, 1)); // taken by the other clip
+        CHECK(digest(*editor.sequence()) == state && !editor.message().isEmpty());
+        // A click near the edge of a line that shakes does not change the track.
+        const QPoint edge = at(20, 1) - QPoint(0, 21); // below the empty track
+        drag(edge, edge - QPoint(0, 3));
+        CHECK(digest(*editor.sequence()) == state);
+
+        // The fields change the selected picture only.
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(5, 0));
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(12, 1));
+        CHECK(goTo(12) == 52);
+        CHECK(timeline->selected() == id && timeline->placement()[QStringLiteral("scale")] == 100.);
+        const auto type = [&](const char* field, const char* value) {
+            auto* box = named(window->contentItem(), QLatin1String(field));
+            CHECK(box && box->isEnabled());
+            box->property("contentItem").value<QQuickItem*>()->forceActiveFocus();
+            QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+            for (const char* c = value; *c; ++c) QTest::keyClick(window, *c);
+            QTest::keyClick(window, Qt::Key_Return);
+        };
+        type("opacity", "0");
+        CHECK(clips(editor, 1)[0].placement.opacity == Rational{0} && onScreen() == 12);
+        type("opacity", "100");
+        type("left", "50");
+        CHECK(clips(editor, 1)[0].placement.left == Rational(1, 2) && onScreen() == ((12 & 15) | (52 & 240)));
+        save("window-placement.png");
+        type("right", "50"); // nothing would be left
+        CHECK(clips(editor, 1)[0].placement.right == Rational{0} && !editor.message().isEmpty());
+        CHECK(named(window->contentItem(), QStringLiteral("right"))->property("value") == 0); // shows what is stored
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        CHECK(clips(editor, 1)[0].placement == Placement{} && timeline->placement()[QStringLiteral("left")] == 0.);
+        CHECK(clips(editor, 0)[0].placement == Placement{});
+        timeline->removeSelected();
+        CHECK(timeline->placement().isEmpty() && editor.undo());
     }
 
     // 10,000 clips: the whole edit in view, then one screen of it.

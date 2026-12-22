@@ -13,7 +13,8 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - A first desktop window that imports media, shows the exact picture at the playhead, edits the timeline and plays it.
 - Media files are read in a separate process. A crash or a hang there is an error message, not the end of the editor.
 - Playback with sound. The sound device is the clock, and clips of any sample rate and speed are mixed.
-- Position, scale, crop and opacity for each picture, and a canvas size that the first import sets. Stored and undoable, but the window has no controls for them yet.
+- Position, scale, crop and opacity for each picture, and a canvas size that the first import sets. The window edits them in percent.
+- A button that adds a video track, and clips that can be dragged to another track of the same kind.
 - The preview shows every video track, with these placements. Opacity mixes light, not coded values.
 - Project format 3. Formats 1 and 2 still open.
 - `librestory-headless`, a runner that applies edit commands and prints plans.
