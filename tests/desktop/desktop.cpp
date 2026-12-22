@@ -434,6 +434,44 @@ int main(int argc, char** argv) {
     CHECK(std::is_sorted(order.begin(), order.end()) && blank == 0 && elapsed.elapsed() >= 3000 && player->interruptions() == 0);
     save("window-played.png");
 
+    // Two tracks show different times of one file. The numbers tell them apart.
+    {
+        Sequence empty;
+        empty.rate = Rational(30000, 1001);
+        empty.width = fixtureWidth;
+        empty.height = fixtureHeight;
+        Session layers = *Session::restore(empty, 1, 1);
+        const AssetId film = *layers.addAsset({Rational{0}, Rational(90 * 1001, 30000), file("picture.mkv").generic_string(), 0});
+        const TrackId lower = layers.addTrack(TrackKind::Video), upper = layers.addTrack(TrackKind::Video);
+        const Clip base{{}, {}, film, {0, 40}, Rational{0}, Rational{1}, false};
+        Clip above = base;
+        above.frames = {10, 40};
+        above.sourceIn = Rational(50 * 1001, 30000);
+        CHECK(layers.apply(layers.revision(), std::vector<InsertClip>{{lower, base}, {upper, above}}));
+        CHECK(place.mkdir(QStringLiteral("layers")));
+        CHECK(ProjectStore::create(files, file("layers"), layers));
+        CHECK(editor.openProject(url("layers")));
+        CHECK(goTo(5) == 5 && goTo(12) == 52 && goTo(39) == 79);
+        const ClipId id = clips(editor, 1)[0].id;
+        const auto put = [&](auto change) {
+            Placement placement;
+            change(placement);
+            CHECK(editor.apply(PlaceClip{id, placement}));
+            return onScreen();
+        };
+        // Picture 12 has bits 2 and 3 set, picture 52 has bits 2, 4 and 5.
+        CHECK(goTo(12) == 52);
+        CHECK(put([](Placement& p) { p.opacity = Rational{0}; }) == 12);
+        CHECK(put([](Placement& p) { p.left = Rational(1, 2); }) == ((12 & 15) | (52 & 240)));
+        CHECK(put([](Placement& p) { p.x = Rational{-1}; }) == 12);
+        CHECK(put([](Placement& p) { p.opacity = Rational(1, 2); }) == -1); // bits in one picture only are gray
+        save("window-layers.png");
+        CHECK(put([](Placement&) {}) == 52);
+        for (int i = 0; i < 5; ++i) CHECK(editor.undo());
+        CHECK(!editor.canUndo() && onScreen() == 52);
+        for (const int frame : {38, 11, 9, 25, 10}) CHECK(goTo(frame) == (frame < 10 ? frame : frame + 40));
+    }
+
     // 10,000 clips: the whole edit in view, then one screen of it.
     Session large = *Session::create({25}, 48000);
     const AssetId asset = *large.addAsset({Rational{0}, Rational{10}});

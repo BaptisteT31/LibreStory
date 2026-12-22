@@ -6,12 +6,13 @@
 #include <algorithm>
 #include <utility>
 
-#include "core/plan/plan.hpp"
+#include "engine/video/compose.hpp"
 
 namespace librestory {
 namespace {
 
-constexpr std::size_t openSources = 4;
+constexpr std::size_t openSources = 4; // or one for each layer, if there are more
+constexpr int largestSide = 8192;
 constexpr ReadLimits limits{.open = std::chrono::minutes{30}, .request = std::chrono::seconds{30}};
 
 QString explain(Error error, const std::filesystem::path& file) {
@@ -23,6 +24,15 @@ QString explain(Error error, const std::filesystem::path& file) {
     case Error::UnsupportedMedia: return Preview::tr("%1 can no longer be read as video").arg(name);
     default: return Preview::tr("%1 could not be decoded here").arg(name);
     }
+}
+
+std::int64_t bytes(QSize size) { return std::int64_t{4} * size.width() * size.height(); }
+
+// Without a copy. The picture lives as long as the last QImage.
+QImage wrapped(Image image) {
+    auto* kept = new Image(std::move(image));
+    return QImage(reinterpret_cast<const uchar*>(kept->pixels.data()), kept->width, kept->height, kept->width * 4,
+                  QImage::Format_RGB32, [](void* data) { delete static_cast<Image*>(data); }, kept);
 }
 
 } // namespace
@@ -85,32 +95,51 @@ void Preview::request() {
     }
     const std::uint64_t number = ++wanted_;
     const auto plan = Plan::compile(*sequence, {frame_, frame_ + 1 + (playing_ ? lookahead : 0)});
+    // The window enlarges a small canvas, which is cheaper than composing it larger.
+    const QSize canvas(sequence->width, sequence->height);
+    const QSize size = canvas.width() <= box.width() && canvas.height() <= box.height()
+                           ? canvas : canvas.scaled(box, Qt::KeepAspectRatio).expandedTo({1, 1});
     if (!plan || (*plan)->spans().front().video.empty()) return publish(number, frame_, {}, {});
-    const auto target = [&](std::int64_t frame) {
-        const Span* span = (*plan)->at(frame);
-        if (span->video.empty()) return Target{};
-        const Clip& clip = span->video.back().clip;
-        const Asset& source = sequence->assets.at(clip.asset);
-        const auto interval = (*plan)->source(clip, frame);
-        // The middle of the frame, because containers round timestamps.
-        return Target{editor_->mediaPath(source), source.stream, (interval.start + interval.end) / Rational{2}};
-    };
-    const Asset& asset = sequence->assets.at((*plan)->spans().front().video.back().clip.asset);
-    Job job{number, frame_, target(frame_), {}, box, reading_.get_token()};
+    Job job{number, frame_, targets(*sequence, **plan, frame_, size), {}, size, reading_.get_token()};
+    if (std::ranges::all_of(job.layers, [](const Target& target) { return target.file.empty(); }))
+        return publish(number, frame_, {}, job.layers.empty() ? QString() : job.layers.front().problem);
     if (playing_) {
         // Half of the cache, so that pictures stay until they are shown.
-        const auto room = static_cast<std::int64_t>(cacheBytes / 2) / (std::int64_t{4} * box.width() * box.height());
-        for (std::int64_t i = 1; i <= std::min(lookahead, room); ++i)
-            if (auto next = target(frame_ + i); !next.file.empty()) job.next.push_back(std::move(next));
+        std::int64_t room = cacheBytes / 2;
+        for (std::int64_t i = 1; i <= lookahead; ++i) {
+            Targets next = targets(*sequence, **plan, frame_ + i, size);
+            for (const Target& target : next) room -= bytes(target.box);
+            if (room < 0) break;
+            if (!next.empty()) job.next.push_back(std::move(next));
+        }
     }
-    if (job.target.file.empty())
-        return publish(number, frame_, {}, asset.file.empty() ? tr("This clip has no media file")
-                                                              : tr("The media file is on a network path, which is not supported"));
     {
         const std::lock_guard lock(mutex_);
         waiting_ = std::move(job);
     }
     wake_.notify_one();
+}
+
+Preview::Targets Preview::targets(const Sequence& sequence, const Plan& plan, std::int64_t frame, QSize size) const {
+    Targets result;
+    const auto& layers = plan.at(frame)->video;
+    for (auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
+        const Clip& clip = layer->clip;
+        if (clip.placement.opacity == Rational{0}) continue;
+        const Asset& asset = sequence.assets.at(clip.asset);
+        Target target{layer->track, editor_->mediaPath(asset), {}, asset.stream, {}, clip.placement, {}};
+        if (target.file.empty())
+            target.problem = asset.file.empty() ? tr("This clip has no media file")
+                                                : tr("The media file is on a network path, which is not supported");
+        const auto interval = plan.source(clip, frame);
+        // The middle of the frame, because containers round timestamps.
+        target.time = (interval.start + interval.end) / Rational{2};
+        const double scale = static_cast<double>(clip.placement.scale.num()) / static_cast<double>(clip.placement.scale.den());
+        const auto side = [&](int pixels) { return std::clamp(static_cast<int>(pixels * scale + 0.5), 1, largestSide); };
+        target.box = {side(size.width()), side(size.height())};
+        result.push_back(std::move(target));
+    }
+    return result;
 }
 
 void Preview::publish(std::uint64_t number, std::int64_t frame, QImage image, const QString& message) {
@@ -141,14 +170,22 @@ void Preview::work(std::stop_token stop) {
         }
         if (!next) continue;
         const Job& job = *next;
-        auto [image, message] = decode(job.target, job.box, job.stop);
+        QImage image;
+        QString message;
+        {
+            auto [layers, problem] = visible(job.layers, job.size, job.stop);
+            message = problem;
+            std::vector<Drawing> drawings;
+            for (auto layer = layers.rbegin(); layer != layers.rend(); ++layer) drawings.push_back({layer->first.get(), layer->second});
+            if (!drawings.empty()) image = wrapped(compose(drawings, job.size.width(), job.size.height()));
+        }
         if (job.stop.stop_requested()) continue;
         QMetaObject::invokeMethod(this, [this, job = job, image, message] {
             if (!job.stop.stop_requested()) publish(job.number, job.frame, image, message);
         }, Qt::QueuedConnection);
-        for (const Target& later : job.next) {
+        for (const Targets& later : job.next) {
             if (stop.stop_requested() || superseded()) break;
-            decode(later, job.box, job.stop);
+            visible(later, job.size, job.stop);
         }
     }
 }
@@ -158,7 +195,24 @@ bool Preview::superseded() {
     return waiting_ || release_;
 }
 
-std::pair<QImage, QString> Preview::decode(const Target& target, QSize box, std::stop_token stop) {
+std::pair<std::vector<std::pair<Preview::Shared, Placement>>, QString> Preview::visible(const Targets& targets, QSize size,
+                                                                                        std::stop_token stop) {
+    std::vector<std::pair<Shared, Placement>> layers;
+    QString message;
+    room_ = std::max(openSources, targets.size());
+    for (const Target& target : targets) {
+        auto [picture, problem] = target.file.empty() ? std::pair{Shared{}, target.problem} : decode(target, stop);
+        if (message.isEmpty()) message = problem;
+        if (!picture) continue;
+        const bool last = covers({picture.get(), target.placement}, size.width(), size.height());
+        layers.emplace_back(std::move(picture), target.placement);
+        if (last) break; // the tracks below are not decoded at all
+    }
+    return {std::move(layers), message};
+}
+
+std::pair<Preview::Shared, QString> Preview::decode(const Target& target, std::stop_token stop) {
+    const QSize box = target.box;
     // After a crash, the second try does without the GPU.
     const auto retry = [&](auto call) {
         auto result = call();
@@ -166,13 +220,13 @@ std::pair<QImage, QString> Preview::decode(const Target& target, QSize box, std:
         return result;
     };
     auto source = std::find_if(sources_.begin(), sources_.end(), [&](const Source& s) {
-        return s.file == target.file && s.stream == target.stream;
+        return s.track == target.track && s.file == target.file && s.stream == target.stream;
     });
     if (source == sources_.end()) {
         auto opened = retry([&] { return RemoteVideo::open(media_, target.file, target.stream, stop, limits, Decoding{.hardware = true}); });
         if (!opened) return {{}, explain(opened.error(), target.file)};
-        sources_.push_front({target.file, target.stream, std::move(opened).value(), ++openings_});
-        if (sources_.size() > openSources) sources_.pop_back();
+        sources_.push_front({target.track, target.file, target.stream, std::move(opened).value(), ++openings_});
+        if (sources_.size() > room_) sources_.pop_back();
     } else {
         sources_.splice(sources_.begin(), sources_, source);
     }
@@ -185,17 +239,15 @@ std::pair<QImage, QString> Preview::decode(const Target& target, QSize box, std:
     if (const auto cached = images_.find(key(*index))) return {*cached, {}};
     // A video only decodes forward. One step back prepares the next ones, so that
     // stepping or dragging backward does not decode the same pictures each time.
-    const auto pictureBytes = static_cast<std::size_t>(box.width()) * static_cast<std::size_t>(box.height()) * 4;
-    const std::size_t ahead = *index < previous && previous - *index <= 12 ? std::min<std::size_t>(11, cacheBytes / 2 / pictureBytes) : 0;
-    QImage shown;
+    const std::size_t ahead = *index < previous && previous - *index <= 12 ? std::min<std::size_t>(11, cacheBytes / 2 / static_cast<std::size_t>(bytes(box))) : 0;
+    Shared shown;
     for (std::size_t i = *index - std::min(*index, ahead); i <= *index; ++i) {
         if (i != *index && images_.find(key(i))) continue;
-        const auto image = retry([&] { return reader.read(i, box.width(), box.height(), stop); });
+        auto image = retry([&] { return reader.read(i, box.width(), box.height(), stop); });
         if (!image && i != *index) continue; // only the wanted picture has to exist
         if (!image) return {{}, explain(image.error(), target.file)};
-        shown = QImage(reinterpret_cast<const uchar*>(image->pixels.data()), image->width, image->height,
-                       image->width * 4, QImage::Format_RGB32).copy();
-        images_.insert(key(i), shown, static_cast<std::size_t>(shown.sizeInBytes()));
+        shown = std::make_shared<const Image>(std::move(image).value());
+        images_.insert(key(i), shown, shown->pixels.size() * 4);
     }
     return {shown, {}};
 }

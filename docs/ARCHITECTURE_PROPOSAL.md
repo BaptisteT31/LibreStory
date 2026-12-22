@@ -71,6 +71,8 @@ On Windows first test D3D11VA decode and a D3D11 Qt Quick surface on the same ad
 
 The media process `librestory-media` exists since December 2026: import, preview and playback each start one, inside a Job Object with a memory limit and three inherited pipes. It still has the file access of the user.
 
+The preview composes all video tracks on the CPU since December 2026, in `engine/video`. That version is the reference for the D3D11 one, which does not exist yet.
+
 Use capability-limited workers for probes and untrusted input. A process alone does not restrict filesystem access. Test [AppContainer isolation](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation), [Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects), explicit handle inheritance, protocol allowlists and budgets. Treat hardware access as an independent capability. If isolation prevents a driver path, keep software decode or use a reviewed broker. A failed worker cannot own the user's only project copy.
 
 ## Architecture decision records

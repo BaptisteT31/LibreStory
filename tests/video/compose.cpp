@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "engine/video/compose.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <random>
+
+#include "tests/check.hpp"
+
+using namespace librestory;
+
+namespace {
+
+constexpr std::uint32_t black = 0xff000000, white = 0xffffffff;
+
+Image plain(int width, int height, std::uint32_t color) {
+    return {width, height, std::vector<std::uint32_t>(static_cast<std::size_t>(width * height), color)};
+}
+
+std::uint32_t at(const Image& image, int x, int y) { return image.pixels[static_cast<std::size_t>(y * image.width + x)]; }
+
+Image noise(int width, int height, std::mt19937& random) {
+    Image image = plain(width, height, black);
+    for (auto& pixel : image.pixels) pixel |= static_cast<std::uint32_t>(random()) & 0xffffff;
+    return image;
+}
+
+Image one(const Image& picture, const Placement& placement, int width, int height) {
+    const Drawing drawing{&picture, placement};
+    return compose({&drawing, 1}, width, height);
+}
+
+double real(const Rational& value) { return static_cast<double>(value.num()) / static_cast<double>(value.den()); }
+double toLight(double code) { return code <= 0.04045 ? code / 12.92 : std::pow((code + 0.055) / 1.055, 2.4); }
+double toCode(double light) { return light <= 0.0031308 ? light * 12.92 : 1.055 * std::pow(light, 1 / 2.4) - 0.055; }
+
+// The same definition in floating point, one pixel at a time and without the
+// shortcuts. Valid for pictures that are clearly enlarged, away from their edges.
+int compareWithDefinition() {
+    std::mt19937 random(7);
+    const auto part = [&](int low, int high, int over) {
+        return Rational(low + static_cast<int>(random() % static_cast<unsigned>(high - low + 1)), over);
+    };
+    int compared = 0;
+    for (int round = 0; round < 60; ++round) {
+        const int width = 64 + static_cast<int>(random() % 60), height = 48 + static_cast<int>(random() % 40);
+        const Image lower = noise(width, height, random);
+        const Image upper = noise(9 + static_cast<int>(random() % 12), 7 + static_cast<int>(random() % 9), random);
+        const Placement place{part(-40, 40, 100), part(-40, 40, 100), part(40, 250, 100), part(0, 40, 100),
+                              part(0, 40, 100), part(0, 40, 100), part(0, 40, 100), part(0, 100, 100)};
+        const std::array drawings{Drawing{&lower, {}}, Drawing{&upper, place}};
+        const Image got = compose(drawings, width, height);
+        const double scale = real(place.scale) * std::min(double(width) / upper.width, double(height) / upper.height);
+        const double wide = upper.width * scale, tall = upper.height * scale;
+        const double left = width * (0.5 + real(place.x)) - wide / 2, top = height * (0.5 + real(place.y)) - tall / 2;
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x) {
+                const double u = (x + 0.5 - left) / wide, v = (y + 0.5 - top) / tall;
+                const double edge = std::min({std::abs(u - real(place.left)), std::abs(1 - real(place.right) - u),
+                                              std::abs(v - real(place.top)), std::abs(1 - real(place.bottom) - v)});
+                if (edge < 1e-9) continue; // a tie may go either way
+                const bool inside = u > real(place.left) && u < 1 - real(place.right) && v > real(place.top) && v < 1 - real(place.bottom);
+                const double sx = std::clamp(u * upper.width - 0.5, 0.0, upper.width - 1.0);
+                const double sy = std::clamp(v * upper.height - 0.5, 0.0, upper.height - 1.0);
+                for (int shift = 0; shift < 24; shift += 8) {
+                    const auto value = [&](const Image& image, int px, int py) { return static_cast<double>(at(image, px, py) >> shift & 255) / 255; };
+                    double want = value(lower, x, y);
+                    if (inside) {
+                        const int x0 = static_cast<int>(sx), y0 = static_cast<int>(sy);
+                        const int x1 = std::min(x0 + 1, upper.width - 1), y1 = std::min(y0 + 1, upper.height - 1);
+                        const double fx = sx - x0, fy = sy - y0;
+                        const double above = (value(upper, x0, y0) * (1 - fx) + value(upper, x1, y0) * fx) * (1 - fy) +
+                                             (value(upper, x0, y1) * (1 - fx) + value(upper, x1, y1) * fx) * fy;
+                        const double opacity = real(place.opacity);
+                        want = toCode(toLight(want) * (1 - opacity) + toLight(above) * opacity);
+                    }
+                    const double error = std::abs(static_cast<double>(at(got, x, y) >> shift & 255) - want * 255);
+                    // Dark codes are steep in light, so a rounding below the picture shows more there.
+                    if (error > (inside ? 2.6 : 0.01)) {
+                        std::fprintf(stderr, "round %d pixel %d,%d: %.2f codes away\n", round, x, y, error);
+                        std::exit(1);
+                    }
+                    ++compared;
+                }
+            }
+    }
+    return compared;
+}
+
+} // namespace
+
+int main() {
+    std::mt19937 random(1);
+    // Nothing is black, and a picture of the right size is not touched.
+    CHECK(compose({}, 6, 4).pixels == plain(6, 4, black).pixels);
+    const Image picture = noise(64, 36, random);
+    CHECK(one(picture, {}, 64, 36).pixels == picture.pixels);
+    const Image high = plain(18, 36, white);
+
+    // Fitted and centred, with black on the sides.
+    const Image pillar = one(high, {}, 64, 36);
+    for (int x = 0; x < 64; ++x) CHECK(at(pillar, x, 20) == (x >= 23 && x < 41 ? white : black));
+    CHECK(covers({&picture, {}}, 64, 36) && !covers({&high, {}}, 64, 36));
+
+    // A quarter in the top right corner.
+    Placement corner;
+    corner.scale = Rational(1, 4);
+    corner.x = Rational(3, 8);
+    corner.y = Rational(-3, 8);
+    const Image inset = plain(16, 9, white);
+    const Image placed = one(inset, corner, 64, 36);
+    for (int y = 0; y < 36; ++y)
+        for (int x = 0; x < 64; ++x) CHECK(at(placed, x, y) == (x >= 48 && y < 9 ? white : black));
+
+    // A crop hides the sides and moves nothing.
+    Placement crop;
+    crop.left = Rational(1, 4);
+    crop.bottom = Rational(1, 3);
+    const Image cropped = one(picture, crop, 64, 36);
+    for (int y = 0; y < 36; ++y)
+        for (int x = 0; x < 64; ++x) CHECK(at(cropped, x, y) == (x >= 16 && y < 24 ? at(picture, x, y) : black));
+    CHECK(!covers({&picture, crop}, 64, 36));
+
+    // Enlarged and cropped to its middle, it covers the canvas again.
+    Placement zoom;
+    zoom.scale = Rational{2};
+    CHECK(covers({&picture, zoom}, 64, 36));
+    zoom.left = zoom.right = zoom.top = zoom.bottom = Rational(1, 4);
+    CHECK(covers({&picture, zoom}, 64, 36));
+    zoom.opacity = Rational(99, 100);
+    CHECK(!covers({&picture, zoom}, 64, 36));
+
+    // Half of the light of white is code 188, not 128.
+    Placement half;
+    half.opacity = Rational(1, 2);
+    CHECK(at(one(plain(64, 36, white), half, 64, 36), 5, 5) == 0xffbcbcbc);
+    // The same picture over itself stays exactly the same.
+    for (int percent = 0; percent <= 100; percent += 7) {
+        Placement place;
+        place.opacity = Rational(percent, 100);
+        const std::array twice{Drawing{&picture, {}}, Drawing{&picture, place}};
+        CHECK(compose(twice, 64, 36).pixels == picture.pixels);
+    }
+    // The order matters.
+    const Image red = plain(64, 36, 0xffff0000);
+    const std::array over{Drawing{&red, {}}, Drawing{&inset, corner}}, under{Drawing{&inset, corner}, Drawing{&red, {}}};
+    CHECK(at(compose(over, 64, 36), 60, 2) == white && at(compose(under, 64, 36), 60, 2) == 0xffff0000);
+
+    // Sizes that were rounded separately leave no black line. A picture is never
+    // decoded larger than its box.
+    for (const auto& [w, h] : {std::pair{64, 35}, {63, 36}}) {
+        const Image close = plain(w, h, white);
+        CHECK(covers({&close, {}}, 64, 36) && one(close, {}, 64, 36).pixels == plain(64, 36, white).pixels);
+    }
+    // Far outside, tiny or huge.
+    Placement away;
+    away.x = Rational{100};
+    CHECK(one(picture, away, 64, 36).pixels == plain(64, 36, black).pixels);
+    away = {};
+    away.scale = Rational(1, 1'000'000);
+    CHECK(one(picture, away, 64, 36).pixels == plain(64, 36, black).pixels);
+    away.scale = Rational{100};
+    CHECK(covers({&picture, away}, 64, 36));
+    std::printf("%d values match the definition\n", compareWithDefinition());
+}

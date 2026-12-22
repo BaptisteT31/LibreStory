@@ -9,13 +9,14 @@
 
 #include "apps/desktop/editor.hpp"
 #include "apps/desktop/media_service.hpp"
+#include "core/plan/plan.hpp"
 #include "core/runtime/lease_cache.hpp"
 
 namespace librestory {
 
-// Shows the picture under the playhead. A worker decodes, and only the newest
-// waiting request is kept, so scrubbing never builds a queue.
-// ponytail: shows the topmost clip only. Layers need the compositor.
+// Shows the picture under the playhead, with every video track. A worker decodes
+// and composes, and only the newest waiting request is kept, so scrubbing never
+// builds a queue.
 class Preview : public QQuickItem {
     Q_OBJECT
     Q_PROPERTY(librestory::Editor* editor READ editor WRITE setEditor NOTIFY editorChanged)
@@ -55,31 +56,42 @@ private:
     static constexpr std::size_t cacheBytes = 256u << 20;
     static constexpr std::int64_t lookahead = 8; // frames
     struct Target {
+        TrackId track;
         std::filesystem::path file; // empty if the clip has no usable file
+        QString problem;            // the reason
         int stream = 0;
         Rational time;
+        Placement placement;
+        QSize box; // largest size at which the whole picture is needed
     };
+    using Targets = std::vector<Target>; // top to bottom
     struct Job {
         std::uint64_t number = 0;
         std::int64_t frame = 0;
-        Target target;
-        std::vector<Target> next;
-        QSize box;
+        Targets layers;
+        std::vector<Targets> next;
+        QSize size;
         std::stop_token stop;
     };
+    // One for each track, because two tracks can use different times of one file.
     struct Source {
+        TrackId track;
         std::filesystem::path file;
         int stream;
         RemoteVideo reader;
         std::uint64_t number; // tells apart two openings of one file
         std::size_t last = 0; // picture of the previous request
     };
+    using Shared = std::shared_ptr<const Image>;
     using Key = std::tuple<std::uint64_t, std::size_t, int, int>; // opening, picture, box
 
     void request();
     void publish(std::uint64_t number, std::int64_t frame, QImage, const QString& message);
     void work(std::stop_token);
-    std::pair<QImage, QString> decode(const Target&, QSize box, std::stop_token);
+    Targets targets(const Sequence&, const Plan&, std::int64_t frame, QSize size) const;
+    // The layers that can be seen, top to bottom, and why others are missing.
+    std::pair<std::vector<std::pair<Shared, Placement>>, QString> visible(const Targets&, QSize, std::stop_token);
+    std::pair<Shared, QString> decode(const Target&, std::stop_token);
     bool superseded();
 
     Editor* editor_ = nullptr;
@@ -101,8 +113,9 @@ private:
     // Worker only, most recent first.
     MediaProcess media_;
     std::list<Source> sources_;
+    std::size_t room_ = 0; // files that stay open
     std::uint64_t openings_ = 0;
-    LeaseCache<Key, QImage> images_{cacheBytes};
+    LeaseCache<Key, Shared> images_{cacheBytes};
     std::jthread worker_;       // last, so that it starts after the rest
 };
 
