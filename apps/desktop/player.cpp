@@ -111,6 +111,7 @@ void Player::play() {
 
 void Player::pause() {
     halt();
+    quiet();
     if (!std::exchange(playing_, false)) return;
     sequence_.reset();
     Q_EMIT playingChanged();
@@ -153,6 +154,39 @@ void Player::start() {
     clock_.start();
 }
 
+void Player::quiet() {
+    level_ = {};
+    limited_ = false;
+    Q_EMIT levelChanged();
+}
+
+// Sixty times a second is enough for the eye.
+void Player::measure(std::int64_t sample) {
+    if (sinceLevel_.isValid() && sinceLevel_.elapsed() < 16) return;
+    const qreal seconds = sinceLevel_.isValid() ? static_cast<qreal>(sinceLevel_.restart()) / 1000 : 0;
+    if (!sinceLevel_.isValid()) sinceLevel_.start();
+    const auto before = level_;
+    const bool wasLimited = limited_;
+    for (qreal& level : level_) {
+        level *= std::pow(10., -seconds); // 20 dB per second
+        if (level < 1e-4) level = 0;
+    }
+    if (limited_ && sinceLimit_.elapsed() > 1000) limited_ = false;
+    {
+        const std::lock_guard lock(state_->mutex);
+        while (!state_->blocks.empty() && state_->blocks.front().first < sample) {
+            const Block& block = state_->blocks.front();
+            for (std::size_t c = 0; c < 2; ++c) level_[c] = std::max(level_[c], static_cast<qreal>(block.peak[c]));
+            if (block.limited) {
+                limited_ = true;
+                sinceLimit_.start();
+            }
+            state_->blocks.pop_front();
+        }
+    }
+    if (level_ != before || limited_ != wasLimited) Q_EMIT levelChanged();
+}
+
 void Player::tick() {
     {
         const std::lock_guard lock(state_->mutex);
@@ -169,6 +203,7 @@ void Player::tick() {
     }
     // The last frame whose first sample was played.
     const std::int64_t sample = state_->sample;
+    measure(sample);
     std::int64_t frame = floor(Rational{sample} * sequence_->rate / Rational{sequence_->sampleRate});
     const auto boundary = [&](std::int64_t f) { return *sampleBoundary(f, sequence_->rate, sequence_->sampleRate); };
     if (boundary(frame + 1) <= sample) ++frame;
@@ -207,8 +242,12 @@ void Player::work(std::stop_token stop, std::int64_t first, std::int64_t last) {
                     std::transform(mixed->begin(), mixed->end(), block.begin(), [](float value) {
                         return static_cast<std::int16_t>(std::lrint(std::clamp(value * 32768.f, -32768.f, 32767.f)));
                     });
+                Block heard{written, {}, mixed && mixer_.reduction() < 1};
+                if (mixed)
+                    for (std::size_t i = 0; i < mixed->size(); ++i) heard.peak[i % 2] = std::max(heard.peak[i % 2], std::abs((*mixed)[i]));
                 const std::lock_guard lock(state_->mutex);
                 state_->failed = mixer_.failed();
+                state_->blocks.push_back(heard);
             }
             if (!output->write(block.data(), static_cast<int>(block.size() / 2))) break;
             written += static_cast<std::int64_t>(block.size() / 2);

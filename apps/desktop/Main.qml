@@ -219,7 +219,7 @@ ApplicationWindow {
         color: "#000000"
         Preview {
             id: preview
-            anchors.fill: parent
+            anchors { left: parent.left; right: meter.left; top: parent.top; bottom: parent.bottom }
             editor: window.editor
             frame: timeline.playhead
             playing: player.playing
@@ -233,6 +233,39 @@ ApplicationWindow {
             wrapMode: Text.Wrap
             text: preview.message
             color: "#aebacd"
+        }
+        // Left and right from -48 dB to full scale. The lamp above them is on when
+        // loud sound had to be lowered.
+        Item {
+            id: meter
+            objectName: "meter"
+            anchors { right: parent.right; top: parent.top; bottom: parent.bottom; margins: 3 }
+            width: 14
+            Accessible.role: Accessible.Indicator
+            Accessible.name: player.limited ? qsTr("Sound level, too loud and lowered") : qsTr("Sound level")
+            HoverHandler { id: overMeter }
+            ToolTip.visible: overMeter.hovered
+            ToolTip.text: player.limited ? qsTr("Too loud. The sound was lowered to avoid distortion") : qsTr("Sound level, from -48 dB to full scale")
+            Rectangle { width: parent.width; height: 5; color: player.limited ? "#ff6b5e" : "#20262e" }
+            Repeater {
+                model: [player.left, player.right]
+                Rectangle {
+                    id: bar
+                    required property int index
+                    required property real modelData
+                    x: index * 8
+                    y: 7
+                    width: 6
+                    height: meter.height - 7
+                    color: "#20262e"
+                    Rectangle {
+                        anchors.bottom: parent.bottom
+                        width: parent.width
+                        height: bar.modelData > 0 ? parent.height * Math.max(0, Math.min(1, 1 + 20 * Math.log10(bar.modelData) / 48)) : 0
+                        color: bar.modelData > 0.7 ? "#ffb363" : "#4fb3a5"
+                    }
+                }
+            }
         }
     }
 

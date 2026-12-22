@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <numbers>
 #include <stdexcept>
 
@@ -68,6 +69,7 @@ void Mixer::load(std::shared_ptr<const Sequence> sequence, Paths paths) {
     sequence_ = std::move(sequence);
     paths_ = std::move(paths);
     failed_.clear();
+    sum_.clear();
     sources_.remove_if([&](const Source& source) {
         return std::none_of(paths_.begin(), paths_.end(), [&](const auto& entry) { return entry.second == source.file; });
     });
@@ -233,24 +235,87 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
     }
 }
 
-Result<std::vector<float>> Mixer::read(std::int64_t first, int count, std::stop_token stop) {
-    if (!sequence_ || first < 0 || count <= 0 || count > sequence_->sampleRate * 10) return Error::InvalidArgument;
-    try {
-        const std::int64_t last = checkedAdd(first, count);
+// Fills sum_ for a range that may begin before the sequence. Requests overlap by
+// the reach of the limiter, and the overlap is not mixed again.
+std::optional<Error> Mixer::sum(Range range, std::stop_token stop) {
+    std::vector<float> out(static_cast<std::size_t>(range.end - range.start) * 2);
+    std::int64_t first = range.start;
+    const std::int64_t known = sumFirst_ + static_cast<std::int64_t>(sum_.size() / 2);
+    if (first >= sumFirst_ && first < known) {
+        const std::int64_t end = std::min(known, range.end);
+        std::copy(sum_.begin() + (first - sumFirst_) * 2, sum_.begin() + (end - sumFirst_) * 2, out.begin());
+        first = end;
+    }
+    const auto fresh = (first - range.start) * 2;
+    first = std::max<std::int64_t>(0, first);
+    const std::int64_t last = range.end;
+    if (first < last) {
         // One frame more on each side covers the rounding of the boundaries.
         const Rational perSample = sequence_->rate / Rational{sequence_->sampleRate};
         const Range frames{std::max<std::int64_t>(0, floor(Rational{first} * perSample) - 1),
                            floor(Rational{last} * perSample) + 2};
         const auto plan = Plan::compile(*sequence_, frames);
         if (!plan) return plan.error();
-        std::vector<float> out(static_cast<std::size_t>(count) * 2);
         for (const Span& span : (*plan)->spans()) {
             const Range samples{std::max(first, boundary(span.frames.start, *sequence_)),
                                 std::min(last, boundary(span.frames.end, *sequence_))};
             if (samples.empty()) continue;
-            for (const Layer& layer : span.audio) mix(layer, samples, first, out, stop);
+            for (const Layer& layer : span.audio) mix(layer, samples, range.start, out, stop);
         }
-        if (stop.stop_requested()) return Error::Cancelled;
+    }
+    if (stop.stop_requested()) return Error::Cancelled;
+    // A damaged file can contain values that are not numbers.
+    for (auto value = out.begin() + fresh; value != out.end(); ++value)
+        if (!std::isfinite(*value)) *value = 0;
+    sumFirst_ = range.start;
+    sum_ = std::move(out);
+    return std::nullopt;
+}
+
+Result<std::vector<float>> Mixer::read(std::int64_t first, int count, std::stop_token stop) {
+    if (!sequence_ || first < 0 || count <= 0 || count > sequence_->sampleRate * 10) return Error::InvalidArgument;
+    try {
+        const std::int64_t reach = std::max(1, sequence_->sampleRate / 100), last = checkedAdd(first, count);
+        if (const auto error = sum({first - 2 * reach, checkedAdd(last, 2 * reach)}, stop)) return *error;
+        std::vector<float> out(sum_.begin() + 4 * reach, sum_.end() - 4 * reach);
+        reduction_ = 1;
+
+        // How much each sample is too loud, as a share to take away.
+        const std::size_t size = sum_.size() / 2;
+        std::vector<double> excess(size);
+        bool loud = false;
+        for (std::size_t i = 0; i < size; ++i) {
+            const double peak = std::max(std::abs(sum_[i * 2]), std::abs(sum_[i * 2 + 1]));
+            if (peak > 1) {
+                excess[i] = 1 - 1 / peak;
+                loud = true;
+            }
+        }
+        if (!loud) return out;
+
+        // The largest excess within the reach, then a weighted average over the same
+        // reach. Every value in that average covers the sample in its middle, so the
+        // result is always enough. It depends on the position alone.
+        const auto width = static_cast<std::size_t>(2 * reach + 1);
+        std::vector<double> held(size - width + 1);
+        std::deque<std::size_t> largest;
+        for (std::size_t i = 0; i < size; ++i) {
+            while (!largest.empty() && excess[largest.back()] <= excess[i]) largest.pop_back();
+            largest.push_back(i);
+            if (largest.front() + width <= i) largest.pop_front();
+            if (i + 1 >= width) held[i + 1 - width] = excess[largest.front()];
+        }
+        std::vector<double> weights(width);
+        for (std::size_t i = 0; i < width; ++i)
+            weights[i] = (1 - std::cos(2 * std::numbers::pi * static_cast<double>(i + 1) / static_cast<double>(width + 1))) / static_cast<double>(width + 1);
+        for (std::size_t n = 0; n < static_cast<std::size_t>(count); ++n) {
+            double less = 0;
+            for (std::size_t i = 0; i < width; ++i) less += weights[i] * held[n + i];
+            if (less == 0) continue;
+            reduction_ = std::min(reduction_, 1 - less);
+            for (float* value : {&out[n * 2], &out[n * 2 + 1]})
+                *value = std::clamp(static_cast<float>(static_cast<double>(*value) * (1 - less)), -1.f, 1.f); // rounding only
+        }
         return out;
     } catch (const std::overflow_error&) {
         return Error::Overflow;
