@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <condition_variable>
 
 #include "platform/windows/sound_output.hpp"
 
@@ -187,6 +186,7 @@ void Player::tick() {
 
 void Player::work(std::stop_token stop, std::int64_t first, std::int64_t last) {
     const PlaybackPriority priority;
+    ShortWait wait;
     const int rate = sequence_->sampleRate;
     mixer_.prepare(first, stop);
     if (stop.stop_requested()) return;
@@ -200,8 +200,6 @@ void Player::work(std::stop_token stop, std::int64_t first, std::int64_t last) {
     const std::int64_t queued = last + rate / 10;
     std::int64_t written = first;
     bool started = false, empty = false;
-    std::mutex mutex;
-    std::condition_variable_any wake;
     auto moved = std::chrono::steady_clock::now();
     while (!stop.stop_requested()) {
         while (written < queued && !stop.stop_requested()) {
@@ -245,8 +243,7 @@ void Player::work(std::stop_token stop, std::int64_t first, std::int64_t last) {
             started = false;
             continue;
         }
-        std::unique_lock lock(mutex);
-        wake.wait_for(lock, stop, std::chrono::milliseconds{1}, [] { return false; });
+        wait();
     }
 }
 

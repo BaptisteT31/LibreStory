@@ -44,6 +44,42 @@ Image rotated(Image image, int degrees) {
     return out;
 }
 
+struct Conversion {
+    int width, height, format, outWidth, outHeight, matrix;
+    bool full;
+    bool operator==(const Conversion&) const = default;
+};
+
+// Null if FFmpeg cannot convert the format. Each thread keeps its last scaler,
+// because starting its threads takes longer than using them.
+SwsContext* prepared(const Conversion& wanted) {
+    struct Free {
+        void operator()(SwsContext* context) const { sws_free_context(&context); }
+    };
+    thread_local std::unique_ptr<SwsContext, Free> scaler;
+    thread_local Conversion current{};
+    if (scaler && current == wanted) return scaler.get();
+    scaler.reset(sws_alloc_context());
+    if (!scaler) throw std::bad_alloc();
+    scaler->threads = static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
+    scaler->flags = SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT;
+    scaler->src_w = wanted.width;
+    scaler->src_h = wanted.height;
+    scaler->src_format = wanted.format;
+    scaler->dst_w = wanted.outWidth;
+    scaler->dst_h = wanted.outHeight;
+    scaler->dst_format = AV_PIX_FMT_BGRA;
+    if (sws_init_context(scaler.get(), nullptr, nullptr) < 0) {
+        scaler.reset();
+        return nullptr;
+    }
+    // Pictures that are already RGB have no matrix, and refuse one.
+    (void)sws_setColorspaceDetails(scaler.get(), sws_getCoefficients(wanted.matrix), wanted.full,
+                                   sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
+    current = wanted;
+    return scaler.get();
+}
+
 } // namespace
 
 Result<Image> toImage(const Picture& picture, const StreamInfo& stream, int maximumWidth, int maximumHeight) {
@@ -51,29 +87,19 @@ Result<Image> toImage(const Picture& picture, const StreamInfo& stream, int maxi
     const auto& frame = *static_cast<const AVFrame*>(picture.owner.get());
     const auto format = static_cast<AVPixelFormat>(frame.format);
     const Size size = fit(picture, stream, {maximumWidth, maximumHeight});
-    struct Free {
-        void operator()(SwsContext* context) const { sws_free_context(&context); }
-    };
-    const std::unique_ptr<SwsContext, Free> scaler(sws_alloc_context());
-    const Frame target(av_frame_alloc());
-    if (!scaler || !target) throw std::bad_alloc();
-    scaler->threads = static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
-    scaler->flags = SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT;
-    scaler->src_w = frame.width;
-    scaler->src_h = frame.height;
-    scaler->src_format = format;
-    scaler->dst_w = target->width = size.width;
-    scaler->dst_h = target->height = size.height;
-    scaler->dst_format = target->format = AV_PIX_FMT_BGRA;
-    if (sws_init_context(scaler.get(), nullptr, nullptr) < 0) return Error::UnsupportedMedia;
     // Without a declared matrix, HD is BT.709 and smaller pictures are BT.601.
     const int matrix = frame.colorspace != AVCOL_SPC_UNSPECIFIED ? frame.colorspace
                        : frame.height >= 720                     ? AVCOL_SPC_BT709
                                                                  : AVCOL_SPC_SMPTE170M;
-    // Pictures that are already RGB have no matrix, and refuse one.
-    (void)sws_setColorspaceDetails(scaler.get(), sws_getCoefficients(matrix), frame.color_range == AVCOL_RANGE_JPEG,
-                                   sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
-    if (sws_scale_frame(scaler.get(), target.get(), &frame) < 0) return Error::DecodeFailed;
+    SwsContext* const scaler = prepared({frame.width, frame.height, format, size.width, size.height, matrix,
+                                         frame.color_range == AVCOL_RANGE_JPEG});
+    if (!scaler) return Error::UnsupportedMedia;
+    const Frame target(av_frame_alloc());
+    if (!target) throw std::bad_alloc();
+    target->width = size.width;
+    target->height = size.height;
+    target->format = AV_PIX_FMT_BGRA;
+    if (sws_scale_frame(scaler, target.get(), &frame) < 0) return Error::DecodeFailed;
     Image image{size.width, size.height, {}};
     const auto width = static_cast<std::size_t>(size.width);
     image.pixels.resize(width * static_cast<std::size_t>(size.height));
