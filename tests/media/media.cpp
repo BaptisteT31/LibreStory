@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Without arguments: self-generated files. With arguments: checks one file that
-// holds numbered pictures, "FILE COUNT FIRST", used by codecs.py.
+// holds numbered pictures, "FILE COUNT FIRST [ADAPTER]", used by codecs.py.
 #include "engine/media/media.hpp"
 
 #include <algorithm>
@@ -21,8 +21,9 @@ namespace fs = std::filesystem;
 namespace {
 
 int numberOf(const Picture& picture) {
-    const bool deep = picture.format.find("10le") != std::string::npos;
-    return number(picture.planes[0], picture.strides[0], deep ? 2 : 1, deep ? 1023 : 255);
+    const bool gpu = picture.format == "p010le"; // ten bits at the top of sixteen
+    const bool deep = gpu || picture.format.find("10le") != std::string::npos;
+    return number(picture.planes[0], picture.strides[0], deep ? 2 : 1, gpu ? 65535 : deep ? 1023 : 255);
 }
 
 int videoStream(const fs::path& path) {
@@ -35,8 +36,8 @@ int videoStream(const fs::path& path) {
 }
 
 // Every picture must be the requested one, whatever came before.
-void exact(const fs::path& path, std::size_t count, int first = 0) {
-    auto opened = VideoReader::open(path, videoStream(path));
+void exact(const fs::path& path, std::size_t count, int first = 0, const Decoding& decoding = {}) {
+    auto opened = VideoReader::open(path, videoStream(path), {}, {}, decoding);
     CHECK(opened);
     VideoReader reader = std::move(opened).value();
     if (reader.size() != count) std::fprintf(stderr, "%s: %zu pictures\n", path.string().c_str(), reader.size());
@@ -67,6 +68,36 @@ std::vector<std::int64_t> regular(int count, std::int64_t step, std::int64_t ori
     std::vector<std::int64_t> times;
     for (int i = 0; i < count; ++i) times.push_back(origin + i * step);
     return times;
+}
+
+// The GPU must return the same samples as the CPU, also after it fails.
+void sameAsSoftware(const fs::path& path, const Decoding& decoding) {
+    auto hard = std::move(VideoReader::open(path, videoStream(path), {}, {}, decoding)).value();
+    auto soft = std::move(VideoReader::open(path, videoStream(path))).value();
+    const auto compare = [&](std::size_t index) {
+        const auto a = hard.read(index), b = soft.read(index);
+        CHECK(a && b && a->width == b->width && a->height == b->height);
+        const bool semiplanar = a->format == "nv12" || a->format == "p010le", deep = b->format == "yuv420p10le";
+        const int bytes = deep ? 2 : 1, shift = a->format == "p010le" ? 6 : 0;
+        const auto sample = [&](const Picture& p, int plane, int x, int y, int step, int offset, int down) {
+            const auto* at = p.planes[static_cast<std::size_t>(plane)] + y * p.strides[static_cast<std::size_t>(plane)] + (x * step + offset) * bytes;
+            return (bytes == 2 ? at[0] | at[1] << 8 : *at) >> down;
+        };
+        for (int plane = 0; plane < 3; ++plane) {
+            const int w = plane ? a->width / 2 : a->width, h = plane ? a->height / 2 : a->height;
+            const bool packed = semiplanar && plane;
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                    CHECK(sample(*a, packed ? 1 : plane, x, y, packed ? 2 : 1, packed ? plane - 1 : 0, shift) ==
+                          sample(*b, plane, x, y, 1, 0, 0));
+        }
+    };
+    for (const std::size_t index : {0u, 1u, 2u, 61u, 60u, 59u, 150u, 3u}) compare(index);
+    CHECK(hard.accelerated());
+    hard.failHardware();
+    compare(100);
+    CHECK(!hard.accelerated());
+    for (const std::size_t index : {101u, 20u}) compare(index);
 }
 
 void timesAndRanges(const fs::path& folder) {
@@ -294,6 +325,17 @@ void damagedFiles(const fs::path& folder, const fs::path& good) {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 5) {
+        const Decoding decoding{true, std::atoi(argv[4])};
+        auto opened = VideoReader::open(argv[1], videoStream(argv[1]), {}, {}, decoding);
+        CHECK(opened);
+        VideoReader reader = std::move(opened).value();
+        CHECK(reader.read(0));
+        if (!reader.accelerated()) return 77; // no such adapter, or a format it cannot decode
+        exact(argv[1], static_cast<std::size_t>(std::atoi(argv[2])), std::atoi(argv[3]), decoding);
+        sameAsSoftware(argv[1], decoding);
+        return 0;
+    }
     if (argc == 4) {
         exact(argv[1], static_cast<std::size_t>(std::atoi(argv[2])), std::atoi(argv[3]));
         return 0;
@@ -313,6 +355,8 @@ int main(int argc, char** argv) {
     missingPictures(folder);
     describesStreams(folder);
     images(folder);
+    exact(folder / "lossless.mkv", 240, 0, {true}); // no GPU decodes FFV1, so the CPU does
+    exact(folder / "long.mp4", 240, 0, {true, 99}); // no such adapter
     refusals(folder, folder / "long.mp4");
     cancels(folder / "long.mp4");
     cancelledOpensReleaseTheFile(folder / "long.mp4");

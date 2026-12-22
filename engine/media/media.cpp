@@ -5,6 +5,7 @@
 #include <cmath>
 #include <optional>
 #include <thread>
+#include <utility>
 
 #include "engine/media/ffmpeg.hpp"
 
@@ -116,6 +117,62 @@ struct VideoReader::State {
     std::optional<FrameTimes> map;
     std::optional<std::size_t> last; // picture returned by the previous request
     std::uint64_t decoded = 0;
+    std::unique_ptr<AVBufferRef, Release<AVBufferRef, av_buffer_unref>> device; // empty when the CPU decodes
+    bool failing = false;
+
+    static AVPixelFormat choose(AVCodecContext*, const AVPixelFormat* formats) {
+        // FFmpeg asks again without the hardware format if the GPU refuses the stream.
+        for (const auto* format = formats; *format != AV_PIX_FMT_NONE; ++format)
+            if (*format == AV_PIX_FMT_D3D11) return *format;
+        for (; *formats != AV_PIX_FMT_NONE; ++formats)
+            if (!(av_pix_fmt_desc_get(*formats)->flags & AV_PIX_FMT_FLAG_HWACCEL)) return *formats;
+        return AV_PIX_FMT_NONE;
+    }
+
+    void start() {
+        const AVStream& source = *file->streams[stream];
+        const AVCodec* decoder = avcodec_find_decoder(source.codecpar->codec_id);
+        if (!decoder) throw Failed{Error::UnsupportedMedia};
+        codec.reset(avcodec_alloc_context3(decoder));
+        if (!codec) throw std::bad_alloc();
+        if (avcodec_parameters_to_context(codec.get(), source.codecpar) < 0) throw Failed{Error::UnsupportedMedia};
+        codec->max_pixels = limits.pixels;
+        codec->pkt_timebase = source.time_base;
+        // Each frame thread delays the first picture after a jump by one more
+        // picture, and does not help a GPU.
+        codec->thread_count = device ? 1 : static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
+        if (device) {
+            codec->hw_device_ctx = av_buffer_ref(device.get());
+            if (!codec->hw_device_ctx) throw std::bad_alloc();
+            codec->get_format = choose;
+        }
+        if (avcodec_open2(codec.get(), decoder, nullptr) < 0) throw Failed{Error::UnsupportedMedia};
+    }
+
+    // The current picture in memory that the CPU can read.
+    std::shared_ptr<AVFrame> hold() {
+        const auto shared = [](AVFrame* made) {
+            if (!made) throw std::bad_alloc();
+            return std::shared_ptr<AVFrame>(made, [](AVFrame* f) { av_frame_free(&f); });
+        };
+        if (frame->format != AV_PIX_FMT_D3D11) return shared(av_frame_clone(frame.get()));
+        auto copy = shared(av_frame_alloc());
+        if (std::exchange(failing, false) || av_hwframe_transfer_data(copy.get(), frame.get(), 0) < 0 ||
+            av_frame_copy_props(copy.get(), frame.get()) < 0)
+            throw Failed{Error::DecodeFailed};
+        // The surface is larger than the picture. What the stream crops at the
+        // left and top still has to be removed.
+        copy->width = frame->width;
+        copy->height = frame->height;
+        if (av_frame_apply_cropping(copy.get(), AV_FRAME_CROP_UNALIGNED) < 0) throw Failed{Error::DecodeFailed};
+        return copy;
+    }
+
+    std::shared_ptr<AVFrame> picture(std::size_t index) {
+        if (last != index) find(index);
+        last = index;
+        return hold();
+    }
 
     // Reads one packet of the stream. False at the end of the file.
     bool next() {
@@ -258,7 +315,7 @@ VideoReader& VideoReader::operator=(VideoReader&&) noexcept = default;
 VideoReader::~VideoReader() = default;
 
 Result<VideoReader> VideoReader::open(const std::filesystem::path& path, int stream, std::stop_token stop,
-                                      const ReadLimits& limits) {
+                                      const ReadLimits& limits, const Decoding& decoding) {
     return guarded([&] {
         auto state = std::make_unique<State>();
         if (!state->packet || !state->frame) throw std::bad_alloc();
@@ -271,19 +328,16 @@ Result<VideoReader> VideoReader::open(const std::filesystem::path& path, int str
         const AVStream& source = *state->file->streams[stream];
         state->info = describe(*state->file, stream);
         if (state->info.kind != StreamKind::Video) throw Failed{Error::InvalidArgument};
-        const AVCodec* decoder = avcodec_find_decoder(source.codecpar->codec_id);
-        if (!decoder) throw Failed{Error::UnsupportedMedia};
         state->stream = stream;
         state->timeBase = rational(source.time_base, Rational{1});
-        state->codec.reset(avcodec_alloc_context3(decoder));
-        if (!state->codec) throw std::bad_alloc();
-        state->codec->max_pixels = limits.pixels;
-        state->codec->pkt_timebase = source.time_base;
-        // Each frame thread delays the first picture after a jump by one more picture.
-        state->codec->thread_count = static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
-        if (avcodec_parameters_to_context(state->codec.get(), source.codecpar) < 0 ||
-            avcodec_open2(state->codec.get(), decoder, nullptr) < 0)
-            throw Failed{Error::UnsupportedMedia};
+        if (decoding.hardware) {
+            AVBufferRef* device = nullptr;
+            const auto adapter = std::to_string(decoding.adapter);
+            if (av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_D3D11VA, decoding.adapter < 0 ? nullptr : adapter.c_str(),
+                                       nullptr, 0) >= 0)
+                state->device.reset(device);
+        }
+        state->start();
         state->index();
         return VideoReader(std::move(state));
     });
@@ -293,6 +347,8 @@ const StreamInfo& VideoReader::info() const { return state_->info; }
 std::size_t VideoReader::size() const { return state_->times.size(); }
 Rational VideoReader::start() const { return Rational{state_->times.front()} * state_->timeBase; }
 Rational VideoReader::end() const { return Rational{state_->end} * state_->timeBase; }
+bool VideoReader::accelerated() const { return state_->frame->format == AV_PIX_FMT_D3D11; }
+void VideoReader::failHardware() { state_->failing = true; }
 std::uint64_t VideoReader::decoded() const { return state_->decoded; }
 
 std::optional<std::size_t> VideoReader::indexAt(const Rational& seconds) const {
@@ -306,11 +362,19 @@ Result<Picture> VideoReader::read(std::size_t index, std::stop_token stop) {
     return guarded([&] {
         state.guard.begin(std::move(stop), state.limits.request);
         state.guard.check();
-        if (state.last != index) state.find(index);
-        state.last = index;
-        // A new reference to the same data, so the reader can move on.
-        std::shared_ptr<AVFrame> held(av_frame_clone(state.frame.get()), [](AVFrame* f) { av_frame_free(&f); });
-        if (!held) throw std::bad_alloc();
+        std::shared_ptr<AVFrame> held;
+        try {
+            held = state.picture(index);
+        } catch (const Failed& failed) {
+            // A lost device, a driver error or a damaged stream. The CPU takes over
+            // for good, because it also explains damage better.
+            if (!state.device || failed.error != Error::DecodeFailed) throw;
+            state.device.reset();
+            state.last.reset();
+            av_frame_unref(state.frame.get());
+            state.start();
+            held = state.picture(index);
+        }
         Picture picture;
         picture.index = index;
         picture.time = Rational{state.times[index]} * state.timeBase;

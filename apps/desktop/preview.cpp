@@ -131,23 +131,37 @@ std::pair<QImage, QString> Preview::decode(const Job& job) {
         return s.file == job.file && s.stream == job.stream;
     });
     if (source == sources_.end()) {
-        auto opened = VideoReader::open(job.file, job.stream, job.stop, limits);
+        auto opened = VideoReader::open(job.file, job.stream, job.stop, limits, Decoding{.hardware = true});
         if (!opened) return {{}, explain(opened.error(), job.file)};
-        sources_.push_front({job.file, job.stream, std::move(opened).value()});
+        sources_.push_front({job.file, job.stream, std::move(opened).value(), ++openings_});
         if (sources_.size() > openSources) sources_.pop_back();
     } else {
         sources_.splice(sources_.begin(), sources_, source);
     }
-    VideoReader& reader = sources_.front().reader;
+    Source& current = sources_.front();
+    VideoReader& reader = current.reader;
     const auto index = reader.indexAt(job.time);
     if (!index) return {{}, explain(Error::NoPicture, job.file)};
-    const auto picture = reader.read(*index, job.stop);
-    if (!picture) return {{}, explain(picture.error(), job.file)};
-    const auto image = toImage(*picture, reader.info(), job.box.width(), job.box.height());
-    if (!image) return {{}, explain(image.error(), job.file)};
-    return {QImage(reinterpret_cast<const uchar*>(image->pixels.data()), image->width, image->height,
-                   image->width * 4, QImage::Format_RGB32).copy(),
-            {}};
+    const auto key = [&](std::size_t i) { return Key{current.number, i, job.box.width(), job.box.height()}; };
+    const std::size_t previous = std::exchange(current.last, *index);
+    if (const auto cached = images_.find(key(*index))) return {*cached, {}};
+    // A video only decodes forward. One step back prepares the next ones, so that
+    // stepping or dragging backward does not decode the same pictures each time.
+    const auto pictureBytes = static_cast<std::size_t>(job.box.width()) * static_cast<std::size_t>(job.box.height()) * 4;
+    const std::size_t ahead = *index < previous && previous - *index <= 12 ? std::min<std::size_t>(11, cacheBytes / 2 / pictureBytes) : 0;
+    QImage shown;
+    for (std::size_t i = *index - std::min(*index, ahead); i <= *index; ++i) {
+        if (i != *index && images_.find(key(i))) continue;
+        const auto picture = reader.read(i, job.stop);
+        if (!picture && i != *index) continue; // only the wanted picture has to exist
+        if (!picture) return {{}, explain(picture.error(), job.file)};
+        const auto image = toImage(*picture, reader.info(), job.box.width(), job.box.height());
+        if (!image) return {{}, explain(image.error(), job.file)};
+        shown = QImage(reinterpret_cast<const uchar*>(image->pixels.data()), image->width, image->height,
+                       image->width * 4, QImage::Format_RGB32).copy();
+        images_.insert(key(i), shown, static_cast<std::size_t>(shown.sizeInBytes()));
+    }
+    return {shown, {}};
 }
 
 QSGNode* Preview::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {

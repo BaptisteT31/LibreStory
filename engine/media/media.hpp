@@ -98,13 +98,19 @@ struct Image {
 // ponytail: no conversion of primaries and no tone mapping, so HDR looks flat.
 Result<Image> toImage(const Picture&, const StreamInfo&, int maximumWidth, int maximumHeight);
 
+// Which processor decodes pictures. The pictures are the same.
+struct Decoding {
+    bool hardware = false; // D3D11VA if the device and the format allow it, else the CPU
+    int adapter = -1;      // DXGI adapter number, or the default one
+};
+
 // Returns the exact picture for a time, or an error. It never returns a
 // neighbor. One reader serves one thread at a time.
 class VideoReader {
 public:
     // Reads the timestamps of the whole stream once, without decoding.
     static Result<VideoReader> open(const std::filesystem::path&, int stream, std::stop_token = {},
-                                    const ReadLimits& = {});
+                                    const ReadLimits& = {}, const Decoding& = {});
     VideoReader(VideoReader&&) noexcept;
     VideoReader& operator=(VideoReader&&) noexcept;
     ~VideoReader();
@@ -117,6 +123,10 @@ public:
     // Picture shown at a moment, or nothing outside the range.
     std::optional<std::size_t> indexAt(const Rational& seconds) const;
     Result<Picture> read(std::size_t index, std::stop_token = {});
+    // True if the last picture was decoded by the GPU.
+    bool accelerated() const;
+    // Makes the next hardware decode fail, for tests.
+    void failHardware();
     // Pictures decoded since open(), for tests and diagnostics.
     std::uint64_t decoded() const;
 
