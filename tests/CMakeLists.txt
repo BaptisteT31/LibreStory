@@ -30,11 +30,16 @@ if(LIBRESTORY_MEDIA)
     add_executable(test_mixer media/mixer.cpp media/fixture.cpp)
     target_link_libraries(test_mixer PRIVATE librestory_media FFmpeg::libraries)
     add_test(NAME media.mixer COMMAND test_mixer)
+    add_executable(faulty_worker workers/faulty.cpp)
+    target_link_libraries(faulty_worker PRIVATE librestory_media_server)
+    add_executable(test_worker workers/client.cpp media/fixture.cpp)
+    target_link_libraries(test_worker PRIVATE librestory_media_client librestory_platform FFmpeg::libraries)
+    add_test(NAME media.worker COMMAND test_worker $<TARGET_FILE:librestory-media> $<TARGET_FILE:faulty_worker>)
     find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
     add_test(NAME media.codecs COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/media/codecs.py $<TARGET_FILE:test_media>
         $<TARGET_FILE:test_audio>)
-    set_tests_properties(media.reader media.audio media.mixer media.codecs PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77
+    set_tests_properties(media.reader media.audio media.mixer media.worker media.codecs PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${FFMPEG_ROOT}/bin")
 endif()
 
@@ -42,7 +47,8 @@ if(LIBRESTORY_DESKTOP)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
     add_executable(test_desktop desktop/desktop.cpp media/fixture.cpp)
     target_link_libraries(test_desktop PRIVATE librestory_desktop FFmpeg::libraries Qt6::Test)
-    target_compile_definitions(test_desktop PRIVATE MAIN_QML="${CMAKE_SOURCE_DIR}/apps/desktop/Main.qml")
+    target_compile_definitions(test_desktop PRIVATE MAIN_QML="${CMAKE_SOURCE_DIR}/apps/desktop/Main.qml"
+        MEDIA_PROGRAM="$<TARGET_FILE:faulty_worker>")
     add_test(NAME desktop.editor COMMAND test_desktop)
     set_tests_properties(desktop.editor PROPERTIES TIMEOUT 120
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QPA_FONTDIR=C:/Windows/Fonts"

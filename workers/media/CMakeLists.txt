@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-only
+add_library(librestory_media_client STATIC client.cpp)
+target_link_libraries(librestory_media_client PUBLIC librestory_media)
+add_library(librestory_media_server STATIC serve.cpp)
+target_link_libraries(librestory_media_server PUBLIC librestory_media librestory_platform)
+# Next to the editor, which starts it.
+add_executable(librestory-media main.cpp)
+target_link_libraries(librestory-media PRIVATE librestory_media_server)
+set_target_properties(librestory-media PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/apps/desktop")

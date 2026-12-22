@@ -11,6 +11,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Media engine: file analysis, exact pictures by time and exact sound by sample, on a reduced FFmpeg 9.1 build.
 - D3D11VA decoding for the preview, with a return to the CPU if the GPU refuses or fails.
 - A first desktop window that imports media, shows the exact picture at the playhead, edits the timeline and plays it.
+- Media files are read in a separate process. A crash or a hang there is an error message, not the end of the editor.
 - Playback with sound. The sound device is the clock, and clips of any sample rate and speed are mixed.
 - Project format 2, which stores media locations. Format 1 still opens.
 - `librestory-headless`, a runner that applies edit commands and prints plans.

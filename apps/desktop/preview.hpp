@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "apps/desktop/editor.hpp"
+#include "apps/desktop/media_service.hpp"
 #include "core/runtime/lease_cache.hpp"
 
 namespace librestory {
@@ -69,7 +70,7 @@ private:
     struct Source {
         std::filesystem::path file;
         int stream;
-        VideoReader reader;
+        RemoteVideo reader;
         std::uint64_t number; // tells apart two openings of one file
         std::size_t last = 0; // picture of the previous request
     };
@@ -98,6 +99,7 @@ private:
     std::optional<Job> waiting_;
     bool release_ = false; // close all files, so that the folder of a closed project can move
     // Worker only, most recent first.
+    MediaProcess media_;
     std::list<Source> sources_;
     std::uint64_t openings_ = 0;
     LeaseCache<Key, QImage> images_{cacheBytes};

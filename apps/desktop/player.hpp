@@ -4,6 +4,7 @@
 #include <atomic>
 #include <mutex>
 
+#include "apps/desktop/media_service.hpp"
 #include "apps/desktop/timeline.hpp"
 #include "core/runtime/sound_output.hpp"
 #include "engine/audio/mixer.hpp"
@@ -76,7 +77,8 @@ private:
     QTimer clock_;
     QTimer resume_;
     std::unique_ptr<State> state_ = std::make_unique<State>();
-    Mixer mixer_; // used by the worker while it runs
+    MediaProcess media_;
+    Mixer mixer_; // both are used by the worker while it runs
     std::jthread worker_; // last, so that it stops first
 };
 

@@ -55,6 +55,15 @@ std::pair<double, double> weights(int channel, int channels) {
 
 } // namespace
 
+Mixer::Mixer(Open open) : open_(std::move(open)) {
+    if (!open_)
+        open_ = [](const std::filesystem::path& file, int stream, std::stop_token stop) -> Result<std::unique_ptr<SoundSource>> {
+            auto reader = AudioReader::open(file, stream, stop, limits);
+            if (!reader) return reader.error();
+            return std::unique_ptr<SoundSource>(std::make_unique<SoundOf<AudioReader>>(std::move(reader).value()));
+        };
+}
+
 void Mixer::load(std::shared_ptr<const Sequence> sequence, Paths paths) {
     sequence_ = std::move(sequence);
     paths_ = std::move(paths);
@@ -73,7 +82,7 @@ Mixer::Source* Mixer::open(TrackId track, const Asset& asset, const std::filesys
         return &sources_.front();
     }
     if (failed_.contains(file)) return nullptr;
-    auto reader = AudioReader::open(file, asset.stream, stop, limits);
+    auto reader = open_(file, asset.stream, stop);
     if (!reader) {
         if (!stop.stop_requested()) failed_.insert(file);
         return nullptr;
@@ -120,11 +129,11 @@ const float* Mixer::window(Source& source, std::int64_t first, std::int64_t last
         std::copy(source.samples.begin() + (first - source.first) * 2, source.samples.end(), samples.begin());
         at = end;
     }
-    const std::int64_t from = std::max(at, source.reader.start()), to = std::min(last, source.reader.end());
+    const std::int64_t from = std::max(at, source.reader->start()), to = std::min(last, source.reader->end());
     bool complete = true;
     for (std::int64_t position = from; position < to;) {
-        const auto count = std::min<std::int64_t>(to - position, source.reader.rate() * 10LL);
-        const auto block = source.reader.read(position, static_cast<int>(count), stop);
+        const auto count = std::min<std::int64_t>(to - position, source.reader->rate() * 10LL);
+        const auto block = source.reader->read(position, static_cast<int>(count), stop);
         if (!block) {
             if (!stop.stop_requested()) failed_.insert(source.file);
             complete = false;
@@ -158,7 +167,7 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
 
     // Exact source position of the first sample, then a constant step. Positions
     // come from the time of the clip, so a cut inside a shot is not audible.
-    const Rational hz{sequence_->sampleRate}, rate{source->reader.rate()};
+    const Rational hz{sequence_->sampleRate}, rate{source->reader->rate()};
     const Rational into = clip.reversed ? Rational{clip.frames.end} / sequence_->rate - Rational{samples.start + 1} / hz
                                         : Rational{samples.start} / hz - Rational{clip.frames.start} / sequence_->rate;
     const Rational start = (clip.sourceIn + into * clip.speed) * rate;

@@ -69,6 +69,8 @@ Proposed storage is a versioned UTF-8 manifest plus a separate transactional rec
 
 On Windows first test D3D11VA decode and a D3D11 Qt Quick surface on the same adapter. Verify device identity, NV12/P010 plane views, texture sharing, render-thread ownership and fences. Try a brokered shared texture only where device isolation permits it. Otherwise transfer a bounded software frame into a staging pool. D3D12, Vulkan, Metal and wgpu are separate experiments. Never assume one API can import another API's decoder textures. CPU reference composition remains available.
 
+The media process `librestory-media` exists since December 2026: import, preview and playback each start one, inside a Job Object with a memory limit and three inherited pipes. It still has the file access of the user.
+
 Use capability-limited workers for probes and untrusted input. A process alone does not restrict filesystem access. Test [AppContainer isolation](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation), [Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects), explicit handle inheritance, protocol allowlists and budgets. Treat hardware access as an independent capability. If isolation prevents a driver path, keep software decode or use a reviewed broker. A failed worker cannot own the user's only project copy.
 
 ## Architecture decision records
