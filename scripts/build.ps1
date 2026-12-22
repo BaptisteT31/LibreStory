@@ -5,6 +5,7 @@ param([ValidateSet('debug','release')][string[]]$Preset = @('debug','release'),
       [string]$Compiler = "$Tools\mingw1310_64\bin",
       [string]$Qt = 'C:\Qt\6.8.1\mingw_64',
       [switch]$Desktop,
+      [switch]$Media,
       [switch]$Fresh)
 $ErrorActionPreference = 'Stop'
 Push-Location "$PSScriptRoot\.."
@@ -17,6 +18,7 @@ try {
     $env:PATH = "$Compiler;$Tools\CMake_64\bin;$Tools\Ninja;$env:PATH"
     foreach ($name in $Preset) {
         $options = @('--preset', $name)
+        if ($Media) { $options += '-DLIBRESTORY_MEDIA=ON' }
         if ($Desktop) { $options += '-DLIBRESTORY_DESKTOP=ON', "-DCMAKE_PREFIX_PATH=$($Qt -replace '\\', '/')" }
         if ($Fresh) { $options += '--fresh' }
         cmake @options

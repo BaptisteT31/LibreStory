@@ -29,6 +29,11 @@ enum class Error {
     Damaged,
     NewerVersion,
     ReadOnly,
+    UnsupportedMedia,
+    DecodeFailed,
+    NoPicture,
+    LimitReached,
+    Cancelled,
 };
 
 constexpr std::string_view name(Error error) {
@@ -55,6 +60,11 @@ constexpr std::string_view name(Error error) {
     case Error::Damaged: return "damaged";
     case Error::NewerVersion: return "newer-version";
     case Error::ReadOnly: return "read-only";
+    case Error::UnsupportedMedia: return "unsupported-media";
+    case Error::DecodeFailed: return "decode-failed";
+    case Error::NoPicture: return "no-picture";
+    case Error::LimitReached: return "limit-reached";
+    case Error::Cancelled: return "cancelled";
     }
     return "unknown";
 }
