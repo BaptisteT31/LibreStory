@@ -23,6 +23,25 @@ This builds and tests the debug and release configurations in `build/`. Use `-Fr
 
 The presets also work directly when the tools are on `PATH`: `cmake --preset debug`, `cmake --build --preset debug`, `ctest --preset debug`. Other platforms are not tested yet.
 
+## Build the desktop window
+
+This also needs Qt 6.8.1 for MinGW, by default in `C:\Qt\6.8.1\mingw_64`. Use `-Qt` for another location.
+
+```powershell
+./scripts/build.ps1 -Desktop
+```
+
+Start it with the Qt and compiler libraries on `PATH`:
+
+```powershell
+$env:PATH = "C:\Qt\6.8.1\mingw_64\bin;C:\Qt\Tools\mingw1310_64\bin;$env:PATH"
+./build/release/apps/desktop/librestory.exe
+```
+
+There is no media import or playback yet. **New sample** creates a project to try the timeline: click to select, drag to move, **S** to split, **Delete** to remove, arrow keys to step, wheel to scroll and **Ctrl** with the wheel to zoom.
+
+The window test runs without a display or a GPU. It sends events to its own window only.
+
 ## Try the headless runner
 
 `librestory-headless` reads edit commands and prints the result. It needs no Qt, GPU or media.

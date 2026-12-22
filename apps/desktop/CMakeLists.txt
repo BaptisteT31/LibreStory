@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-only
+find_package(Qt6 6.8 REQUIRED COMPONENTS Quick QuickControls2)
+set(CMAKE_AUTOMOC ON)
+
+# A library, so that tests drive the same objects as the application.
+add_library(librestory_desktop STATIC editor.cpp editor.hpp timeline.cpp timeline.hpp)
+target_link_libraries(librestory_desktop PUBLIC librestory_platform Qt6::Quick)
+target_compile_definitions(librestory_desktop PUBLIC QT_NO_KEYWORDS)
+
+add_executable(librestory WIN32 main.cpp)
+target_link_libraries(librestory PRIVATE librestory_desktop Qt6::QuickControls2)
+qt_add_resources(librestory qml PREFIX / FILES Main.qml)

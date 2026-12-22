@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+
+#include "apps/desktop/timeline.hpp"
+#include "platform/windows/files.hpp"
+
+int main(int argc, char** argv) {
+    using namespace librestory;
+    QGuiApplication app(argc, argv);
+    QGuiApplication::setApplicationName(QStringLiteral("LibreStory"));
+    qmlRegisterType<Timeline>("LibreStory", 1, 0, "Timeline");
+    qmlRegisterUncreatableType<Editor>("LibreStory", 1, 0, "Editor", QStringLiteral("Created by the application"));
+
+    Editor editor(std::make_shared<WindowsFiles>());
+    if (app.arguments().size() > 1) editor.openProject(QUrl::fromLocalFile(app.arguments().at(1)));
+    QQmlApplicationEngine engine;
+    engine.setInitialProperties({{QStringLiteral("editor"), QVariant::fromValue(&editor)}});
+    QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
+                     [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
+    engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
+    return app.exec();
+}

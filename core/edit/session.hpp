@@ -58,6 +58,8 @@ public:
     Result<ChangeSet> redo(std::uint64_t base);
 
     std::uint64_t revision() const { return revision_; }
+    bool canUndo() const { return !undo_.empty(); }
+    bool canRedo() const { return !redo_.empty(); }
     std::uint64_t nextId() const { return nextId_; }
     std::shared_ptr<const Sequence> snapshot() const { return current_; }
 

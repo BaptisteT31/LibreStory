@@ -11,14 +11,26 @@ if(NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     message(FATAL_ERROR "LibreStory needs GCC 13 or Clang 17, or newer")
 endif()
 
+option(LIBRESTORY_DESKTOP "Build the desktop editor. Needs Qt 6.8" OFF)
+
 add_library(librestory_options INTERFACE)
 target_include_directories(librestory_options INTERFACE ${CMAKE_SOURCE_DIR})
 target_compile_options(librestory_options INTERFACE
     -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
 
+target_compile_definitions(librestory_options INTERFACE $<$<CONFIG:Debug>:_GLIBCXX_ASSERTIONS>)
+if(NOT LIBRESTORY_DESKTOP)
+    # Checked containers have another layout, which Qt's own types do not share.
+    target_compile_definitions(librestory_options INTERFACE $<$<CONFIG:Debug>:_GLIBCXX_DEBUG>)
+endif()
+
 add_subdirectory(core)
 add_subdirectory(platform)
 add_subdirectory(apps/headless)
+
+if(LIBRESTORY_DESKTOP)
+    add_subdirectory(apps/desktop)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)
