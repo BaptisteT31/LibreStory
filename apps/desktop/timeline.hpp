@@ -16,6 +16,9 @@ class Timeline : public QQuickItem {
     Q_PROPERTY(qint64 playhead READ playhead NOTIFY viewChanged)
     Q_PROPERTY(qreal seconds READ seconds NOTIFY viewChanged)
     Q_PROPERTY(qreal framesPerSecond READ framesPerSecond NOTIFY viewChanged)
+    // The part to export: the first frame and the one after the last. -1 if not set.
+    Q_PROPERTY(qint64 markIn READ markIn NOTIFY viewChanged)
+    Q_PROPERTY(qint64 markOut READ markOut NOTIFY viewChanged)
     Q_PROPERTY(QStringList trackNames READ trackNames NOTIFY tracksChanged)
     // Placement of the selected picture in percent. Empty for sound or no selection.
     Q_PROPERTY(QVariantMap placement READ placement NOTIFY selectionChanged)
@@ -34,12 +37,19 @@ public:
     qreal framesPerSecond() const;
     qreal seconds() const { return static_cast<qreal>(playhead_) / framesPerSecond(); }
     QStringList trackNames() const;
+    qint64 markIn() const { return markIn_; }
+    qint64 markOut() const { return markOut_; }
     ClipId selected() const { return selected_; }
     QVariantMap placement() const;
     QVariantMap levels() const;
     QPointF position(std::int64_t frame, std::size_t track) const;
 
     Q_INVOKABLE void splitAtPlayhead();
+    // Marks the playhead. The frame under it is part of the range. A mark on the
+    // wrong side of the other one replaces both.
+    Q_INVOKABLE void setMarkIn();
+    Q_INVOKABLE void setMarkOut();
+    Q_INVOKABLE void clearMarks();
     Q_INVOKABLE void removeSelected();
     // One value of placement(), exact to a tenth of a percent.
     Q_INVOKABLE void place(const QString& field, double percent);
@@ -84,6 +94,8 @@ private:
     qreal origin_ = 0; // first visible frame
     qreal zoom_ = 1;   // pixels per frame
     std::int64_t playhead_ = 0;
+    std::int64_t markIn_ = -1, markOut_ = -1;
+    std::uint64_t project_ = 0; // that the marks belong to
     ClipId selected_;
     LinkId selectedLink_;
     std::optional<QPointF> grabbed_; // where the drag of the selected clip began

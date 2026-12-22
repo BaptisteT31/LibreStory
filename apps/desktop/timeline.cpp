@@ -40,6 +40,10 @@ void Timeline::setEditor(Editor* editor) {
 }
 
 void Timeline::refresh() {
+    if (editor_ && project_ != editor_->project()) {
+        project_ = editor_->project();
+        markIn_ = markOut_ = -1;
+    }
     // An undo or a removal can take the selected clip away.
     bool found = false;
     if (const auto sequence = editor_ ? editor_->sequence() : nullptr)
@@ -205,6 +209,26 @@ void Timeline::goTo(qint64 frame) {
 
 void Timeline::splitAtPlayhead() {
     if (editor_ && selected_) editor_->apply(SplitClip{selected_, playhead_});
+}
+
+void Timeline::setMarkIn() {
+    markIn_ = playhead_;
+    if (markOut_ >= 0 && markOut_ <= markIn_) markOut_ = -1;
+    Q_EMIT viewChanged();
+    update();
+}
+
+void Timeline::setMarkOut() {
+    markOut_ = playhead_ + 1;
+    if (markIn_ >= markOut_) markIn_ = -1;
+    Q_EMIT viewChanged();
+    update();
+}
+
+void Timeline::clearMarks() {
+    markIn_ = markOut_ = -1;
+    Q_EMIT viewChanged();
+    update();
 }
 
 void Timeline::removeSelected() {

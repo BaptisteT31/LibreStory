@@ -2,6 +2,7 @@
 // Writes files and reads every picture and sample back.
 #include "engine/media/writer.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -98,6 +99,31 @@ int main() {
     roundTrip(folder / "gpu.mp4", {1280, 720, Rational(60000, 1001), 48000, false, true}, 130);
     roundTrip(folder / "whole.mp4", {640, 360, Rational{25}, 44100, false, false}, 60);
     roundTrip(folder / "one.mp4", {640, 360, Rational{30}, 48000, false, true}, 1);
+
+    { // The bit rate is respected on moving detail. Pure noise does not compress enough for a low one.
+        const auto size = [&](bool hardware, std::int64_t rate) {
+            auto writer = std::move(MediaWriter::create(folder / "rate.mp4", {640, 360, Rational{30}, 48000, false, hardware, rate})).value();
+            std::uint32_t state = 1;
+            for (int i = 0; i < 180; ++i) {
+                Image detail{640, 360, std::vector<std::uint32_t>(640 * 360)};
+                for (int at = 0; at < 640 * 360; ++at) {
+                    const int x = at % 640, y = at / 640;
+                    state = state * 1664525u + 1013904223u;
+                    const double gray = 120 + 40 * std::sin((x + i) * .02) + 40 * std::sin((x + 3 * i) * .9 + y * .4) + 30 * std::sin(y * .7 - i * .5) + (state >> 28);
+                    detail.pixels[static_cast<std::size_t>(at)] = 0xff000000u | static_cast<std::uint32_t>(std::clamp(gray, 0., 255.)) * 0x010101u;
+                }
+                CHECK(!writer.picture(detail) && !writer.sound(std::vector<float>(3200)));
+            }
+            CHECK(!writer.finish());
+            return static_cast<double>(fs::file_size(folder / "rate.mp4")) * 8 / 6;
+        };
+        for (const bool hardware : {false, true}) {
+            const double low = size(hardware, 1'000'000), high = size(hardware, 8'000'000);
+            std::printf("GPU %d: %.1f and %.1f Mbit/s for 1 and 8\n", hardware, low / 1e6, high / 1e6);
+            CHECK(std::abs(low / 1e6 - 1) < .25 && std::abs(high / 8e6 - 1) < .25);
+        }
+        CHECK(goodBitRate(1920, 1080, Rational{30}) == 16'000'000 && goodBitRate(3840, 2160, Rational{30}) < 4 * 16'000'000);
+    }
 
     const WriterSettings good{320, 176, Rational{30}, 48000, true, true};
     for (WriterSettings bad : {WriterSettings{321, 176, Rational{30}, 48000, true, true}, {0, 176, Rational{30}, 48000, true, true},

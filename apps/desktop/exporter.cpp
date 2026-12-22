@@ -2,6 +2,7 @@
 #include "apps/desktop/exporter.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <future>
 #include <new>
 
@@ -18,7 +19,40 @@ bool same(const std::filesystem::path& a, const std::filesystem::path& b) {
     return std::filesystem::equivalent(a, b, missing) && !missing;
 }
 
+std::int64_t endOf(const Sequence& sequence) {
+    std::int64_t end = 0;
+    for (const auto& track : sequence.tracks)
+        if (!track->clips.empty()) end = std::max(end, track->clips.back().frames.end);
+    return end;
+}
+
+// The canvas, or the same shape with this shorter side. Never larger, and even.
+QSize sized(const Sequence& sequence, int side) {
+    const int shorter = std::min(sequence.width, sequence.height);
+    if (side <= 0 || side >= shorter) return {sequence.width, sequence.height};
+    const auto scaled = [&](int pixels) { return std::max(2, static_cast<int>(std::lround(static_cast<double>(pixels) * side / shorter / 2)) * 2); };
+    return {scaled(sequence.width), scaled(sequence.height)};
+}
+
+std::int64_t bitRate(const Sequence& sequence, QSize size, double quality) {
+    return std::max<std::int64_t>(200'000, std::llround(static_cast<double>(goodBitRate(size.width(), size.height(), sequence.rate)) * quality));
+}
+
 } // namespace
+
+int Exporter::canvasSide() const {
+    const auto sequence = editor_ ? editor_->sequence() : nullptr;
+    return sequence ? std::min(sequence->width, sequence->height) : 0;
+}
+
+double Exporter::estimate(int side, double quality, qint64 first, qint64 end) const {
+    const auto sequence = editor_ ? editor_->sequence() : nullptr;
+    if (!sequence) return 0;
+    const std::int64_t last = endOf(*sequence), frames = (end < 0 ? last : std::min<std::int64_t>(end, last)) - std::max<qint64>(0, first);
+    if (frames <= 0) return 0;
+    const double seconds = static_cast<double>(frames) * static_cast<double>(sequence->rate.den()) / static_cast<double>(sequence->rate.num());
+    return (static_cast<double>(bitRate(*sequence, sized(*sequence, side), quality)) + MediaWriter::soundBitRate) * seconds / 8;
+}
 
 void Exporter::setEditor(Editor* editor) {
     if (editor == editor_) return;
@@ -39,7 +73,7 @@ bool Exporter::refuse(const QString& why) {
     return false;
 }
 
-bool Exporter::start(const QUrl& url) {
+bool Exporter::start(const QUrl& url, int side, double quality, qint64 first, qint64 end) {
     if (running_ || !editor_ || !editor_->isOpen()) return false;
     succeeded_ = false;
     Job job;
@@ -50,9 +84,13 @@ bool Exporter::start(const QUrl& url) {
     const QString extension = QString::fromStdWString(job.file.extension().wstring()).toLower();
     job.lossless = extension == QStringLiteral(".mkv");
     if (!job.lossless && extension != QStringLiteral(".mp4")) return refuse(tr("The name of an export has to end in .mp4 or .mkv"));
-    for (const auto& track : job.sequence->tracks)
-        if (!track->clips.empty()) job.end = std::max(job.end, track->clips.back().frames.end);
-    if (job.end == 0) return refuse(tr("There is nothing to export yet"));
+    const std::int64_t last = endOf(*job.sequence);
+    job.frames = {std::max<std::int64_t>(0, first), end < 0 ? last : std::min<std::int64_t>(end, last)};
+    if (!(quality > 0 && quality <= 4)) return false;
+    job.size = sized(*job.sequence, side);
+    job.bitRate = bitRate(*job.sequence, job.size, quality);
+    if (last > 0 && job.frames.empty()) return refuse(tr("There is nothing between the marks"));
+    if (last == 0) return refuse(tr("There is nothing to export yet"));
     job.partial = job.file;
     job.partial += L".librestory-partial";
     for (const auto& [id, asset] : job.sequence->assets) {
@@ -116,7 +154,7 @@ void Exporter::work(const Job& job, std::stop_token stop) {
 std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& encoderFailed, std::stop_token stop) {
     encoderFailed = false;
     const Sequence& sequence = *job.sequence;
-    const QSize size(sequence.width, sequence.height);
+    const QSize size = job.size;
     const auto explain = [&](Error error) {
         encoderFailed = error == Error::EncodeFailed;
         switch (error) {
@@ -126,7 +164,7 @@ std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& enco
         default: return tr("this edit cannot be written to a file");
         }
     };
-    auto created = MediaWriter::create(job.partial, {size.width(), size.height(), sequence.rate, sequence.sampleRate, job.lossless, hardware});
+    auto created = MediaWriter::create(job.partial, {size.width(), size.height(), sequence.rate, sequence.sampleRate, job.lossless, hardware, job.bitRate});
     if (!created) return explain(created.error());
     MediaWriter writer = std::move(created).value();
 
@@ -152,13 +190,13 @@ std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& enco
         const auto count = static_cast<std::size_t>(size.width()) * static_cast<std::size_t>(size.height());
         return std::make_shared<const Image>(Image{size.width(), size.height(), std::vector<std::uint32_t>(count, 0xff000000u)});
     }();
-    auto next = std::async(std::launch::async, make, 0);
+    auto next = std::async(std::launch::async, make, job.frames.start);
     int percent = 0;
-    for (std::int64_t frame = 0; frame < job.end; ++frame) {
+    for (std::int64_t frame = job.frames.start; frame < job.frames.end; ++frame) {
         Made made = next.get();
         if (stop.stop_requested()) return std::nullopt;
         if (!made.problem.isEmpty()) return tr("frame %1, %2").arg(frame).arg(made.problem);
-        if (frame + 1 < job.end) next = std::async(std::launch::async, make, frame + 1);
+        if (frame + 1 < job.frames.end) next = std::async(std::launch::async, make, frame + 1);
         if (!made.image) made.image = black;
         if (const auto error = writer.picture(*made.image)) return explain(*error);
         const auto first = sampleBoundary(frame, sequence.rate, sequence.sampleRate);
@@ -169,7 +207,7 @@ std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& enco
         if (!mixer.failed().empty()) return tr("no sound from %1").arg(shown(*mixer.failed().begin()));
         if (!sound) return explain(sound.error());
         if (const auto error = writer.sound(*sound)) return explain(*error);
-        const int now = static_cast<int>((frame + 1) * 100 / job.end);
+        const int now = static_cast<int>((frame + 1 - job.frames.start) * 100 / (job.frames.end - job.frames.start));
         if (now != percent) {
             percent = now;
             report(job, false, false, tr("Exporting %1: %2 %").arg(shown(job.file)).arg(percent));

@@ -655,6 +655,51 @@ int main(int argc, char** argv) {
                 }
         }
 
+        // A part of the edit, at half the size, chosen in the window.
+        {
+            QTest::mouseClick(window, Qt::LeftButton, {}, at(20, 1));
+            const auto mark = [&](int frame, Qt::Key key) {
+                timeline->goTo(frame);
+                QTest::keyClick(window, key);
+            };
+            mark(30, Qt::Key_O);
+            mark(40, Qt::Key_I); // after the end, so the end goes
+            CHECK(timeline->markIn() == 40 && timeline->markOut() == -1);
+            mark(12, Qt::Key_I);
+            mark(47, Qt::Key_O);
+            CHECK(timeline->markIn() == 12 && timeline->markOut() == 48);
+            auto* options = window->findChild<QObject*>(QStringLiteral("exportOptions"));
+            CHECK(options && QMetaObject::invokeMethod(options, "open"));
+            QTest::qWait(300);
+            save("window-export.png");
+            CHECK(options->property("first") == 12 && options->property("end") == 48 && exporter->canvasSide() == 176);
+            CHECK(QMetaObject::invokeMethod(options, "close"));
+            QTest::qWait(300);
+            CHECK(exporter->estimate(0, 1, 12, 48) > 2 * exporter->estimate(0, .2, 12, 48) && exporter->estimate(0, 1, 60, -1) == 0);
+            CHECK(!exporter->start(url("part.mkv"), 0, 0) && !exporter->start(url("part.mkv"), 0, 1, 60, 90));
+            CHECK(exporter->message().contains(QStringLiteral("between the marks")));
+            CHECK(exporter->start(url("part.mkv"), 88, 1, 12, 48));
+            finish();
+            CHECK(exporter->succeeded());
+            auto reader = std::move(VideoReader::open(file("part.mkv"), 0)).value();
+            CHECK(reader.size() == 36 && reader.info().width == 160 && reader.info().height == 88);
+            for (int frame = 0; frame < 36; ++frame) {
+                const auto half = toImage(*reader.read(static_cast<std::size_t>(frame)), reader.info(), 160, 88);
+                int value = 0;
+                for (int bit = 0; bit < 16; ++bit)
+                    if ((half->pixels[static_cast<std::size_t>((24 + bit / 8 * 32) * 160 + 24 + bit % 8 * 16)] >> 8 & 255) > 125) value |= 1 << bit;
+                CHECK(value == expected(frame + 12));
+            }
+            auto heardBack = std::move(AudioReader::open(file("part.mkv"), 1)).value();
+            CHECK(heardBack.start() == 0 && heardBack.end() == samples(48) - samples(12));
+            const auto block = *heardBack.read(0, 40000);
+            for (std::int64_t i = 0; i < 80000; ++i)
+                CHECK(block.samples[static_cast<std::size_t>(i)] ==
+                      noise.samples[static_cast<std::size_t>(i + (samples(12) - samples(5) + samples(30)) * 2)] / 2);
+            timeline->clearMarks();
+            CHECK(timeline->markIn() == -1 && timeline->markOut() == -1);
+        }
+
         // What could go wrong leaves an earlier export as it was, and no rest.
         const auto bytes = [&](const char* name) {
             QFile content(place.filePath(QLatin1String(name)));

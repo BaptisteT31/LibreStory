@@ -31,7 +31,7 @@ ApplicationWindow {
 
     Shortcut { sequence: "Ctrl+I"; enabled: importFiles.allowed; onActivated: importFiles.open() }
 
-    Shortcut { sequence: "Space"; enabled: window.editor.open; onActivated: player.toggle() }
+    Shortcut { sequence: "Space"; enabled: window.editor.open && !exportOptions.visible; onActivated: player.toggle() }
 
     Player {
         id: player
@@ -61,9 +61,93 @@ ApplicationWindow {
         id: exportFile
         title: qsTr("Export the edit")
         fileMode: FileDialog.SaveFile
-        defaultSuffix: "mp4"
-        nameFilters: [qsTr("Video for sharing, H.264") + " (*.mp4)", qsTr("Lossless video, large file") + " (*.mkv)"]
-        onAccepted: { player.pause(); exporter.start(selectedFile); }
+        defaultSuffix: format.currentIndex === 0 ? "mp4" : "mkv"
+        nameFilters: format.currentIndex === 0 ? [qsTr("Video for sharing") + " (*.mp4)"] : [qsTr("Lossless video") + " (*.mkv)"]
+        onAccepted: {
+            player.pause();
+            exporter.start(selectedFile, side.currentValue ?? 0, exportOptions.lossless ? 1 : quality.currentValue,
+                           exportOptions.first, exportOptions.end);
+        }
+    }
+    Dialog {
+        id: exportOptions
+        objectName: "exportOptions"
+        readonly property bool lossless: format.currentIndex === 1
+        readonly property bool marked: timeline.markIn >= 0 || timeline.markOut >= 0
+        readonly property int first: part.currentIndex === 1 ? Math.max(0, timeline.markIn) : 0
+        readonly property int end: part.currentIndex === 1 ? timeline.markOut : -1
+        anchors.centerIn: parent
+        width: 420
+        modal: true
+        title: qsTr("Export the edit")
+        onAboutToShow: {
+            // Only sizes below the canvas make sense.
+            const canvas = exporter.canvasSide();
+            const wanted = side.currentValue ?? 0;
+            side.model = [{ text: qsTr("Same as the canvas"), value: 0 }].concat(
+                [2160, 1440, 1080, 720, 480].filter(s => s < canvas).map(s => ({ text: s + "p", value: s })));
+            side.currentIndex = Math.max(0, side.indexOfValue(wanted));
+            part.currentIndex = marked ? 1 : 0;
+        }
+        onAccepted: exportFile.open()
+        GridLayout {
+            columns: 2
+            columnSpacing: 12
+            anchors.fill: parent
+            Label { text: qsTr("Format") }
+            ComboBox {
+                id: format
+                objectName: "format"
+                Layout.fillWidth: true
+                model: [qsTr("MP4, for sharing"), qsTr("MKV, lossless and large")]
+                Accessible.name: qsTr("Format")
+            }
+            Label { text: qsTr("Size") }
+            ComboBox {
+                id: side
+                objectName: "side"
+                Layout.fillWidth: true
+                textRole: "text"
+                valueRole: "value"
+                Accessible.name: qsTr("Size")
+            }
+            Label { text: qsTr("Quality") }
+            ComboBox {
+                id: quality
+                objectName: "quality"
+                Layout.fillWidth: true
+                enabled: !exportOptions.lossless
+                textRole: "text"
+                valueRole: "value"
+                model: [{ text: qsTr("High"), value: 1 }, { text: qsTr("Medium"), value: 0.5 }, { text: qsTr("Small file"), value: 0.2 }]
+                Accessible.name: qsTr("Quality")
+            }
+            Label { text: qsTr("Part") }
+            ComboBox {
+                id: part
+                objectName: "part"
+                Layout.fillWidth: true
+                enabled: exportOptions.marked
+                model: [qsTr("Whole edit"), qsTr("Between the marks")]
+                Accessible.name: qsTr("Part")
+            }
+            Label {
+                Layout.columnSpan: 2
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: "#aebacd"
+                text: {
+                    const bytes = exportOptions.visible && !exportOptions.lossless
+                        ? exporter.estimate(side.currentValue ?? 0, quality.currentValue ?? 1, exportOptions.first, exportOptions.end) : 0;
+                    const size = bytes > 0 ? qsTr("Up to about %1 MB. ").arg(Math.max(1, Math.round(bytes / 1e6)).toLocaleString(Qt.locale(), "f", 0)) : "";
+                    return size + (exportOptions.marked ? "" : qsTr("To export a part, mark its first and last frame with I and O."));
+                }
+            }
+        }
+        footer: DialogButtonBox {
+            Button { text: qsTr("Choose the file…"); DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
+            Button { text: qsTr("Cancel"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
+        }
     }
     FolderDialog {
         id: newFolder
@@ -97,7 +181,7 @@ ApplicationWindow {
                 objectName: "export"
                 text: exporter.running ? qsTr("Stop export") : qsTr("Export…")
                 enabled: exporter.running || window.editor.open
-                onClicked: exporter.running ? exporter.cancel() : exportFile.open()
+                onClicked: exporter.running ? exporter.cancel() : exportOptions.open()
             }
             ToolSeparator {}
             Tool { text: qsTr("Undo"); enabled: window.editor.canUndo; onClicked: window.editor.undo() }
@@ -264,6 +348,17 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 28
                 clip: true
+                // The part between the marks.
+                Rectangle {
+                    readonly property real from: (Math.max(0, timeline.markIn) - timeline.origin) * timeline.zoom
+                    readonly property real to: timeline.markOut < 0 ? ruler.width : (timeline.markOut - timeline.origin) * timeline.zoom
+                    objectName: "marks"
+                    visible: timeline.markIn >= 0 || timeline.markOut >= 0
+                    x: Math.max(0, from)
+                    width: Math.max(0, Math.min(ruler.width, to) - x)
+                    height: parent.height
+                    color: "#4a5665"
+                }
                 Repeater {
                     model: Math.ceil(ruler.width / 80) + 2
                     Label {
@@ -287,6 +382,9 @@ ApplicationWindow {
                 Keys.onPressed: event => {
                     if (event.key === Qt.Key_S && event.modifiers === Qt.NoModifier) splitAtPlayhead();
                     else if (event.key === Qt.Key_Delete) removeSelected();
+                    else if (event.key === Qt.Key_I && event.modifiers === Qt.NoModifier) setMarkIn();
+                    else if (event.key === Qt.Key_O && event.modifiers === Qt.NoModifier) setMarkOut();
+                    else if (event.key === Qt.Key_Escape) clearMarks();
                     else if (event.key === Qt.Key_Left) step(event.modifiers & Qt.ShiftModifier ? -10 : -1);
                     else if (event.key === Qt.Key_Right) step(event.modifiers & Qt.ShiftModifier ? 10 : 1);
                     else return;
