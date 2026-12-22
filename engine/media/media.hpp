@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -28,6 +29,7 @@ struct StreamInfo {
     // Video. Size is as stored, before rotation and pixel aspect.
     int width = 0;
     int height = 0;
+    Rational frameRate{0}; // nominal, 0 if unknown
     Rational pixelAspect{1};
     int rotation = 0; // clockwise degrees to display upright: 0, 90, 180 or 270
     std::string pixelFormat;
@@ -51,6 +53,22 @@ struct ReadLimits {
     std::int64_t pixels = std::int64_t{1} << 27;
 };
 
+// Extent of one stream in seconds, measured by reading its packets.
+struct StreamExtent {
+    int stream = 0;
+    Rational start;
+    Rational end;
+};
+
+// What an import needs: the first picture stream and the first sound stream.
+struct MediaSource {
+    std::optional<StreamExtent> video;
+    std::optional<StreamExtent> audio;
+    Rational frameRate{0};
+    int skippedStreams = 0; // other picture and sound streams
+};
+
+Result<MediaSource> inspect(const std::filesystem::path&, std::stop_token = {}, const ReadLimits& = {});
 Result<MediaInfo> probe(const std::filesystem::path&, std::stop_token = {}, const ReadLimits& = {});
 
 // Immutable decoded picture. The planes stay valid as long as the picture.
@@ -68,6 +86,18 @@ struct Picture {
     std::shared_ptr<const void> owner;
 };
 
+// Upright picture with square pixels, one 0xffRRGGBB value per pixel.
+struct Image {
+    int width = 0;
+    int height = 0;
+    std::vector<std::uint32_t> pixels;
+};
+
+// Fits a picture into a box without enlarging it. The stream gives rotation and
+// pixel aspect. Colors use the matrix and range of the picture.
+// ponytail: no conversion of primaries and no tone mapping, so HDR looks flat.
+Result<Image> toImage(const Picture&, const StreamInfo&, int maximumWidth, int maximumHeight);
+
 // Returns the exact picture for a time, or an error. It never returns a
 // neighbor. One reader serves one thread at a time.
 class VideoReader {
@@ -79,6 +109,7 @@ public:
     VideoReader& operator=(VideoReader&&) noexcept;
     ~VideoReader();
 
+    const StreamInfo& info() const;
     std::size_t size() const;
     // Half-open range of the stream in seconds. The start may be negative.
     Rational start() const;

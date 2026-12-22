@@ -25,20 +25,20 @@ The presets also work directly when the tools are on `PATH`: `cmake --preset deb
 
 ## Build the desktop window
 
-This also needs Qt 6.8.1 for MinGW, by default in `C:\Qt\6.8.1\mingw_64`. Use `-Qt` for another location.
+This also needs Qt 6.8.1 for MinGW, by default in `C:\Qt\6.8.1\mingw_64`, and the FFmpeg libraries from the [next section](#build-the-media-engine). Use `-Qt` for another Qt location.
 
 ```powershell
 ./scripts/build.ps1 -Desktop
 ```
 
-Start it with the Qt and compiler libraries on `PATH`:
+Start it with the Qt, compiler and FFmpeg libraries on `PATH`:
 
 ```powershell
-$env:PATH = "C:\Qt\6.8.1\mingw_64\bin;C:\Qt\Tools\mingw1310_64\bin;$env:PATH"
+$env:PATH = "$PWD\build\vendor\ffmpeg\bin;C:\Qt\6.8.1\mingw_64\bin;C:\Qt\Tools\mingw1310_64\bin;$env:PATH"
 ./build/release/apps/desktop/librestory.exe
 ```
 
-There is no media import or playback yet. **New sample** creates a project to try the timeline: click to select, drag to move, **S** to split, **Delete** to remove, arrow keys to step, wheel to scroll and **Ctrl** with the wheel to zoom.
+Create a project with **New**, then use **Import** or drop files on the window. **Sample** creates a project without media to try the timeline. There is no playback yet. On the timeline: click to select, drag to move, **S** to split, **Delete** to remove, arrow keys to step, wheel to scroll and **Ctrl** with the wheel to zoom.
 
 The window test runs without a display or a GPU. It sends events to its own window only.
 

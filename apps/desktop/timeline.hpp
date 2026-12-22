@@ -36,6 +36,7 @@ public:
     Q_INVOKABLE void splitAtPlayhead();
     Q_INVOKABLE void removeSelected();
     Q_INVOKABLE void step(qint64 frames);
+    Q_INVOKABLE void goTo(qint64 frame);
 
 Q_SIGNALS:
     void editorChanged();

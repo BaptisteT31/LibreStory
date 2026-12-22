@@ -20,6 +20,7 @@ extern "C" {
 #include <libavutil/display.h>
 #include <libavutil/intreadwrite.h>
 #include <libavutil/pixdesc.h>
+#include <libswscale/swscale.h>
 }
 #pragma GCC diagnostic pop
 
@@ -78,9 +79,9 @@ inline Format openFile(const std::filesystem::path& path, Guard& guard) {
     const std::string url = "file:" + std::string(name.begin(), name.end());
     const int opened = avformat_open_input(&raw, url.c_str(), nullptr, &options); // frees raw on failure
     av_dict_free(&options);
+    Format file(raw); // before anything can throw, or a cancelled open keeps the file
     guard.check();
     if (opened < 0) throw Failed{Error::UnsupportedMedia};
-    Format file(raw);
     const int analyzed = avformat_find_stream_info(file.get(), nullptr);
     guard.check();
     if (analyzed < 0) throw Failed{Error::UnsupportedMedia};

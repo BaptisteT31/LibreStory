@@ -5,10 +5,10 @@ if(NOT EXISTS "${FFMPEG_ROOT}/include/libavcodec/avcodec.h")
 endif()
 add_library(FFmpeg::libraries INTERFACE IMPORTED GLOBAL)
 target_include_directories(FFmpeg::libraries INTERFACE "${FFMPEG_ROOT}/include")
-foreach(name avformat avcodec avutil)
+foreach(name avformat avcodec swscale avutil)
     target_link_libraries(FFmpeg::libraries INTERFACE "${FFMPEG_ROOT}/lib/lib${name}.dll.a")
 endforeach()
 
 # FFmpeg types stay inside the source files of this library.
-add_library(librestory_media STATIC media/media.cpp media/audio.cpp)
+add_library(librestory_media STATIC media/media.cpp media/audio.cpp media/convert.cpp)
 target_link_libraries(librestory_media PUBLIC librestory_core PRIVATE FFmpeg::libraries)

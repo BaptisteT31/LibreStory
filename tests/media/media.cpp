@@ -4,6 +4,8 @@
 #include "engine/media/media.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -82,6 +84,7 @@ void timesAndRanges(const fs::path& folder) {
     fs::rename(folder / "vfr.mkv", path); // names outside ASCII must open
     auto reader = std::move(VideoReader::open(path, 0)).value();
     CHECK(reader.size() == 200 && reader.start() == Rational(1250, 1000));
+    CHECK(reader.end() == Rational(fixture.times[199] + 20, 1000)); // not declared in the file
     for (std::size_t i = 0; i < 200; ++i) {
         const Rational time(fixture.times[i], 1000);
         CHECK(reader.indexAt(time) == i);
@@ -128,6 +131,63 @@ void describesStreams(const fs::path& folder) {
     CHECK(stream.pixelFormat == "yuv420p" && stream.pixelAspect == Rational{1});
 }
 
+// Colors against the published formulas, then size and orientation.
+void images(const fs::path& folder) {
+    const auto first = [&](const Fixture& fixture, const char* file, int width, int height) {
+        write(folder / file, fixture);
+        auto reader = std::move(VideoReader::open(folder / file, 0)).value();
+        const auto image = toImage(*reader.read(5), reader.info(), width, height);
+        CHECK(image && image->pixels.size() == static_cast<std::size_t>(image->width * image->height));
+        return *image;
+    };
+    Fixture fixture;
+    fixture.codec = "ffv1";
+    fixture.bFrames = 0;
+    fixture.times = regular(10, 1001);
+    fixture.blue = 100;
+    fixture.red = 170;
+    struct Case { int matrix; bool full; double kr, kb; };
+    for (const auto& [matrix, full, kr, kb] : {Case{1, false, .2126, .0722}, {6, false, .299, .114}, {2, false, .299, .114},
+                                               {9, false, .2627, .0593}, {1, true, .2126, .0722}}) {
+        fixture.matrix = matrix;
+        fixture.fullRange = full;
+        const Image image = first(fixture, "color.mkv", 320, 176);
+        CHECK(image.width == 320 && image.height == 176);
+        const double y = full ? 128 : (128 - 16) * 255 / 219., scale = full ? 1 : 255 / 224.;
+        const double b = (100 - 128) * scale, r = (170 - 128) * scale;
+        const double red = y + 2 * (1 - kr) * r, blue = y + 2 * (1 - kb) * b;
+        const double green = (y - kr * red - kb * blue) / (1 - kr - kb);
+        const std::uint32_t pixel = image.pixels[320 * 10 + 10];
+        const double got[] = {static_cast<double>(pixel >> 16 & 255), static_cast<double>(pixel >> 8 & 255),
+                              static_cast<double>(pixel & 255)};
+        const double want[] = {red, green, blue};
+        for (int i = 0; i < 3; ++i)
+            if (std::abs(got[i] - want[i]) > 2) {
+                std::fprintf(stderr, "matrix %d range %d channel %d: %.0f instead of %.1f\n", matrix, full, i, got[i], want[i]);
+                std::exit(1);
+            }
+    }
+    fixture = {};
+    fixture.times = regular(10, 1001);
+    const auto light = [](const Image& image, int x, int y) {
+        return (image.pixels[static_cast<std::size_t>(y * image.width + x)] & 255) > 128;
+    };
+    // Picture 5 has bits 0 and 2 set, in blocks around (48, 48) and (112, 48).
+    for (const auto& [rotation, x0, y0, x1, y1] : {std::array{0, 48, 48, 80, 48}, {90, 127, 48, 127, 80},
+                                                    {180, 271, 127, 239, 127}, {270, 48, 271, 48, 239}}) {
+        fixture.rotation = rotation;
+        const Image image = first(fixture, "turned.mp4", 1000, 1000);
+        CHECK(image.width == (rotation % 180 ? 176 : 320) && image.height == (rotation % 180 ? 320 : 176));
+        CHECK(light(image, x0, y0) && !light(image, x1, y1));
+    }
+    const Image small = first(fixture, "turned.mp4", 100, 100); // turned by 270 degrees
+    CHECK(small.width == 55 && small.height == 100);
+    fixture.rotation = 0;
+    fixture.pixelWidth = 2;
+    const Image wide = first(fixture, "wide.mp4", 1000, 1000);
+    CHECK(wide.width == 640 && wide.height == 176);
+}
+
 void refusals(const fs::path& folder, const fs::path& good) {
     CHECK(probe(folder / "missing.mp4").error() == Error::NotFound);
     CHECK(probe(folder).error() == Error::NotFound);
@@ -147,6 +207,24 @@ void refusals(const fs::path& folder, const fs::path& good) {
     auto limited = std::move(VideoReader::open(good, 0, {}, few)).value();
     CHECK(limited.read(40).error() == Error::LimitReached);
     CHECK(limited.read(48)); // the reader works again after an error
+}
+
+// Windows refuses to rename a file that is still open.
+void cancelledOpensReleaseTheFile(const fs::path& good) {
+    const auto moved = good.parent_path() / "renamed.mp4";
+    int cancelled = 0;
+    for (int i = 0; i < 400; ++i) {
+        std::stop_source stop;
+        std::jthread canceller([&] {
+            const auto end = std::chrono::steady_clock::now() + std::chrono::microseconds(i * 5);
+            while (std::chrono::steady_clock::now() < end) {}
+            stop.request_stop();
+        });
+        if (!VideoReader::open(good, 0, stop.get_token())) ++cancelled;
+        fs::rename(good, moved);
+        fs::rename(moved, good);
+    }
+    CHECK(cancelled > 20);
 }
 
 void cancels(const fs::path& good) {
@@ -234,8 +312,10 @@ int main(int argc, char** argv) {
     timesAndRanges(folder);
     missingPictures(folder);
     describesStreams(folder);
+    images(folder);
     refusals(folder, folder / "long.mp4");
     cancels(folder / "long.mp4");
+    cancelledOpensReleaseTheFile(folder / "long.mp4");
     picturesAreImmutable(folder / "long.mp4");
     damagedFiles(folder, folder / "long.mp4");
     damagedFiles(folder, folder / "long.mkv");

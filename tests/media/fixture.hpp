@@ -12,7 +12,12 @@ struct Fixture {
     int bFrames = 2;
     int gop = 48;
     int timeBase = 30000;
-    int rotation = 0;
+    int rotation = 0; // clockwise
+    int blue = 128;    // chroma of the whole picture
+    int red = 128;
+    int matrix = 2;    // AVColorSpace, 2 is undeclared
+    bool fullRange = false;
+    int pixelWidth = 1; // of an aspect pixelWidth:1
     int silent = -1; // I or B picture whose packet decodes to nothing, MPEG-4 only
     std::vector<std::int64_t> times; // presentation times in ticks
 };
@@ -31,5 +36,7 @@ struct AudioFixture {
 };
 
 void write(const std::filesystem::path&, const AudioFixture&);
+// Copies the first stream of both files into a new one.
+void mux(const std::filesystem::path& out, const std::filesystem::path& first, const std::filesystem::path& second);
 // The number drawn as sixteen gray blocks in the first plane, or -1.
 int number(const std::uint8_t* plane, int stride, int bytesPerSample = 1, int maximum = 255);

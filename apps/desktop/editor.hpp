@@ -3,8 +3,10 @@
 #include <QObject>
 #include <QUrl>
 #include <optional>
+#include <thread>
 
 #include "core/project/store.hpp"
+#include "engine/media/media.hpp"
 
 namespace librestory {
 
@@ -16,6 +18,7 @@ class Editor : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool open READ isOpen NOTIFY changed)
     Q_PROPERTY(bool readOnly READ readOnly NOTIFY changed)
+    Q_PROPERTY(bool importing READ importing NOTIFY changed)
     Q_PROPERTY(bool saved READ saved NOTIFY changed)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY changed)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY changed)
@@ -34,18 +37,32 @@ public:
     std::shared_ptr<const Sequence> sequence() const { return session_ ? session_->snapshot() : nullptr; }
 
     bool apply(const Command&);
-    // An empty project folder is needed. Media import does not exist yet, so the
-    // sample is the only way to get clips.
+    bool importing() const { return importing_; }
+    // Changes each time another project is opened.
+    std::uint64_t project() const { return project_; }
+    // Where the file of an asset is now. Empty if it has none, or if it is on a
+    // network path: a project from someone else must not contact a server.
+    std::filesystem::path mediaPath(const Asset&) const;
+
+    // Both need an empty folder.
+    Q_INVOKABLE bool createProject(const QUrl& folder);
     Q_INVOKABLE bool createSample(const QUrl& folder);
     Q_INVOKABLE bool openProject(const QUrl& folder);
+    // Reads the files in the background, then adds each one after the last clip.
+    // The first picture of an empty project sets its frame rate.
+    Q_INVOKABLE bool importMedia(const QList<QUrl>& files);
+    Q_INVOKABLE void cancelImport();
     Q_INVOKABLE bool undo();
     Q_INVOKABLE bool redo();
     Q_INVOKABLE bool save();
 
 Q_SIGNALS:
     void changed();
+    void imported(qint64 frame); // where the new clip starts
 
 private:
+    void adopt(ProjectStore, Session, const std::filesystem::path& folder);
+    bool insert(const std::filesystem::path& file, const MediaSource&);
     bool finish(const Result<ChangeSet>&);
     bool say(const QString& message, bool success);
 
@@ -53,6 +70,10 @@ private:
     std::optional<Session> session_;
     std::optional<ProjectStore> store_;
     QString message_;
+    std::filesystem::path folder_;
+    std::uint64_t project_ = 0;
+    bool importing_ = false;
+    std::jthread importer_; // last, so that it stops first
 };
 
 } // namespace librestory
