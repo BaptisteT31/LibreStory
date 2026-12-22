@@ -13,8 +13,8 @@
 #include "core/time/time.hpp"
 
 // Reads local media files. Every call is bounded and returns a typed error.
-// ponytail: decoding runs inside the calling process. The worker process from
-// the architecture document comes before untrusted files are a supported case.
+// Decoding runs inside the calling process. The editor uses workers/media, which
+// calls this from a process that may crash.
 namespace librestory {
 
 enum class StreamKind { Video, Audio, Other };

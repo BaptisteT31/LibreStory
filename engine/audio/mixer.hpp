@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <functional>
 #include <list>
 #include <map>
 #include <set>
@@ -10,14 +11,43 @@
 
 namespace librestory {
 
+// Where the mixer reads one stream. AudioReader explains the values.
+class SoundSource {
+public:
+    virtual ~SoundSource() = default;
+    virtual int rate() const = 0;
+    virtual std::int64_t start() const = 0;
+    virtual std::int64_t end() const = 0;
+    virtual Result<AudioBlock> read(std::int64_t first, int count, std::stop_token) = 0;
+};
+
+// Adapts AudioReader, or the reader of another process with the same functions.
+template <class Reader>
+class SoundOf : public SoundSource {
+public:
+    explicit SoundOf(Reader reader) : reader_(std::move(reader)) {}
+    int rate() const override { return reader_.rate(); }
+    std::int64_t start() const override { return reader_.start(); }
+    std::int64_t end() const override { return reader_.end(); }
+    Result<AudioBlock> read(std::int64_t first, int count, std::stop_token stop) override {
+        return reader_.read(first, count, stop);
+    }
+
+private:
+    Reader reader_;
+};
+
 // Mixes the sound clips of a sequence to stereo at its sample rate. A sample
 // depends only on its position, never on how the requests were cut, so playback
 // and export give the same sound. One mixer serves one thread at a time.
 // ponytail: speed changes the pitch, and cuts have no short fade.
 class Mixer {
 public:
+    using Open = std::function<Result<std::unique_ptr<SoundSource>>(const std::filesystem::path&, int stream, std::stop_token)>;
     using Paths = std::map<AssetId, std::filesystem::path>; // no entry or an empty path is silent
 
+    // Reads inside this process unless told otherwise.
+    explicit Mixer(Open open = {});
     // Readers of files that are still used stay open.
     void load(std::shared_ptr<const Sequence>, Paths);
     // Opens what plays first from a sample on, because opening a long file can
@@ -34,7 +64,7 @@ private:
         TrackId track; // clips of one file on two tracks would fight over one reader
         std::filesystem::path file;
         int stream;
-        AudioReader reader;
+        std::unique_ptr<SoundSource> reader;
         std::int64_t first = 0;     // of the kept samples
         std::vector<float> samples; // stereo, the end of the previous request
     };
@@ -42,6 +72,7 @@ private:
     const float* window(Source&, std::int64_t first, std::int64_t last, std::stop_token);
     void mix(const Layer&, Range samples, std::int64_t first, std::vector<float>& out, std::stop_token);
 
+    Open open_;
     std::shared_ptr<const Sequence> sequence_;
     Paths paths_;
     std::set<std::filesystem::path> failed_;

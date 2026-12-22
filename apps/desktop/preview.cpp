@@ -19,6 +19,7 @@ QString explain(Error error, const std::filesystem::path& file) {
     switch (error) {
     case Error::NotFound: return Preview::tr("%1 is missing").arg(name);
     case Error::NoPicture: return Preview::tr("%1 has no picture at this time").arg(name);
+    case Error::WorkerStopped: return Preview::tr("%1 made the decoder stop").arg(name);
     case Error::UnsupportedMedia: return Preview::tr("%1 can no longer be read as video").arg(name);
     default: return Preview::tr("%1 could not be decoded here").arg(name);
     }
@@ -26,7 +27,7 @@ QString explain(Error error, const std::filesystem::path& file) {
 
 } // namespace
 
-Preview::Preview(QQuickItem* parent) : QQuickItem(parent) {
+Preview::Preview(QQuickItem* parent) : QQuickItem(parent), media_(mediaServices()) {
     setFlag(ItemHasContents);
     worker_ = std::jthread([this](std::stop_token stop) { work(stop); });
 }
@@ -133,7 +134,11 @@ void Preview::work(std::stop_token stop) {
             next = std::exchange(waiting_, std::nullopt);
             release = std::exchange(release_, false);
         }
-        if (release) sources_.clear();
+        if (release) {
+            sources_.clear();
+            media_.close();
+            media_.forgive();
+        }
         if (!next) continue;
         const Job& job = *next;
         auto [image, message] = decode(job.target, job.box, job.stop);
@@ -154,11 +159,17 @@ bool Preview::superseded() {
 }
 
 std::pair<QImage, QString> Preview::decode(const Target& target, QSize box, std::stop_token stop) {
+    // After a crash, the second try does without the GPU.
+    const auto retry = [&](auto call) {
+        auto result = call();
+        if (!result && result.error() == Error::WorkerStopped && !stop.stop_requested()) return call();
+        return result;
+    };
     auto source = std::find_if(sources_.begin(), sources_.end(), [&](const Source& s) {
         return s.file == target.file && s.stream == target.stream;
     });
     if (source == sources_.end()) {
-        auto opened = VideoReader::open(target.file, target.stream, stop, limits, Decoding{.hardware = true});
+        auto opened = retry([&] { return RemoteVideo::open(media_, target.file, target.stream, stop, limits, Decoding{.hardware = true}); });
         if (!opened) return {{}, explain(opened.error(), target.file)};
         sources_.push_front({target.file, target.stream, std::move(opened).value(), ++openings_});
         if (sources_.size() > openSources) sources_.pop_back();
@@ -166,9 +177,9 @@ std::pair<QImage, QString> Preview::decode(const Target& target, QSize box, std:
         sources_.splice(sources_.begin(), sources_, source);
     }
     Source& current = sources_.front();
-    VideoReader& reader = current.reader;
-    const auto index = reader.indexAt(target.time);
-    if (!index) return {{}, explain(Error::NoPicture, target.file)};
+    RemoteVideo& reader = current.reader;
+    const auto index = retry([&] { return reader.indexAt(target.time, stop); });
+    if (!index) return {{}, explain(index.error(), target.file)};
     const auto key = [&](std::size_t i) { return Key{current.number, i, box.width(), box.height()}; };
     const std::size_t previous = std::exchange(current.last, *index);
     if (const auto cached = images_.find(key(*index))) return {*cached, {}};
@@ -179,10 +190,8 @@ std::pair<QImage, QString> Preview::decode(const Target& target, QSize box, std:
     QImage shown;
     for (std::size_t i = *index - std::min(*index, ahead); i <= *index; ++i) {
         if (i != *index && images_.find(key(i))) continue;
-        const auto picture = reader.read(i, stop);
-        if (!picture && i != *index) continue; // only the wanted picture has to exist
-        if (!picture) return {{}, explain(picture.error(), target.file)};
-        const auto image = toImage(*picture, reader.info(), box.width(), box.height());
+        const auto image = retry([&] { return reader.read(i, box.width(), box.height(), stop); });
+        if (!image && i != *index) continue; // only the wanted picture has to exist
         if (!image) return {{}, explain(image.error(), target.file)};
         shown = QImage(reinterpret_cast<const uchar*>(image->pixels.data()), image->width, image->height,
                        image->width * 4, QImage::Format_RGB32).copy();

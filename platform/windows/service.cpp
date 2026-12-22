@@ -154,6 +154,11 @@ std::unique_ptr<ServiceEnd> ServiceEnd::connect(const std::wstring& line) {
     if (at == std::wstring::npos || std::swscanf(line.c_str() + at, L"--pipes %llu %llu %llu", &in, &out, &cancels) != 3) return nullptr;
     // A crash ends the process at once, without a dialog.
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    // Windows slows down processes without a window, but the editor waits for this one.
+    PROCESS_POWER_THROTTLING_STATE speed{};
+    speed.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    speed.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &speed, sizeof speed);
     const auto handle = [](unsigned long long value) { return reinterpret_cast<void*>(static_cast<std::uintptr_t>(value)); };
     return std::unique_ptr<ServiceEnd>(new ServiceEnd(handle(in), handle(out), handle(cancels)));
 }

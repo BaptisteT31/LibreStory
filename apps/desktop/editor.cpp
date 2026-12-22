@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "apps/desktop/editor.hpp"
 
+#include "apps/desktop/media_service.hpp"
+
 #include <algorithm>
 
 namespace librestory {
@@ -14,6 +16,7 @@ QString explain(Error error) {
     case Error::EmptyClip: return Editor::tr("A clip needs at least one frame");
     case Error::NoEditPoint: return Editor::tr("There is nothing to cut at this position");
     case Error::LockedTrack: return Editor::tr("A linked clip is on a locked track");
+    case Error::WorkerStopped: return Editor::tr("The decoder stopped while reading this file");
     case Error::AlreadyExists: return Editor::tr("This folder already contains a project");
     case Error::NotFound: return Editor::tr("This folder contains no project");
     case Error::InUse: return Editor::tr("The project is open in another window, or the folder cannot be written");
@@ -116,8 +119,9 @@ bool Editor::importMedia(const QList<QUrl>& files) {
     }
     importing_ = true;
     importer_ = std::jthread([this, paths, project = project_](std::stop_token stop) {
+        MediaProcess media(mediaServices());
         for (std::size_t i = 0; i < paths.size() && !stop.stop_requested(); ++i) {
-            auto source = inspect(paths[i], stop, importLimits);
+            auto source = media.inspect(paths[i], stop, importLimits);
             // Runs on the interface thread, or never if the editor is gone.
             QMetaObject::invokeMethod(this, [this, source, project, stop, file = paths[i], last = i + 1 == paths.size()] {
                 if (project != project_ || stop.stop_requested()) return;

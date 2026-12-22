@@ -93,7 +93,9 @@ int main(int argc, char** argv) {
     int failures = 0;
     for (const char* fault : {"crash.mkv", "garbage.mkv", "partial.mkv"}) {
         const auto file = named(fault);
+        const auto begun = Clock::now();
         CHECK(media.inspect(file).error() == Error::WorkerStopped && media.failures() == ++failures);
+        CHECK(since(begun) < 10000); // noticed, not timed out
         alive();
         CHECK(RemoteVideo::open(media, file, 0).error() == Error::WorkerStopped && media.failures() == ++failures);
         alive();
@@ -136,6 +138,18 @@ int main(int argc, char** argv) {
         alive();
     }
     CHECK(media.failures() == failures);
+    // The request itself reaches the process: this file waits before it opens, and
+    // would open normally.
+    const auto slow = named("slow.mkv");
+    CHECK(media.inspect(slow));
+    std::stop_source enough;
+    std::jthread soon([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds{50});
+        enough.request_stop();
+    });
+    CHECK(media.inspect(slow, enough.get_token()).error() == Error::Cancelled && media.failures() == failures);
+    CHECK(media.inspect(slow)); // and only that one is cancelled
+    alive();
 
     MediaProcess absent([&] { return startService(folder / "none.exe"); });
     CHECK(absent.inspect(both).error() == Error::WorkerStopped && absent.inspect(both).error() == Error::WorkerStopped);

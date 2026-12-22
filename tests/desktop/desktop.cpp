@@ -72,6 +72,7 @@ const std::vector<Clip>& clips(const Editor& editor, std::size_t track) {
 int main(int argc, char** argv) {
     QGuiApplication app(argc, argv);
     QGuiApplication::setFont(QFont(QStringLiteral("Segoe UI"), 9));
+    mediaServices() = [] { return startService(MEDIA_PROGRAM); }; // fails for files with certain names
     qmlRegisterType<Timeline>("LibreStory", 1, 0, "Timeline");
     qmlRegisterType<Preview>("LibreStory", 1, 0, "Preview");
     qmlRegisterType<Player>("LibreStory", 1, 0, "Player");
@@ -274,6 +275,26 @@ int main(int argc, char** argv) {
 
     for (const char* mixed : {"/\\server/a.mp4", "\\/server/a.mp4", "\\\\?\\UNC\\server\\a.mp4", ""})
         CHECK(editor.mediaPath({Rational{0}, Rational{1}, mixed}).empty());
+
+    // A decoder that crashes is an error message. The editor and the preview go on.
+    for (const char* fault : {"crash.mkv", "garbage.mkv"}) {
+        CHECK(QFile::copy(both.toLocalFile(), place.filePath(QLatin1String(fault))));
+        CHECK(editor.importMedia({url(fault)}));
+        wait([&] { return !editor.importing(); });
+        CHECK(editor.message().contains(QStringLiteral("decoder stopped")) && digest(*editor.sequence()) == kept);
+        CHECK(goTo(33) == 33);
+    }
+    // One crash during the preview is not even visible.
+    CHECK(QFile::copy(both.toLocalFile(), place.filePath(QStringLiteral("once.mkv"))));
+    CHECK(QFile::copy(both.toLocalFile(), place.filePath(QStringLiteral("once.mkv.mark"))));
+    CHECK(place.mkdir(QStringLiteral("crashes")) && editor.createProject(url("crashes")));
+    CHECK(editor.importMedia({url("once.mkv")}));
+    wait([&] { return !editor.importing(); });
+    CHECK(onScreen() == 0 && QFile::remove(place.filePath(QStringLiteral("once.mkv.mark"))));
+    CHECK(editor.openProject(folder) && editor.openProject(url("crashes"))); // opens the file again
+    CHECK(goTo(4) == 4 && preview->message().isEmpty());
+    CHECK(QFile::exists(place.filePath(QStringLiteral("once.mkv.mark")))); // it did crash
+    CHECK(editor.openProject(url("project")) && digest(*editor.sequence()) == kept);
 
     // A stopped import, or one for a project that was closed, adds nothing.
     CHECK(editor.importMedia({both}));

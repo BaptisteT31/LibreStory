@@ -47,7 +47,13 @@ void Player::setOutputs(SoundOutputs value, std::chrono::milliseconds limit) {
     patience = limit;
 }
 
-Player::Player(QObject* parent) : QObject(parent) {
+Player::Player(QObject* parent)
+    : QObject(parent), media_(mediaServices()),
+      mixer_([this](const std::filesystem::path& file, int stream, std::stop_token stop) -> Result<std::unique_ptr<SoundSource>> {
+          auto reader = RemoteAudio::open(media_, file, stream, stop, {.open = std::chrono::minutes{30}});
+          if (!reader) return reader.error();
+          return std::unique_ptr<SoundSource>(std::make_unique<SoundOf<RemoteAudio>>(std::move(reader).value()));
+      }) {
     // Phase 1: reading the clock each millisecond instead of every four halves
     // the spread between picture and sound.
     clock_.setInterval(1);
@@ -71,7 +77,9 @@ void Player::setEditor(Editor* editor) {
             if (project_ != editor_->project()) {
                 pause();
                 project_ = editor_->project();
-                mixer_ = {}; // closes the files, so that the folder can move
+                mixer_.load(nullptr, {});
+                media_.close(); // and its files, so that the folder can move
+                media_.forgive();
                 say({});
             } else if (playing_ && editor_->sequence() != sequence_) {
                 restart();

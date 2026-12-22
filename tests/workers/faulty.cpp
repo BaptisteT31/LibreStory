@@ -23,6 +23,7 @@ int main() {
                 crash();
             }
         }
+        if (named("slow")) std::this_thread::sleep_for(std::chrono::milliseconds{500});
         if (named("hang")) std::this_thread::sleep_for(std::chrono::hours{1});
         if (named("memory")) {
             std::vector<std::vector<char>> all;
