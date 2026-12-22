@@ -4,7 +4,7 @@ LibreStory is an open-source, Windows-first project to build a desktop non-linea
 
 **Stage: foundations.** There is no usable editor yet. The architecture is decided: C++20, Qt Quick, direct FFmpeg and D3D11 on Windows, with a CPU route. An interactive prototype plays a fixed synthetic multicamera sequence and supports seeking, a linked roll, picture-in-picture and a color lookup table.
 
-The headless editing core is being built in `core/`. It covers exact time, linked edits with undo, immutable render plans and [crash-safe project files](docs/PROJECT_FORMAT.md). [Build and test it](CONTRIBUTING.md#build-and-test-on-windows) with `./scripts/build.ps1`.
+The headless editing core is being built in `core/`. It covers exact time, linked edits with undo, immutable render plans and [crash-safe project files](docs/PROJECT_FORMAT.md). [Build and test it](CONTRIBUTING.md#build-and-test-on-windows) with `./scripts/build.ps1`. A first desktop window shows and edits a project's timeline, without media import or playback.
 
 The [phase 1 results](docs/PHASE_1_RESULTS.md) summarize what was measured. The [decision records](docs/adr/README.md) explain what was chosen and what would change it.
 
