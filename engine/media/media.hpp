@@ -110,6 +110,12 @@ public:
     ImageConverter& operator=(ImageConverter&&) noexcept;
     ~ImageConverter();
     Result<Image> operator()(const Picture&, const StreamInfo&, int maximumWidth, int maximumHeight);
+    // The same without another copy. The pixels are valid until the next call.
+    struct View {
+        int width, height;
+        const std::uint32_t* pixels;
+    };
+    Result<View> view(const Picture&, const StreamInfo&, int maximumWidth, int maximumHeight);
 
 private:
     struct State;

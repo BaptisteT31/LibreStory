@@ -10,10 +10,11 @@ namespace librestory {
 namespace {
 
 // Without a copy. The picture lives as long as the last QImage.
-QImage wrapped(Image image) {
-    auto* kept = new Image(std::move(image));
-    return QImage(reinterpret_cast<const uchar*>(kept->pixels.data()), kept->width, kept->height, kept->width * 4,
-                  QImage::Format_RGB32, [](void* data) { delete static_cast<Image*>(data); }, kept);
+QImage wrapped(std::shared_ptr<const Image> image) {
+    auto* kept = new std::shared_ptr<const Image>(std::move(image));
+    const Image& pixels = **kept;
+    return QImage(reinterpret_cast<const uchar*>(pixels.pixels.data()), pixels.width, pixels.height, pixels.width * 4,
+                  QImage::Format_RGB32, [](void* data) { delete static_cast<std::shared_ptr<const Image>*>(data); }, kept);
 }
 
 } // namespace
@@ -131,7 +132,7 @@ void Preview::work(std::stop_token stop) {
         {
             const auto layers = renderer_.visible(job.layers, job.size, job.stop);
             message = layers.problem;
-            if (auto drawn = Renderer::draw(layers, job.size)) image = wrapped(std::move(*drawn));
+            if (auto drawn = Renderer::draw(layers, job.size)) image = wrapped(std::move(drawn));
         }
         if (job.stop.stop_requested()) continue;
         QMetaObject::invokeMethod(this, [this, job = job, image, message] {

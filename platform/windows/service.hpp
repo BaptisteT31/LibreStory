@@ -11,7 +11,7 @@ struct ServiceLimits {
     std::size_t memory = std::size_t{4} << 30; // of the process, which ends when it needs more
 };
 
-// Starts a program that inherits three pipes and nothing else. It ends with this
+// Starts a program that inherits three pipes, one block of memory and nothing else. It ends with this
 // process, also after a crash, and cannot start other programs.
 // ponytail: it runs with the rights of the user and can read their files. An
 // AppContainer needs the files to be opened on this side first.
@@ -26,12 +26,15 @@ public:
     // Both wait. False when the owner is gone.
     bool receive(void* data, std::size_t size);
     bool send(const void* data, std::size_t size);
+    // The memory that the owner reads, sharedBytes long. Only the part that the
+    // owner made ready can be used.
+    void* shared() const { return shared_; }
     // Number of the next request to give up. Zero when the owner is gone.
     std::uint64_t cancelled();
 
 private:
-    ServiceEnd(void* in, void* out, void* cancels) : in_(in), out_(out), cancels_(cancels) {}
-    void *in_, *out_, *cancels_;
+    ServiceEnd(void* in, void* out, void* cancels, void* shared) : in_(in), out_(out), cancels_(cancels), shared_(shared) {}
+    void *in_, *out_, *cancels_, *shared_;
 };
 
 std::filesystem::path programFolder();

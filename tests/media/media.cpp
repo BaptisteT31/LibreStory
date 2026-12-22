@@ -227,6 +227,23 @@ void images(const fs::path& folder) {
     CHECK(stretched && stretched->width == 640 && stretched->height == 176);
 }
 
+// One converter gives the same pictures as a new one for each, at any size.
+void converterKeepsNothing(const fs::path& path) {
+    auto reader = std::move(VideoReader::open(path, 0)).value();
+    ImageConverter converter;
+    std::size_t index = 0;
+    for (const auto& [width, height] : {std::pair{320, 176}, {101, 99}, {320, 176}, {320, 176}, {33, 400}, {101, 99}}) {
+        const auto picture = *reader.read(index++ * 7);
+        for (const int rotation : {0, 90, 0, 180}) {
+            StreamInfo info = reader.info();
+            info.rotation = rotation;
+            const auto kept = converter(picture, info, width, height), fresh = toImage(picture, info, width, height);
+            CHECK(kept && fresh && kept->width == fresh->width && kept->height == fresh->height && kept->pixels == fresh->pixels);
+            CHECK(kept->width <= width && kept->height <= height);
+        }
+    }
+}
+
 // A thread that converted a picture has to be able to end.
 void threadsEndAfterConverting(const fs::path& path) {
     auto reader = std::move(VideoReader::open(path, 0)).value();
@@ -272,15 +289,21 @@ void cancelledOpensReleaseTheFile(const fs::path& good) {
     int cancelled = 0;
     for (int i = 0; i < 400; ++i) {
         std::stop_source stop;
+        std::atomic<bool> ready = false, opening = false; // starting a thread can take longer than opening
         std::jthread canceller([&] {
+            ready = true;
+            while (!opening) {}
             const auto end = std::chrono::steady_clock::now() + std::chrono::microseconds(i * 5);
             while (std::chrono::steady_clock::now() < end) {}
             stop.request_stop();
         });
+        while (!ready) std::this_thread::yield();
+        opening = true;
         if (!VideoReader::open(good, 0, stop.get_token())) ++cancelled;
         fs::rename(good, moved);
         fs::rename(moved, good);
     }
+    std::printf("%d of 400 opens were cancelled\n", cancelled);
     CHECK(cancelled > 20);
 }
 
@@ -381,6 +404,7 @@ int main(int argc, char** argv) {
     missingPictures(folder);
     describesStreams(folder);
     images(folder);
+    converterKeepsNothing(folder / "long.mp4");
     threadsEndAfterConverting(folder / "long.mp4");
     exact(folder / "lossless.mkv", 240, 0, {true}); // no GPU decodes FFV1, so the CPU does
     exact(folder / "long.mp4", 240, 0, {true, 99}); // no such adapter

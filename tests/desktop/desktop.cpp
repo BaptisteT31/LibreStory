@@ -462,6 +462,11 @@ int main(int argc, char** argv) {
         CHECK(ProjectStore::create(files, file("layers"), layers));
         CHECK(editor.openProject(url("layers")));
         CHECK(goTo(5) == 5 && goTo(12) == 52 && goTo(39) == 79);
+        // A picture that is alone and as large as the canvas is still placed.
+        Placement half;
+        half.top = Rational(1, 2); // where the number is drawn
+        CHECK(goTo(5) == 5 && editor.apply(PlaceClip{clips(editor, 0)[0].id, half}) && onScreen() == 0);
+        CHECK(editor.undo() && onScreen() == 5);
         const ClipId id = clips(editor, 1)[0].id;
         const auto put = [&](auto change) {
             Placement placement;

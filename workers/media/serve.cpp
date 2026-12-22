@@ -2,6 +2,7 @@
 #include "workers/media/serve.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <map>
 #include <mutex>
 #include <new>
@@ -51,7 +52,7 @@ private:
 
 class Server {
 public:
-    explicit Server(std::function<void(const std::string&)> hook) : hook_(std::move(hook)) {}
+    Server(void* shared, std::function<void(const std::string&)> hook) : shared_(shared), hook_(std::move(hook)) {}
 
     std::string answer(Request kind, Reader in, std::stop_token stop) {
         Writer out;
@@ -90,9 +91,10 @@ public:
             const int width = in.get<std::int32_t>(), height = in.get<std::int32_t>();
             in.finish();
             const auto picture = take(reader.read(static_cast<std::size_t>(index), stop));
-            const auto image = take(convert(picture, reader.info(), width, height));
+            const auto image = take(convert.view(picture, reader.info(), width, height));
             out.put(image.width).put(image.height);
-            out.body.append(reinterpret_cast<const char*>(image.pixels.data()), image.pixels.size() * 4);
+            // Never larger than asked, so the owner made enough of it ready.
+            std::memcpy(shared_, image.pixels, std::size_t{4} * static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height));
             break;
         }
         case Request::OpenAudio: {
@@ -143,6 +145,7 @@ private:
         return found->second;
     }
 
+    void* shared_;
     std::function<void(const std::string&)> hook_;
     std::uint64_t last_ = 0;
     struct Video {
@@ -161,7 +164,7 @@ int serveMedia(ServiceEnd& end, const std::function<void(ServiceEnd&, const std:
     std::thread([&] {
         while (const auto number = end.cancelled()) cancels.cancel(number);
     }).detach();
-    Server server([&](const std::string& path) {
+    Server server(end.shared(), [&](const std::string& path) {
         if (hook) hook(end, path);
     });
     std::string body;
