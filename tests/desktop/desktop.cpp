@@ -365,17 +365,21 @@ int main(int argc, char** argv) {
     CHECK(player->playing());
     starts(1);
     heard(16016, 8192);
-    CHECK(timeline->playhead() == 10); // nothing was played yet
+    CHECK(timeline->playhead() == 10 && player->left() == 0 && player->right() == 0); // nothing was played yet
     const auto start10 = 16016;
     for (const int frame : {11, 12, 13, 20, 47, 48, 49}) {
         const auto due = *sampleBoundary(frame, editor.sequence()->rate, 48000) - start10;
         speaker.played = due - 1;
-        QTest::qWait(60);
+        wait([&] { return timeline->playhead() >= frame - 1; });
+        QTest::qWait(60); // and it stays there
         CHECK(timeline->playhead() == frame - 1);
         speaker.played = due;
         wait([&] { return timeline->playhead() == frame; });
         CHECK(onScreen() == frame);
     }
+    // The meter shows the peak of the noise, and nothing had to be lowered.
+    wait([&] { return player->left() > 0; });
+    CHECK(player->left() < .306 && player->right() < .306 && !player->limited());
     heard(16016, speaker.played + 4096);
     CHECK(speaker.opened == 1 && player->message().isEmpty() && editor.save() && player->playing());
 
@@ -389,7 +393,7 @@ int main(int argc, char** argv) {
     speaker.played = 1602;
     wait([&] { return timeline->playhead() == 31; });
     QTest::keyClick(window, Qt::Key_Space);
-    CHECK(!player->playing() && !speaker.running);
+    CHECK(!player->playing() && !speaker.running && player->left() == 0 && !player->limited());
     speaker.played = 9999;
     QTest::qWait(30);
     CHECK(timeline->playhead() == 31 && onScreen() == 31);
@@ -406,13 +410,32 @@ int main(int argc, char** argv) {
     heard(0, 8192);
     CHECK(timeline->playhead() == 0);
 
+    // Ten times as loud: lowered to full scale, and the lamp says so.
+    player->pause();
+    CHECK(editor.apply(PlaceClip{clips(editor, 1)[0].id, {}, Levels{Rational{10}, 0, 0}}));
+    player->play();
+    starts(6);
+    wait([&] { const std::lock_guard lock(speaker.mutex); return speaker.heard.size() >= 8192; });
+    QTest::qWait(100);
+    CHECK(!player->limited()); // queued, but not heard
+    speaker.played = 1500;
+    wait([&] { return player->limited(); });
+    CHECK(player->left() > .9 && player->left() <= 1);
+    save("window-meter.png");
+    CHECK(named(window->contentItem(), QStringLiteral("meter")));
+    player->pause();
+    CHECK(editor.undo() && !player->limited());
+    timeline->goTo(0);
+    player->play();
+    starts(7);
+
     // The device stops counting: the system clock takes over, and says so.
     speaker.played = 1700;
     wait([&] { return timeline->playhead() == 1; });
     player->pause();
     Player::setOutputs(fake, std::chrono::milliseconds{300});
     player->play();
-    starts(6);
+    starts(8);
     wait([&] { return timeline->playhead() > 10; });
     CHECK(player->message().contains(QStringLiteral("No sound device")));
     // Opening another project stops and releases the files.
@@ -420,7 +443,7 @@ int main(int argc, char** argv) {
     wait([&] { return QFile::rename(place.filePath(QStringLiteral("play/both.mkv")), place.filePath(QStringLiteral("play/gone.mkv"))); });
     CHECK(editor.openProject(url("played")));
     player->play();
-    starts(7);
+    starts(9);
     wait([&] { return player->message().contains(QStringLiteral("both.mkv")); });
     player->pause();
     CHECK(QFile::rename(place.filePath(QStringLiteral("play/gone.mkv")), place.filePath(QStringLiteral("play/both.mkv"))));

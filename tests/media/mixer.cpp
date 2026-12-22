@@ -89,7 +89,7 @@ int main() {
     { // Volume and fades, sample by sample and however the requests are cut.
         const Rational rate{30000, 1001};
         Edit e = edit(rate, 48000);
-        CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {10, 50}, Rational{0}, Rational{1}, false, {}, {Rational(5, 2), 7, 12}}}));
+        CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {10, 50}, Rational{0}, Rational{1}, false, {}, {Rational(3, 2), 7, 12}}}));
         CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {50, 55}, Rational{0}, Rational{1}, false, {}, {Rational{0}, 0, 0}}}));
         Mixer m = mixer(e, file);
         const auto all = m.read(0, 90000);
@@ -108,7 +108,7 @@ int main() {
         for (std::int64_t i = first * 2; i < last * 2; ++i) {
             const double moment = static_cast<double>(i / 2) / 48000 * 30000 / 1001 - 10;
             const double share = std::clamp(std::min(moment / 7, (40 - moment) / 12), 0., 1.);
-            CHECK(std::abs(static_cast<double>((*all)[static_cast<std::size_t>(i)]) - 2.5 * share * static_cast<double>((*full)[static_cast<std::size_t>(i)])) < 1e-6);
+            CHECK(std::abs(static_cast<double>((*all)[static_cast<std::size_t>(i)]) - 1.5 * share * static_cast<double>((*full)[static_cast<std::size_t>(i)])) < 1e-6);
         }
         std::vector<float> pieces;
         for (int at = 0; at < 90000; at += 1000) {
@@ -117,6 +117,50 @@ int main() {
             pieces.insert(pieces.end(), piece->begin(), piece->end());
         }
         CHECK(pieces == *all);
+    }
+
+    { // Too loud: lowered smoothly, never above full scale, and exact elsewhere.
+        Edit e = edit(Rational{25}, 48000);
+        const TrackId other = e.session.addTrack(TrackKind::Audio);
+        CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {0, 50}, Rational{0}, Rational{1}, false}}));
+        CHECK(e.apply(InsertClip{other, {{}, {}, e.asset, {20, 25}, Rational{0}, Rational{1}, false, {}, {Rational{4}, 0, 0}}}));
+        Mixer m = mixer(e, sine);
+        const auto all = m.read(0, 96000);
+        CHECK(all && m.reduction() < .45 && m.reduction() > .39);
+        const int from = 20 * 1920, to = 25 * 1920;
+        double loudest = 0, last = 1;
+        for (int n = 0; n < 96000; ++n) {
+            const auto at = static_cast<std::size_t>(n * 2);
+            const bool both = n >= from && n < to;
+            double gain = 1;
+            for (std::size_t c = 0; c < 2; ++c) {
+                const double sum = static_cast<double>(wave.samples[at + c]) +
+                                   (both ? 4 * static_cast<double>(wave.samples[static_cast<std::size_t>(n - from) * 2 + c]) : 0);
+                const double got = static_cast<double>((*all)[at + c]);
+                CHECK(std::abs(got) <= 1);
+                loudest = std::max(loudest, std::abs(got));
+                if (n < from - 960 || n >= to + 960) CHECK(got == sum);
+                else if (std::abs(sum) > .3) gain = got / sum;
+                else continue;
+                CHECK(gain > .39 && gain <= 1 + 1e-6);
+                // At most the slope of a 20 ms window, over the few samples between two loud ones.
+                CHECK(std::abs(gain - last) < .02);
+                last = gain;
+            }
+        }
+        CHECK(loudest > .9); // not lower than needed
+        std::vector<float> pieces;
+        for (int at = 0; at < 96000; at += 1024) {
+            const auto piece = m.read(at, std::min(1024, 96000 - at));
+            CHECK(piece);
+            pieces.insert(pieces.end(), piece->begin(), piece->end());
+        }
+        CHECK(pieces == *all);
+        for (const int at : {from - 500, to + 300, from + 7, 0, from - 2000}) { // also backwards
+            const auto piece = m.read(at, 700);
+            CHECK(piece && std::equal(piece->begin(), piece->end(), all->begin() + at * 2));
+        }
+        CHECK(m.read(0, 1000) && m.reduction() == 1);
     }
 
     { // A cut inside a shot changes nothing, at a rate whose frames are not whole samples.

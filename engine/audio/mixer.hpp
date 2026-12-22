@@ -3,6 +3,7 @@
 #include <functional>
 #include <list>
 #include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 
@@ -53,8 +54,12 @@ public:
     // Opens what plays first from a sample on, because opening a long file can
     // take longer than the queued sound lasts.
     void prepare(std::int64_t first, std::stop_token = {});
-    // Interleaved, full scale is 1, not clipped. Starts at sample 0 of the sequence.
+    // Interleaved, never above full scale, which is 1. Starts at sample 0 of the
+    // sequence. Around a louder peak both channels are lowered smoothly, from up to
+    // 20 ms before it until 20 ms after it. Everything else keeps its exact value.
     Result<std::vector<float>> read(std::int64_t first, int count, std::stop_token = {});
+    // Lowest factor that the last read() applied to stay below full scale. 1 is none.
+    double reduction() const { return reduction_; }
     // Files that could not be opened or read. Their clips are silent.
     const std::set<std::filesystem::path>& failed() const { return failed_; }
 
@@ -70,6 +75,7 @@ private:
     };
     Source* open(TrackId, const Asset&, const std::filesystem::path&, std::stop_token);
     const float* window(Source&, std::int64_t first, std::int64_t last, std::stop_token);
+    std::optional<Error> sum(Range samples, std::stop_token);
     void mix(const Layer&, Range samples, std::int64_t first, std::vector<float>& out, std::stop_token);
 
     Open open_;
@@ -77,6 +83,9 @@ private:
     Paths paths_;
     std::set<std::filesystem::path> failed_;
     std::list<Source> sources_; // most recent first
+    std::int64_t sumFirst_ = 0;
+    std::vector<float> sum_; // before the limit, around the last request
+    double reduction_ = 1;
 };
 
 } // namespace librestory

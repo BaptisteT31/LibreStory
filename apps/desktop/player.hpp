@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <QElapsedTimer>
 #include <QTimer>
+#include <array>
 #include <atomic>
+#include <deque>
 #include <mutex>
 
 #include "apps/desktop/media_service.hpp"
@@ -20,6 +23,11 @@ class Player : public QObject {
     Q_PROPERTY(librestory::Timeline* timeline READ timeline WRITE setTimeline NOTIFY timelineChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY playingChanged)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)
+    // Peaks of what is heard now, full scale is 1. They fall slowly.
+    Q_PROPERTY(qreal left READ left NOTIFY levelChanged)
+    Q_PROPERTY(qreal right READ right NOTIFY levelChanged)
+    // Whether loud sound was lowered to stay below full scale in the last second.
+    Q_PROPERTY(bool limited READ limited NOTIFY levelChanged)
 
 public:
     explicit Player(QObject* parent = nullptr);
@@ -36,6 +44,9 @@ public:
     bool playing() const { return playing_; }
     // What plays without sound and why, or nothing.
     QString message() const { return message_; }
+    qreal left() const { return level_[0]; }
+    qreal right() const { return level_[1]; }
+    bool limited() const { return limited_; }
     // Times that the sound queue ran empty since play(), for tests and diagnostics.
     int interruptions() const { return state_->interruptions; }
 
@@ -48,8 +59,14 @@ Q_SIGNALS:
     void timelineChanged();
     void playingChanged();
     void messageChanged();
+    void levelChanged();
 
 private:
+    struct Block { // of queued sound
+        std::int64_t first;
+        std::array<float, 2> peak;
+        bool limited;
+    };
     struct State { // written by the worker
         std::atomic<std::int64_t> sample{0}; // of the sequence, that is heard now
         std::atomic<int> interruptions{0};
@@ -57,11 +74,14 @@ private:
         std::atomic<bool> silent{false}; // no device
         std::mutex mutex;
         std::set<std::filesystem::path> failed;
+        std::deque<Block> blocks; // not heard yet
     };
 
     void start();
     void halt();
     void tick();
+    void measure(std::int64_t sample);
+    void quiet();
     void restart();
     void say(const QString&);
     void work(std::stop_token, std::int64_t first, std::int64_t last);
@@ -74,6 +94,9 @@ private:
     std::uint64_t project_ = 0;
     std::int64_t end_ = 0;   // frame after the last clip
     std::int64_t frame_ = 0; // where this object left the playhead
+    std::array<qreal, 2> level_{};
+    bool limited_ = false;
+    QElapsedTimer sinceLevel_, sinceLimit_;
     QTimer clock_;
     QTimer resume_;
     std::unique_ptr<State> state_ = std::make_unique<State>();
