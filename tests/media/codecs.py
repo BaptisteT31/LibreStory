@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Check exact pictures in real codecs. Needs an ffmpeg program with x264 and x265.
+"""Check exact pictures and exact sound in real codecs. Needs an ffmpeg program with x264 and x265.
 
-The program only makes the inputs. Without it this test is skipped, and the
-self-generated files of test_media still run.
+The program makes the inputs and decodes the reference sound. Without it this test is skipped, and the
+self-generated files of test_media and test_audio still run.
 """
 
 import shutil
@@ -41,6 +41,28 @@ CASES = {
 }
 
 
+# A sound that changes all the time, so a shift cannot go unnoticed.
+SOUND = "aevalsrc='0.3*sin(2*PI*t*(200+40*t))+0.05*random(0)|0.3*sin(2*PI*t*(330+25*t))':s={}:d=12"
+
+# Rate, options, then the expected start, length and priming samples that the
+# ffmpeg program leaves in its output. The AC-3 decoder fills silence with random
+# noise, so its samples can only be compared roughly.
+SOUNDS = {
+    "aac.mp4": (44100, ["-c:a", "aac", "-aac_pns", "0"], 0, 529200, 0, 1e-4),
+    "aac.ts": (48000, ["-c:a", "aac", "-aac_pns", "0"], 67200, 577536, 0, 1e-4),
+    "aac.aac": (48000, ["-c:a", "aac", "-aac_pns", "0"], 0, 577536, 0, 1e-4),
+    "vbr.mp3": (44100, ["-c:a", "libmp3lame", "-q:a", "4"], 1105, 529200, 0, 1e-4),
+    # No table of contents, so timestamps after a seek are only estimates.
+    "plain.mp3": (44100, ["-c:a", "libmp3lame", "-q:a", "4", "-write_xing", "0"], 0, 531072, 0, 1e-4),
+    "cbr.mp3": (48000, ["-c:a", "libmp3lame", "-b:a", "128k"], 1105, 576000, 0, 1e-4),
+    "opus.mkv": (48000, ["-c:a", "libopus"], 0, 576000, 0, 1e-4),
+    "opus.ogg": (48000, ["-c:a", "libopus"], 0, 576000, 0, 1e-4),
+    "vorbis.mkv": (44100, ["-c:a", "libvorbis"], 128, 529280, 0, 1e-4),
+    "vorbis.ogg": (44100, ["-c:a", "libvorbis"], 0, 529200, 0, 1e-4),
+    "ac3.mkv": (48000, ["-c:a", "ac3"], 0, 575744, 256, 0.035),
+}
+
+
 def main():
     ffmpeg = shutil.which("ffmpeg")
     encoders = subprocess.run([ffmpeg, "-v", "error", "-encoders"], capture_output=True, text=True).stdout if ffmpeg else ""
@@ -59,8 +81,18 @@ def main():
         result = subprocess.run([sys.argv[1], str(path), str(COUNT - first), str(first)], capture_output=True, text=True, timeout=200)
         return name, result.returncode, result.stderr.strip()
 
+    def listen(case):
+        name, (rate, options, *expected) = case
+        path = Path(folder) / name
+        subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", SOUND.format(rate), *options, str(path)],
+                       check=True, timeout=120)
+        reference = path.with_suffix(path.suffix + ".f32")
+        subprocess.run([ffmpeg, "-v", "error", "-i", str(path), "-f", "f32le", str(reference)], check=True, timeout=120)
+        result = subprocess.run([sys.argv[2], str(path), str(reference), *map(str, expected)], capture_output=True, text=True, timeout=200)
+        return name, result.returncode, result.stderr.strip()
+
     with tempfile.TemporaryDirectory(prefix="librestory-codecs-") as folder, ThreadPoolExecutor(3) as pool:
-        results = list(pool.map(run, CASES.items()))
+        results = list(pool.map(run, CASES.items())) + list(pool.map(listen, SOUNDS.items()))
     for name, status, message in results:
         print(name, "ok" if status == 0 else f"FAILED {status} {message}")
     sys.exit(any(status for _, status, _ in results))

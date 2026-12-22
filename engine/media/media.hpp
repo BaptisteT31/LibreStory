@@ -95,4 +95,38 @@ private:
     std::unique_ptr<State> state_;
 };
 
+struct AudioBlock {
+    std::int64_t first = 0;
+    int channels = 0;
+    std::vector<float> samples; // interleaved, full scale is 1
+    bool damaged = false;       // some packets did not decode and are silent
+};
+
+// Returns exact samples at the rate of the source. Sample n belongs to the
+// moment n / rate of the source, so a stream can start before or after zero.
+// Encoder priming and padding are outside the stream. One reader serves one
+// thread at a time.
+class AudioReader {
+public:
+    // Reads every packet once. Codecs with packets of unknown length, such as
+    // Vorbis, are also decoded once to count their samples.
+    static Result<AudioReader> open(const std::filesystem::path&, int stream, std::stop_token = {},
+                                    const ReadLimits& = {});
+    AudioReader(AudioReader&&) noexcept;
+    AudioReader& operator=(AudioReader&&) noexcept;
+    ~AudioReader();
+
+    int rate() const;
+    int channels() const;
+    std::int64_t start() const;
+    std::int64_t end() const;
+    // At most one minute per call. A gap between packets is silent.
+    Result<AudioBlock> read(std::int64_t first, int count, std::stop_token = {});
+
+private:
+    struct State;
+    explicit AudioReader(std::unique_ptr<State>);
+    std::unique_ptr<State> state_;
+};
+
 } // namespace librestory

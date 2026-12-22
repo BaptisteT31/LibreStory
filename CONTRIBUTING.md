@@ -56,7 +56,7 @@ This downloads FFmpeg 9.1 and NASM 2.16.03 from their official sites and checks 
 ./scripts/build.ps1 -Media
 ```
 
-`media.reader` makes its own files. `media.codecs` also needs an `ffmpeg` program with x264 and x265 on `PATH` to make H.264 and HEVC files, and is skipped without it. The product never uses that program.
+`media.reader` and `media.audio` make their own files. `media.codecs` also needs an `ffmpeg` program with x264 and x265 on `PATH` to make files in other formats, and is skipped without it. The product never uses that program.
 
 ## Try the headless runner
 

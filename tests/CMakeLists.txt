@@ -19,10 +19,14 @@ if(LIBRESTORY_MEDIA)
     add_executable(test_media media/media.cpp media/fixture.cpp)
     target_link_libraries(test_media PRIVATE librestory_media FFmpeg::libraries)
     add_test(NAME media.reader COMMAND test_media)
+    add_executable(test_audio media/audio.cpp media/fixture.cpp)
+    target_link_libraries(test_audio PRIVATE librestory_media FFmpeg::libraries)
+    add_test(NAME media.audio COMMAND test_audio)
     find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
     add_test(NAME media.codecs COMMAND ${Python3_EXECUTABLE} -B
-        ${CMAKE_CURRENT_SOURCE_DIR}/media/codecs.py $<TARGET_FILE:test_media>)
-    set_tests_properties(media.reader media.codecs PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
+        ${CMAKE_CURRENT_SOURCE_DIR}/media/codecs.py $<TARGET_FILE:test_media>
+        $<TARGET_FILE:test_audio>)
+    set_tests_properties(media.reader media.audio media.codecs PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${FFMPEG_ROOT}/bin")
 endif()
 
