@@ -80,6 +80,11 @@ std::strong_ordering operator<=>(const Rational& a, const Rational& b) {
     return std::strong_ordering::equal;
 }
 
+std::int64_t floor(const Rational& value) {
+    const std::int64_t whole = value.num() / value.den();
+    return value.num() % value.den() < 0 ? whole - 1 : whole;
+}
+
 std::int64_t checkedAdd(std::int64_t a, std::int64_t b) { return narrow(Wide(a) + b); }
 std::int64_t checkedSub(std::int64_t a, std::int64_t b) { return narrow(Wide(a) - b); }
 

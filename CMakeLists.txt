@@ -26,6 +26,12 @@ endif()
 
 add_subdirectory(core)
 add_subdirectory(platform)
+
+option(LIBRESTORY_MEDIA "Build the media engine. Needs scripts/build_ffmpeg.sh first" OFF)
+if(LIBRESTORY_MEDIA)
+    add_subdirectory(engine)
+endif()
+
 add_subdirectory(apps/headless)
 
 if(LIBRESTORY_DESKTOP)

@@ -32,6 +32,9 @@ private:
     std::int64_t den_ = 1;
 };
 
+// Largest integer that is not above the value.
+std::int64_t floor(const Rational&);
+
 std::int64_t checkedAdd(std::int64_t, std::int64_t);
 std::int64_t checkedSub(std::int64_t, std::int64_t);
 

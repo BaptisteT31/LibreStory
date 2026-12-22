@@ -42,6 +42,22 @@ There is no media import or playback yet. **New sample** creates a project to tr
 
 The window test runs without a display or a GPU. It sends events to its own window only.
 
+## Build the media engine
+
+LibreStory uses its own reduced FFmpeg: shared libraries under LGPL 2.1 or later, local files only, made with the same compiler as Qt. Build it once from Git Bash. It takes 10 to 15 minutes, mostly for its configuration step.
+
+```sh
+scripts/build_ffmpeg.sh --download
+```
+
+This downloads FFmpeg 9.1 and NASM 2.16.03 from their official sites and checks their SHA-256. Leave out `--download` if both archives are already in `build/vendor/download`. Then build with the engine:
+
+```powershell
+./scripts/build.ps1 -Media
+```
+
+`media.reader` makes its own files. `media.codecs` also needs an `ffmpeg` program with x264 and x265 on `PATH` to make H.264 and HEVC files, and is skipped without it. The product never uses that program.
+
 ## Try the headless runner
 
 `librestory-headless` reads edit commands and prints the result. It needs no Qt, GPU or media.

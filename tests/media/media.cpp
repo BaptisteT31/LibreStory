@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Without arguments: self-generated files. With arguments: checks one file that
+// holds numbered pictures, "FILE COUNT FIRST", used by codecs.py.
+#include "engine/media/media.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <random>
+#include <thread>
+
+#include "tests/check.hpp"
+#include "tests/media/fixture.hpp"
+
+using namespace librestory;
+namespace fs = std::filesystem;
+
+namespace {
+
+int numberOf(const Picture& picture) {
+    const bool deep = picture.format.find("10le") != std::string::npos;
+    return number(picture.planes[0], picture.strides[0], deep ? 2 : 1, deep ? 1023 : 255);
+}
+
+int videoStream(const fs::path& path) {
+    const auto info = probe(path);
+    CHECK(info);
+    for (const auto& stream : info->streams)
+        if (stream.kind == StreamKind::Video) return stream.index;
+    CHECK(!"No video stream");
+    return -1;
+}
+
+// Every picture must be the requested one, whatever came before.
+void exact(const fs::path& path, std::size_t count, int first = 0) {
+    auto opened = VideoReader::open(path, videoStream(path));
+    CHECK(opened);
+    VideoReader reader = std::move(opened).value();
+    if (reader.size() != count) std::fprintf(stderr, "%s: %zu pictures\n", path.string().c_str(), reader.size());
+    CHECK(reader.size() == count);
+    const auto expect = [&](std::size_t index) {
+        const auto picture = reader.read(index);
+        if (!picture || numberOf(*picture) != static_cast<int>(index) + first) {
+            std::fprintf(stderr, "%s: picture %zu: %s %d\n", path.string().c_str(), index,
+                         picture ? "shows" : name(picture.error()).data(), picture ? numberOf(*picture) : 0);
+            std::exit(1);
+        }
+        CHECK(!picture->damaged && picture->index == index);
+        CHECK(reader.indexAt(picture->time) == index);
+    };
+    for (std::size_t i = 0; i < count; ++i) expect(i);
+    CHECK(reader.decoded() <= count + 1); // sequential reading never seeks
+    for (std::size_t i = count; i-- > 0;) expect(i);
+    std::mt19937 random(5);
+    for (int i = 0; i < 300; ++i) expect(random() % count);
+    for (std::size_t i = 0; i + 37 < count; i += 37) {
+        expect(i + 37);
+        expect(i);
+    }
+    CHECK(reader.read(count).error() == Error::NoPicture);
+}
+
+std::vector<std::int64_t> regular(int count, std::int64_t step, std::int64_t origin = 0) {
+    std::vector<std::int64_t> times;
+    for (int i = 0; i < count; ++i) times.push_back(origin + i * step);
+    return times;
+}
+
+void timesAndRanges(const fs::path& folder) {
+    // T02: unequal durations, a gap and a start away from zero.
+    Fixture fixture;
+    fixture.timeBase = 1000;
+    std::int64_t at = 1250;
+    for (int i = 0; i < 200; ++i) {
+        fixture.times.push_back(at);
+        at += i % 2 ? 47 : 20;
+        if (i == 99) at += 1500;
+    }
+    const auto path = folder / fs::path(L"durées variables ✂.mkv").filename();
+    write(folder / "vfr.mkv", fixture);
+    fs::rename(folder / "vfr.mkv", path); // names outside ASCII must open
+    auto reader = std::move(VideoReader::open(path, 0)).value();
+    CHECK(reader.size() == 200 && reader.start() == Rational(1250, 1000));
+    for (std::size_t i = 0; i < 200; ++i) {
+        const Rational time(fixture.times[i], 1000);
+        CHECK(reader.indexAt(time) == i);
+        CHECK(reader.indexAt(time + Rational(1, 3000)) == i);
+        const auto before = reader.indexAt(time - Rational(1, 3000));
+        CHECK(i ? before == i - 1 : !before);
+    }
+    CHECK(!reader.indexAt(reader.end()) && !reader.indexAt(Rational{-1}));
+    exact(path, 200);
+}
+
+// The container promises a picture that the codec never returns.
+void missingPictures(const fs::path& folder) {
+    Fixture fixture;
+    fixture.times = regular(240, 1001);
+    fixture.silent = 100; // no other picture depends on it
+    write(folder / "missing.mkv", fixture);
+    auto reader = std::move(VideoReader::open(folder / "missing.mkv", 0)).value();
+    for (const std::size_t before : {99u, 101u, 10u, 200u}) {
+        CHECK(numberOf(*reader.read(before)) == static_cast<int>(before));
+        const auto absent = reader.read(100);
+        CHECK(!absent && absent.error() == Error::NoPicture); // never a neighbor instead
+    }
+    CHECK(numberOf(*reader.read(101)) == 101);
+
+    fixture.silent = 96; // a keyframe, so decoding has to start at the one before
+    write(folder / "missing-key.mkv", fixture);
+    auto fallback = std::move(VideoReader::open(folder / "missing-key.mkv", 0)).value();
+    const auto later = fallback.read(97);
+    std::printf("after a missing keyframe: %s\n", later ? "picture" : name(later.error()).data());
+    CHECK(later && later->index == 97);
+}
+
+void describesStreams(const fs::path& folder) {
+    Fixture fixture;
+    fixture.times = regular(30, 1001);
+    fixture.rotation = 90;
+    write(folder / "portrait.mp4", fixture);
+    const auto info = probe(folder / "portrait.mp4");
+    CHECK(info && info->streams.size() == 1);
+    const auto& stream = info->streams[0];
+    CHECK(stream.kind == StreamKind::Video && stream.codec == "mpeg4" && stream.decodable);
+    CHECK(stream.width == fixtureWidth && stream.height == fixtureHeight && stream.rotation == 90);
+    CHECK(stream.pixelFormat == "yuv420p" && stream.pixelAspect == Rational{1});
+}
+
+void refusals(const fs::path& folder, const fs::path& good) {
+    CHECK(probe(folder / "missing.mp4").error() == Error::NotFound);
+    CHECK(probe(folder).error() == Error::NotFound);
+    std::ofstream(folder / "text.mp4") << "This is not a video.";
+    CHECK(probe(folder / "text.mp4").error() == Error::UnsupportedMedia);
+    std::ofstream(folder / "empty.mp4").flush();
+    CHECK(!probe(folder / "empty.mp4"));
+    CHECK(VideoReader::open(good, 7).error() == Error::InvalidArgument);
+    CHECK(VideoReader::open(good, -1).error() == Error::InvalidArgument);
+
+    ReadLimits small;
+    small.pixels = 1000;
+    const auto refused = VideoReader::open(good, 0, {}, small);
+    CHECK(!refused || !std::move(VideoReader::open(good, 0, {}, small)).value().read(0));
+    ReadLimits few;
+    few.pictures = 5;
+    auto limited = std::move(VideoReader::open(good, 0, {}, few)).value();
+    CHECK(limited.read(40).error() == Error::LimitReached);
+    CHECK(limited.read(48)); // the reader works again after an error
+}
+
+void cancels(const fs::path& good) {
+    std::stop_source stopped;
+    stopped.request_stop();
+    CHECK(probe(good, stopped.get_token()).error() == Error::Cancelled);
+    CHECK(VideoReader::open(good, 0, stopped.get_token()).error() == Error::Cancelled);
+    auto reader = std::move(VideoReader::open(good, 0)).value();
+    CHECK(reader.read(200, stopped.get_token()).error() == Error::Cancelled);
+    for (std::size_t i = 0; i < 60; ++i) {
+        std::stop_source stop;
+        std::jthread canceller([&] {
+            std::this_thread::sleep_for(std::chrono::microseconds(i * 50));
+            stop.request_stop();
+        });
+        const std::size_t index = i * 97 % 240;
+        const auto picture = reader.read(index, stop.get_token());
+        if (picture) CHECK(numberOf(*picture) == static_cast<int>(index));
+        else CHECK(picture.error() == Error::Cancelled);
+        // An interrupted request leaves nothing behind.
+        const std::size_t next = i * 53 % 240;
+        const auto after = reader.read(next);
+        CHECK(after && numberOf(*after) == static_cast<int>(next));
+    }
+}
+
+// A leased picture stays intact while the reader moves on.
+void picturesAreImmutable(const fs::path& good) {
+    auto reader = std::move(VideoReader::open(good, 0)).value();
+    std::vector<Picture> kept;
+    for (std::size_t i = 0; i < 60; ++i) kept.push_back(*reader.read(i * 4));
+    for (std::size_t i = 0; i < kept.size(); ++i) CHECK(numberOf(kept[i]) == static_cast<int>(i * 4));
+}
+
+// T09: damaged input gives an error or a picture. It never crashes or hangs.
+void damagedFiles(const fs::path& folder, const fs::path& good) {
+    std::ifstream in(good, std::ios::binary);
+    const std::string original{std::istreambuf_iterator<char>(in), {}};
+    std::mt19937 random(11);
+    int opened = 0, wrong = 0, errors = 0;
+    for (int round = 0; round < 150; ++round) {
+        std::string data = original;
+        if (round % 3 == 0) data.resize(random() % data.size());
+        else
+            for (int i = 0; i < (round % 3 == 1 ? 4 : 400); ++i) data[random() % data.size()] = static_cast<char>(random());
+        const auto path = folder / ("damaged" + good.extension().string());
+        std::ofstream(path, std::ios::binary | std::ios::trunc) << data;
+        const auto began = std::chrono::steady_clock::now();
+        auto result = VideoReader::open(path, 0);
+        if (result) {
+            ++opened;
+            VideoReader reader = std::move(result).value();
+            for (int i = 0; i < 8; ++i) {
+                const std::size_t index = random() % reader.size();
+                const auto picture = reader.read(index);
+                if (!picture) ++errors;
+                else if (!picture->damaged && numberOf(*picture) != static_cast<int>(index)) ++wrong;
+            }
+        }
+        CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(45));
+    }
+    std::printf("%s: %d of 150 damaged files opened, %d of %d requests failed, %d unflagged differences\n",
+                good.extension().string().c_str(), opened, errors, opened * 8, wrong);
+    CHECK(opened > 20);
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc == 4) {
+        exact(argv[1], static_cast<std::size_t>(std::atoi(argv[2])), std::atoi(argv[3]));
+        return 0;
+    }
+    const auto folder = fs::current_path() / "media-fixtures";
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    Fixture fixture;
+    fixture.times = regular(240, 1001);
+    write(folder / "long.mp4", fixture);
+    write(folder / "long.mkv", fixture);
+    fixture.codec = "ffv1";
+    fixture.bFrames = 0;
+    write(folder / "lossless.mkv", fixture);
+    for (const char* name : {"long.mp4", "long.mkv", "lossless.mkv"}) exact(folder / name, 240);
+    timesAndRanges(folder);
+    missingPictures(folder);
+    describesStreams(folder);
+    refusals(folder, folder / "long.mp4");
+    cancels(folder / "long.mp4");
+    picturesAreImmutable(folder / "long.mp4");
+    damagedFiles(folder, folder / "long.mp4");
+    damagedFiles(folder, folder / "long.mkv");
+    fs::remove_all(folder);
+}

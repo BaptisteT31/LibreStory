@@ -46,6 +46,7 @@ int main() {
     CHECK(Rational(minimum, minimum) == Rational(1));
     CHECK(Rational(1, 3) + Rational(1, 6) == Rational(1, 2));
     CHECK(Rational(1, 3) < Rational(maximum / 2, maximum) && Rational(-1, 2) < Rational(-1, 3));
+    CHECK(floor(Rational(-1, 3)) == -1 && floor(Rational(-3)) == -3 && floor(Rational(7, 2)) == 3);
     CHECK_THROWS(Rational(1, 0), std::invalid_argument);
     CHECK_THROWS(Rational(1) / Rational(0), std::invalid_argument);
     CHECK_THROWS(Rational(1, minimum), std::overflow_error);

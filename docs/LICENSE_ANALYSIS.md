@@ -35,6 +35,14 @@ Each row is a preliminary policy for a candidate. Nothing in this table means th
 | [Slint](https://slint.dev/pricing), Tauri, React and .NET | Alternative shells only | Pin the exact offer and version. Review generated code, web runtime, fonts, packaging tools and dependency tree. |
 | External editors and proprietary SDKs | Reference materials only | Reimplement behavior independently. No inherited logos, icons, binaries, layouts or copied source. Review redistributable runtime terms. |
 
+## Dependencies in use
+
+| Component | Version | Terms chosen | Notes |
+|---|---|---|---|
+| [FFmpeg](https://ffmpeg.org/) | 9.1, unmodified | LGPL 2.1 or later | Shared libraries from `scripts/build_ffmpeg.sh`, which records the flags. No GPL or nonfree part and no external codec library. H.264, HEVC and AAC patents still need a review before distribution. One library needs `libwinpthread-1.dll` from the MinGW-w64 runtime, whose notice must ship with it. |
+| [NASM](https://www.nasm.us/) | 2.16.03 | BSD-2-Clause | Build tool only. Not distributed. |
+| [Qt](https://www.qt.io/) | 6.8.1 | To be recorded per module before distribution | Used by the desktop window. |
+
 ## Distribution controls
 
 - **Linkage.** Dynamic linking does not automatically remove copyleft obligations. For an LGPL route, document replacement and reverse-engineering rights for debugging modifications. Static linkage can require relinkable objects or an equivalent compliant mechanism. For GPL-covered combinations supply complete corresponding source. A separate process is not a blanket legal exception.

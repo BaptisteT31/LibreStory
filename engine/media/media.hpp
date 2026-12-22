@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <stop_token>
+#include <string>
+#include <vector>
+
+#include "core/time/time.hpp"
+
+// Reads local media files. Every call is bounded and returns a typed error.
+// ponytail: decoding runs inside the calling process. The worker process from
+// the architecture document comes before untrusted files are a supported case.
+namespace librestory {
+
+enum class StreamKind { Video, Audio, Other };
+
+struct StreamInfo {
+    int index = 0; // position in the file
+    StreamKind kind = StreamKind::Other;
+    std::string codec;
+    bool decodable = false;
+    Rational timeBase{1};
+
+    // Video. Size is as stored, before rotation and pixel aspect.
+    int width = 0;
+    int height = 0;
+    Rational pixelAspect{1};
+    int rotation = 0; // clockwise degrees to display upright: 0, 90, 180 or 270
+    std::string pixelFormat;
+    std::string primaries, transfer, matrix, range; // "unknown" if not declared
+
+    // Audio
+    int sampleRate = 0;
+    int channels = 0;
+};
+
+struct MediaInfo {
+    std::string container;
+    std::vector<StreamInfo> streams;
+};
+
+struct ReadLimits {
+    std::chrono::milliseconds open{30000};   // header analysis, or indexing one stream
+    std::chrono::milliseconds request{5000}; // one picture
+    int attempts = 4;                        // container seeks for one picture
+    int pictures = 1200;                     // decoded for one picture
+    std::int64_t pixels = std::int64_t{1} << 27;
+};
+
+Result<MediaInfo> probe(const std::filesystem::path&, std::stop_token = {}, const ReadLimits& = {});
+
+// Immutable decoded picture. The planes stay valid as long as the picture.
+struct Picture {
+    std::size_t index = 0;
+    Rational time; // first moment it is shown, in seconds of the source
+    int width = 0;
+    int height = 0;
+    std::string format; // FFmpeg name, such as yuv420p
+    std::array<const std::uint8_t*, 4> planes{};
+    std::array<int, 4> strides{};
+    // The decoder reported missing data. Most codecs carry no checksum, so a file
+    // with changed bytes can also give a wrong picture that is not marked.
+    bool damaged = false;
+    std::shared_ptr<const void> owner;
+};
+
+// Returns the exact picture for a time, or an error. It never returns a
+// neighbor. One reader serves one thread at a time.
+class VideoReader {
+public:
+    // Reads the timestamps of the whole stream once, without decoding.
+    static Result<VideoReader> open(const std::filesystem::path&, int stream, std::stop_token = {},
+                                    const ReadLimits& = {});
+    VideoReader(VideoReader&&) noexcept;
+    VideoReader& operator=(VideoReader&&) noexcept;
+    ~VideoReader();
+
+    std::size_t size() const;
+    // Half-open range of the stream in seconds. The start may be negative.
+    Rational start() const;
+    Rational end() const;
+    // Picture shown at a moment, or nothing outside the range.
+    std::optional<std::size_t> indexAt(const Rational& seconds) const;
+    Result<Picture> read(std::size_t index, std::stop_token = {});
+    // Pictures decoded since open(), for tests and diagnostics.
+    std::uint64_t decoded() const;
+
+private:
+    struct State;
+    explicit VideoReader(std::unique_ptr<State>);
+    std::unique_ptr<State> state_;
+};
+
+} // namespace librestory
