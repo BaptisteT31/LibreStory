@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <QSize>
 #include <QUrl>
 #include <atomic>
 
@@ -30,7 +31,15 @@ public:
 
     // The extension chooses the format: .mp4 for sharing, .mkv without loss.
     // Replaces an existing file, but never one that the project uses.
-    Q_INVOKABLE bool start(const QUrl& file);
+    // The side is the shorter one of the picture in pixels, or 0 for the canvas.
+    // The quality multiplies the usual bit rate of an .mp4. The frames are
+    // half-open, and a negative end means the end of the edit.
+    Q_INVOKABLE bool start(const QUrl& file, int side = 0, double quality = 1, qint64 first = 0, qint64 end = -1);
+    // Size of the .mp4 that start() would write, in bytes. Simple pictures take
+    // much less, pure noise can take more. 0 without an edit.
+    Q_INVOKABLE double estimate(int side, double quality, qint64 first, qint64 end) const;
+    // Shorter side of the canvas, or 0.
+    Q_INVOKABLE int canvasSide() const;
     Q_INVOKABLE void cancel();
 
 Q_SIGNALS:
@@ -42,7 +51,9 @@ private:
         std::shared_ptr<const Sequence> sequence;
         std::map<AssetId, std::filesystem::path> paths;
         std::filesystem::path file, partial;
-        std::int64_t end = 0; // frame after the last clip
+        Range frames;
+        QSize size;
+        std::int64_t bitRate = 0;
         bool lossless = false;
         std::shared_ptr<Files> files;
         std::uint64_t number = 0;

@@ -49,6 +49,12 @@ std::optional<Error> attempt(Body&& body) {
 
 } // namespace
 
+std::int64_t goodBitRate(int width, int height, const Rational& frameRate) {
+    const double rate = static_cast<double>(frameRate.num()) / static_cast<double>(frameRate.den());
+    const double pixels = static_cast<double>(width) * height;
+    return std::max<std::int64_t>(1'000'000, std::llround(16e6 * std::pow(pixels / (1920. * 1080), 0.75) * std::pow(std::max(rate, 1.) / 30, 0.75)));
+}
+
 struct MediaWriter::State {
     std::unique_ptr<AVFormatContext, FreeOutput> output;
     Codec video, audio;
@@ -113,10 +119,7 @@ struct MediaWriter::State {
                 video->colorspace = AVCOL_SPC_BT709;
                 video->color_range = AVCOL_RANGE_MPEG;
                 video->gop_size = std::max(1, static_cast<int>(std::lround(rate * 2)));
-                // About 16 Mbit/s for 1080p at 30 frames per second. Larger pictures need fewer bits per pixel.
-                const double pixels = static_cast<double>(settings.width) * settings.height;
-                video->bit_rate = std::max<std::int64_t>(1'000'000, std::llround(
-                    16e6 * std::pow(pixels / (1920. * 1080), 0.75) * std::pow(std::max(rate, 1.) / 30, 0.75)));
+                video->bit_rate = settings.bitRate > 0 ? settings.bitRate : goodBitRate(settings.width, settings.height, settings.frameRate);
                 av_opt_set_int(video->priv_data, "hw_encoding", gpu, 0);
             }
             return avcodec_open2(video.get(), nullptr, nullptr) >= 0;
@@ -144,7 +147,7 @@ struct MediaWriter::State {
         audio->ch_layout = AV_CHANNEL_LAYOUT_STEREO;
         audio->sample_fmt = settings.lossless ? AV_SAMPLE_FMT_S32 : AV_SAMPLE_FMT_FLTP;
         if (settings.lossless) audio->bits_per_raw_sample = 24;
-        else audio->bit_rate = 256'000;
+        else audio->bit_rate = MediaWriter::soundBitRate;
         if (avcodec_open2(audio.get(), nullptr, nullptr) < 0) throw Failed{Error::UnsupportedMedia};
     }
 
