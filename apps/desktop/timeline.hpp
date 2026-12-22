@@ -72,12 +72,15 @@ protected:
     void mouseMoveEvent(QMouseEvent*) override;
     void mouseReleaseEvent(QMouseEvent*) override;
     void mouseUngrabEvent() override;
+    void hoverMoveEvent(QHoverEvent*) override;
     void wheelEvent(QWheelEvent*) override;
     void geometryChange(const QRectF&, const QRectF&) override;
     QSGNode* updatePaintNode(QSGNode*, UpdatePaintNodeData*) override;
 
 private:
     static constexpr qreal row = 44;
+    static constexpr qreal grip = 6; // pixels at the edge of a clip that trim it
+    enum class Edge { None, Head, Tail };
     struct Hit {
         std::size_t track;
         Clip clip;
@@ -88,6 +91,9 @@ private:
     std::optional<Hit> chosen() const;
     std::optional<std::size_t> dropTrack(qreal y) const;
     std::optional<Hit> hit(QPointF) const;
+    Edge edgeAt(const Clip&, qreal x) const;
+    // The drag of an edge, as far as the neighbors and the file of the clip allow.
+    std::int64_t trimmable(const Hit&, std::int64_t delta) const;
     void setPlayhead(std::int64_t);
     std::int64_t shownCrossfade(std::size_t track, const Clip&) const;
     void setView(qreal origin, qreal zoom);
@@ -103,6 +109,7 @@ private:
     LinkId selectedLink_;
     std::optional<QPointF> grabbed_; // where the drag of the selected clip began
     std::int64_t drag_ = 0;
+    Edge edge_ = Edge::None; // that the drag moves, or the whole clip
     std::optional<std::size_t> dragTrack_; // where the selected clip would go, if not its own track
 };
 

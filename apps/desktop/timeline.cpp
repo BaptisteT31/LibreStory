@@ -25,6 +25,7 @@ struct Box {
 
 Timeline::Timeline(QQuickItem* parent) : QQuickItem(parent) {
     setFlag(ItemHasContents);
+    setAcceptHoverEvents(true);
     setAcceptedMouseButtons(Qt::LeftButton);
     setClip(true);
     setActiveFocusOnTab(true);
@@ -112,6 +113,35 @@ std::optional<Timeline::Hit> Timeline::hit(QPointF point) const {
     for (const auto& clip : sequence->tracks[track]->clips)
         if (clip.frames.contains(frameAt(point.x()))) return Hit{track, clip};
     return std::nullopt;
+}
+
+// A narrow clip keeps most of its width for moving.
+Timeline::Edge Timeline::edgeAt(const Clip& clip, qreal x) const {
+    const qreal left = (static_cast<qreal>(clip.frames.start) - origin_) * zoom_, right = (static_cast<qreal>(clip.frames.end) - origin_) * zoom_;
+    const qreal reach = std::min(grip, (right - left) / 4);
+    return x - left < reach ? Edge::Head : right - x < reach ? Edge::Tail : Edge::None;
+}
+
+std::int64_t Timeline::trimmable(const Hit& target, std::int64_t delta) const {
+    const auto sequence = editor_->sequence();
+    const Clip& clip = target.clip;
+    const auto& clips = sequence->tracks[target.track]->clips;
+    const auto self = std::find_if(clips.begin(), clips.end(), [&](const Clip& c) { return c.id == clip.id; });
+    const std::int64_t length = clip.frames.end - clip.frames.start;
+    const Asset& asset = sequence->assets.at(clip.asset);
+    try {
+        const Rational before = clip.sourceIn - asset.start, after = asset.end - clip.sourceIn - sourceSpan(*sequence, clip, length);
+        const auto frames = [&](const Rational& seconds) { return floor(seconds * sequence->rate / clip.speed); };
+        if (edge_ == Edge::Head) {
+            const std::int64_t room = clip.frames.start - (self == clips.begin() ? 0 : std::prev(self)->frames.end);
+            return std::clamp(delta, -std::min(room, frames(clip.reversed ? after : before)), length - 1);
+        }
+        std::int64_t room = frames(clip.reversed ? before : after);
+        if (std::next(self) != clips.end()) room = std::min(room, std::next(self)->frames.start - clip.frames.end);
+        return std::clamp(delta, 1 - length, room);
+    } catch (const std::overflow_error&) {
+        return 0;
+    }
 }
 
 std::optional<Timeline::Hit> Timeline::chosen() const {
@@ -282,6 +312,7 @@ void Timeline::mousePressEvent(QMouseEvent* event) {
     dragTrack_.reset();
     grabbed_.reset();
     if (target) grabbed_ = event->position();
+    edge_ = target ? edgeAt(target->clip, event->position().x()) : Edge::None;
     Q_EMIT selectionChanged();
     setPlayhead(frameAt(event->position().x()));
 }
@@ -295,12 +326,19 @@ void Timeline::mouseMoveEvent(QMouseEvent* event) {
     // A click that shakes a little is not a move.
     const qreal distance = x - grabbed_->x(), y = event->position().y();
     const int shake = QGuiApplication::styleHints()->startDragDistance();
-    dragTrack_ = std::abs(y - grabbed_->y()) < shake ? std::nullopt : dropTrack(y);
+    dragTrack_ = edge_ != Edge::None || std::abs(y - grabbed_->y()) < shake ? std::nullopt : dropTrack(y);
     if (drag_ == 0 && std::abs(distance) < shake) {
         update();
         return;
     }
     drag_ = std::llround(distance / zoom_);
+    if (edge_ != Edge::None) {
+        // Linked clips are trimmed together, so the tightest limit counts.
+        const auto sequence = editor_->sequence();
+        for (std::size_t t = 0; t < sequence->tracks.size(); ++t)
+            for (const auto& clip : sequence->tracks[t]->clips)
+                if (clip.id == selected_ || (selectedLink_ && clip.link == selectedLink_)) drag_ = trimmable({t, clip}, drag_);
+    }
     update();
 }
 
@@ -310,15 +348,26 @@ void Timeline::mouseReleaseEvent(QMouseEvent*) {
     const bool moved = grabbed_ && (delta || line);
     grabbed_.reset();
     // One drag is one edit, so one undo takes it back.
-    if (moved && editor_) editor_->apply(MoveClip{selected_, delta, line ? editor_->sequence()->tracks[*line]->id : TrackId{}});
+    const Edge edge = std::exchange(edge_, Edge::None);
+    if (!moved || !editor_) return update();
+    if (edge == Edge::Head) editor_->apply(TrimHead{selected_, delta});
+    else if (edge == Edge::Tail) editor_->apply(TrimTail{selected_, delta});
+    else editor_->apply(MoveClip{selected_, delta, line ? editor_->sequence()->tracks[*line]->id : TrackId{}});
     update();
 }
 
 void Timeline::mouseUngrabEvent() {
     grabbed_.reset();
     drag_ = 0;
+    edge_ = Edge::None;
     dragTrack_.reset();
     update();
+}
+
+void Timeline::hoverMoveEvent(QHoverEvent* event) {
+    const auto target = hit(event->position());
+    if (target && edgeAt(target->clip, event->position().x()) != Edge::None) setCursor(Qt::SizeHorCursor);
+    else unsetCursor();
 }
 
 void Timeline::wheelEvent(QWheelEvent* event) {
@@ -358,8 +407,9 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
             if (dragTrack_ && clip->id == selected_) continue; // drawn on its new track below
             const bool chosen = clip->id == selected_ || (selectedLink_ && clip->link == selectedLink_);
             const auto shift = static_cast<qreal>(chosen ? drag_ : 0);
-            const qreal left = std::max(-2., (static_cast<qreal>(clip->frames.start) + shift - origin_) * zoom_);
-            const qreal right = std::min(width() + 2, (static_cast<qreal>(clip->frames.end) + shift - origin_) * zoom_);
+            const qreal head = edge_ == Edge::Tail ? 0 : shift, tail = edge_ == Edge::Head ? 0 : shift;
+            const qreal left = std::max(-2., (static_cast<qreal>(clip->frames.start) + head - origin_) * zoom_);
+            const qreal right = std::min(width() + 2, (static_cast<qreal>(clip->frames.end) + tail - origin_) * zoom_);
             // Clips that end inside the last drawn pixel add nothing. This bounds the
             // number of rectangles by the width of the view.
             if (right <= left || (!chosen && right < drawn + 1)) continue;
@@ -375,8 +425,8 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
                 if (high > low + 4) boxes.push_back({{low + 2, top + 5, high - low - 4, row - 10}, QColor(0x5f, 0x8f, 0xb8)});
             }
             // A line along the top shows how long a fade lasts.
-            const qreal in = (static_cast<qreal>(clip->frames.start + clip->levels.fadeIn) + shift - origin_) * zoom_;
-            const qreal out = (static_cast<qreal>(clip->frames.end - clip->levels.fadeOut) + shift - origin_) * zoom_;
+            const qreal in = (static_cast<qreal>(clip->frames.start + clip->levels.fadeIn) + head - origin_) * zoom_;
+            const qreal out = (static_cast<qreal>(clip->frames.end - clip->levels.fadeOut) + tail - origin_) * zoom_;
             const QColor bar(0xc9, 0xd6, 0xe4);
             if (clip->levels.fadeIn && in > left) boxes.push_back({{left, top + 5, std::min(in, right) - left, 3}, bar});
             if (clip->levels.fadeOut && out < right) boxes.push_back({{std::max(out, left), top + 5, right - std::max(out, left), 3}, bar});

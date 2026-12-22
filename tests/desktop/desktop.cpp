@@ -149,6 +149,32 @@ int main(int argc, char** argv) {
     CHECK(clips(editor, 2)[4].frames.start == dragged.frames.start + 20);
     CHECK(editor.undo() && digest(*editor.sequence()) == start && !editor.canUndo());
 
+    // Drag the edges of the same clip. The linked sound follows, and one drag is one undo.
+    const auto trim = [&](std::int64_t frame, int inside, std::int64_t frames) {
+        const QPoint grip = at(frame, 0) + QPoint(inside, 0), end = grip + QPoint(static_cast<int>(static_cast<double>(frames) * timeline->zoom()), 0);
+        QTest::mousePress(window, Qt::LeftButton, {}, grip);
+        QTest::mouseMove(window, (grip + end) / 2);
+        QTest::mouseMove(window, end);
+        CHECK(digest(*editor.sequence()) == start);
+        save("window-trim.png");
+        QTest::mouseRelease(window, Qt::LeftButton, {}, end);
+    };
+    const auto spans = [&](Range range) { return clips(editor, 0)[4].frames == range && clips(editor, 2)[4].frames == range; };
+    trim(dragged.frames.end, -2, -15);
+    CHECK(spans({dragged.frames.start, dragged.frames.end - 15}));
+    CHECK(editor.undo() && digest(*editor.sequence()) == start);
+    trim(dragged.frames.start, 2, 12);
+    CHECK(spans({dragged.frames.start + 12, dragged.frames.end}) && clips(editor, 0)[4].sourceIn != dragged.sourceIn);
+    CHECK(editor.undo() && digest(*editor.sequence()) == start && !editor.canUndo());
+    // One frame always stays, and it ends at the neighbor or at the end of the file.
+    trim(dragged.frames.end, -2, -400);
+    CHECK(spans({dragged.frames.start, dragged.frames.start + 1}) && editor.undo());
+    trim(dragged.frames.end, -2, 500);
+    CHECK(clips(editor, 0)[4].frames.end > dragged.frames.end && editor.message().isEmpty());
+    CHECK(!editor.apply(TrimTail{dragged.id, 1}) && editor.undo() && !editor.canUndo());
+    trim(dragged.frames.start, 2, -300); // the clip before it leaves no room
+    CHECK(digest(*editor.sequence()) == start && !editor.canUndo());
+
     // A drag onto a neighbor is refused and explained.
     QTest::mousePress(window, Qt::LeftButton, {}, at(70, 0));
     QTest::mouseMove(window, at(100, 0));
