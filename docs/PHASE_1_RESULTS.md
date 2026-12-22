@@ -1,6 +1,6 @@
 # LibreStory | Phase 1 results
 
-**21 and 22 December 2026 · Evidence for the architecture decision.** One Windows 11 laptop, Core Ultra 9 185H, 32 GiB RAM, Intel Arc Pro integrated graphics and NVIDIA RTX 2000 Ada 8 GiB, on AC. Qt 6.8.1 MinGW, GCC 13.1, FFmpeg 9.1 and MLT 7.42 from the pinned MSYS2 archives. All media is synthetic. Results on other machines, AMD graphics, a second Windows installation and long camera footage are **untested**.
+**21 and 22 December 2026 · Evidence for the [accepted architecture decisions](adr/README.md).** One Windows 11 laptop, Core Ultra 9 185H, 32 GiB RAM, Intel Arc Pro integrated graphics and NVIDIA RTX 2000 Ada 8 GiB, on AC. Qt 6.8.1 MinGW, GCC 13.1, FFmpeg 9.1 and MLT 7.42 from the pinned MSYS2 archives. All media is synthetic. Results on other machines, AMD graphics, a second Windows installation and long camera footage are **untested**.
 
 ## Summary
 
