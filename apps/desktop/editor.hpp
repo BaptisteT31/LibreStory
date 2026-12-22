@@ -52,6 +52,8 @@ public:
     // The first picture of an empty project sets its frame rate and its canvas.
     Q_INVOKABLE bool importMedia(const QList<QUrl>& files);
     Q_INVOKABLE void cancelImport();
+    // A new picture track goes above the others. Adding a track cannot be undone.
+    Q_INVOKABLE bool addTrack(bool picture);
     Q_INVOKABLE bool undo();
     Q_INVOKABLE bool redo();
     Q_INVOKABLE bool save();

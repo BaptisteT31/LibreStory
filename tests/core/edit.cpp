@@ -125,6 +125,28 @@ void rollKeepsBothSidesLinked() {
     rejected(f, RollTail{single->clips[0].after->id, 2}, Error::BrokenLink);
 }
 
+void clipsChangeTracks() {
+    Fixture f;
+    const TrackId upper = f.session.addTrack(TrackKind::Video);
+    const ClipId id = f.pair({0, 50}, Rational{0});
+    f.pair({50, 100}, Rational{10});
+    const auto before = f.session.snapshot();
+    // The sound follows in time, but stays on its track.
+    const auto moved = f.apply(MoveClip{id, 100, upper});
+    CHECK(moved && moved->clips.size() == 3 && f.clips(0).size() == 1 && f.clips(1).size() == 2);
+    CHECK(f.clips(2).size() == 1 && f.clips(2)[0].id == id && (f.clips(2)[0].frames == Range{100, 150}));
+    CHECK(f.clips(1)[1].link == f.clips(2)[0].link && f.clips(1)[1].frames == f.clips(2)[0].frames);
+    CHECK(f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *before));
+    CHECK(f.apply(MoveClip{id, 0, upper}) && f.clips(2)[0].frames == (Range{0, 50}));
+    CHECK(f.apply(MoveClip{id, 5, upper}).error() == Error::Overlap); // its sound would hit the next one
+    CHECK(f.apply(MoveClip{id, 0, f.video}));
+    CHECK(equal(*f.session.snapshot(), *before));
+    rejected(f, MoveClip{id, 0, f.audio}, Error::InvalidArgument);
+    rejected(f, MoveClip{id, 0, {999}}, Error::UnknownTrack);
+    CHECK(f.session.setLocked(upper, true));
+    rejected(f, MoveClip{id, 0, upper}, Error::LockedTrack);
+}
+
 void placementBelongsToOnePicture() {
     Fixture f;
     const ClipId id = f.pair({0, 50}, Rational{0});
@@ -230,6 +252,7 @@ int main() {
     splitMakesIndependentHalves(true);
     rejectionsChangeNothing();
     rollKeepsBothSidesLinked();
+    clipsChangeTracks();
     placementBelongsToOnePicture();
     canvasIsChecked();
     hundredEditsUndoExactly();

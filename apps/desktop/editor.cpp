@@ -14,6 +14,7 @@ QString explain(Error error) {
     case Error::BeforeStart: return Editor::tr("A clip cannot start before zero");
     case Error::OutsideSource: return Editor::tr("The source has no more material there");
     case Error::EmptyClip: return Editor::tr("A clip needs at least one frame");
+    case Error::InvalidArgument: return Editor::tr("This value is not possible here");
     case Error::NoEditPoint: return Editor::tr("There is nothing to cut at this position");
     case Error::LockedTrack: return Editor::tr("A linked clip is on a locked track");
     case Error::WorkerStopped: return Editor::tr("The decoder stopped while reading this file");
@@ -245,6 +246,15 @@ bool Editor::apply(const Command& command) {
     if (!session_) return false;
     if (readOnly()) return say(tr("This project is read-only"), false);
     return finish(session_->apply(session_->revision(), command));
+}
+
+bool Editor::addTrack(bool picture) {
+    if (!session_) return false;
+    if (readOnly()) return say(tr("This project is read-only"), false);
+    session_->addTrack(picture ? TrackKind::Video : TrackKind::Audio);
+    if (const auto stored = store_->save(*session_); !stored)
+        return say(tr("The edit is not saved yet. %1").arg(explain(stored.error())), true);
+    return say({}, true);
 }
 
 bool Editor::undo() { return canUndo() && finish(session_->undo(session_->revision())); }

@@ -12,6 +12,10 @@
 namespace librestory {
 namespace {
 
+constexpr std::pair<const char*, Rational Placement::*> fields[] = {
+    {"x", &Placement::x}, {"y", &Placement::y}, {"scale", &Placement::scale}, {"opacity", &Placement::opacity},
+    {"left", &Placement::left}, {"right", &Placement::right}, {"top", &Placement::top}, {"bottom", &Placement::bottom}};
+
 struct Box {
     QRectF rect;
     QColor color;
@@ -49,8 +53,11 @@ void Timeline::refresh() {
         selected_ = {};
         selectedLink_ = {};
         grabbed_.reset();
+        drag_ = 0;
+        dragTrack_.reset();
     }
     Q_EMIT tracksChanged();
+    Q_EMIT selectionChanged();
     Q_EMIT viewChanged();
     update();
 }
@@ -103,6 +110,51 @@ std::optional<Timeline::Hit> Timeline::hit(QPointF point) const {
     return std::nullopt;
 }
 
+std::optional<Timeline::Hit> Timeline::chosen() const {
+    if (const auto sequence = editor_ ? editor_->sequence() : nullptr; sequence && selected_)
+        for (std::size_t t = 0; t < sequence->tracks.size(); ++t)
+            for (const auto& clip : sequence->tracks[t]->clips)
+                if (clip.id == selected_) return Hit{t, clip};
+    return std::nullopt;
+}
+
+// Another track of the same kind under the pointer.
+std::optional<std::size_t> Timeline::dropTrack(qreal y) const {
+    const auto current = chosen();
+    if (!current) return std::nullopt;
+    const auto sequence = editor_->sequence();
+    const auto line = static_cast<std::size_t>(std::clamp(y / row, 0., static_cast<qreal>(sequence->tracks.size() - 1)));
+    const std::size_t track = lines(*sequence)[line];
+    if (track == current->track || sequence->tracks[track]->kind != sequence->tracks[current->track]->kind) return std::nullopt;
+    return track;
+}
+
+QVariantMap Timeline::placement() const {
+    QVariantMap values;
+    const auto current = chosen();
+    if (!current || editor_->sequence()->tracks[current->track]->kind != TrackKind::Video) return values;
+    for (const auto& [name, field] : fields) {
+        const Rational& value = current->clip.placement.*field;
+        values.insert(QLatin1String(name), 100. * static_cast<double>(value.num()) / static_cast<double>(value.den()));
+    }
+    return values;
+}
+
+void Timeline::place(const QString& name, double percent) {
+    const auto current = chosen();
+    if (!current || !(std::abs(percent) <= 1e6)) return;
+    for (const auto& [known, field] : fields)
+        if (name == QLatin1String(known)) {
+            Placement placement = current->clip.placement;
+            placement.*field = Rational(std::llround(percent * 10), 1000);
+            if (placement != current->clip.placement) editor_->apply(PlaceClip{selected_, placement});
+        }
+}
+
+void Timeline::resetPlacement() {
+    if (const auto current = chosen(); current && current->clip.placement != Placement{}) editor_->apply(PlaceClip{selected_, {}});
+}
+
 void Timeline::setPlayhead(std::int64_t frame) {
     playhead_ = std::max<std::int64_t>(0, frame);
     Q_EMIT viewChanged();
@@ -138,8 +190,10 @@ void Timeline::mousePressEvent(QMouseEvent* event) {
     selected_ = target ? target->clip.id : ClipId{};
     selectedLink_ = target ? target->clip.link : LinkId{};
     drag_ = 0;
+    dragTrack_.reset();
     grabbed_.reset();
-    if (target) grabbed_ = event->position().x();
+    if (target) grabbed_ = event->position();
+    Q_EMIT selectionChanged();
     setPlayhead(frameAt(event->position().x()));
 }
 
@@ -150,24 +204,31 @@ void Timeline::mouseMoveEvent(QMouseEvent* event) {
         return;
     }
     // A click that shakes a little is not a move.
-    const qreal distance = x - *grabbed_;
-    if (drag_ == 0 && std::abs(distance) < QGuiApplication::styleHints()->startDragDistance()) return;
+    const qreal distance = x - grabbed_->x(), y = event->position().y();
+    const int shake = QGuiApplication::styleHints()->startDragDistance();
+    dragTrack_ = std::abs(y - grabbed_->y()) < shake ? std::nullopt : dropTrack(y);
+    if (drag_ == 0 && std::abs(distance) < shake) {
+        update();
+        return;
+    }
     drag_ = std::llround(distance / zoom_);
     update();
 }
 
 void Timeline::mouseReleaseEvent(QMouseEvent*) {
     const std::int64_t delta = std::exchange(drag_, 0);
-    const bool moved = grabbed_ && delta;
+    const auto line = std::exchange(dragTrack_, std::nullopt);
+    const bool moved = grabbed_ && (delta || line);
     grabbed_.reset();
     // One drag is one edit, so one undo takes it back.
-    if (moved && editor_) editor_->apply(MoveClip{selected_, delta});
+    if (moved && editor_) editor_->apply(MoveClip{selected_, delta, line ? editor_->sequence()->tracks[*line]->id : TrackId{}});
     update();
 }
 
 void Timeline::mouseUngrabEvent() {
     grabbed_.reset();
     drag_ = 0;
+    dragTrack_.reset();
     update();
 }
 
@@ -205,6 +266,7 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
         auto clip = std::partition_point(clips.begin(), clips.end(),
                                          [&](const Clip& c) { return c.frames.end <= first; });
         for (; clip != clips.end() && clip->frames.start < last; ++clip) {
+            if (dragTrack_ && clip->id == selected_) continue; // drawn on its new track below
             const bool chosen = clip->id == selected_ || (selectedLink_ && clip->link == selectedLink_);
             const auto shift = static_cast<qreal>(chosen ? drag_ : 0);
             const qreal left = std::max(-2., (static_cast<qreal>(clip->frames.start) + shift - origin_) * zoom_);
@@ -218,6 +280,12 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
             boxes.push_back({frame, chosen ? QColor(0xff, 0xb3, 0x63) : color});
             if (chosen && frame.width() > 5) boxes.push_back({frame.adjusted(2, 2, -2, -2), color});
         }
+    }
+    if (const auto moved = dragTrack_ ? chosen() : std::nullopt) {
+        const auto line = std::find(order.begin(), order.end(), *dragTrack_) - order.begin();
+        const qreal left = std::max(-2., (static_cast<qreal>(moved->clip.frames.start + drag_) - origin_) * zoom_);
+        const qreal right = std::min(width() + 2, (static_cast<qreal>(moved->clip.frames.end + drag_) - origin_) * zoom_);
+        if (right > left) boxes.push_back({{left, static_cast<qreal>(line) * row + 3, std::max(1., right - left), row - 6}, QColor(0xff, 0xb3, 0x63)});
     }
     const qreal x = (static_cast<qreal>(playhead_) - origin_) * zoom_;
     if (!order.empty()) boxes.push_back({{x, 0, 2, static_cast<qreal>(order.size()) * row}, QColor(0xf1, 0xf4, 0xf7)});

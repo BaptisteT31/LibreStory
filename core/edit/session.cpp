@@ -71,7 +71,13 @@ struct Builder {
             Clip clip = *member.clip;
             clip.frames = {checkedAdd(clip.frames.start, command.delta),
                            checkedAdd(clip.frames.end, command.delta)};
-            change(member, clip);
+            if (command.track && clip.id == command.clip && command.track != member.track) {
+                if (track(command.track).kind != track(member.track).kind) throw Rejected{Error::InvalidArgument};
+                change(member, std::nullopt);
+                changes.push_back({command.track, std::nullopt, clip});
+            } else {
+                change(member, clip);
+            }
         }
     }
 
