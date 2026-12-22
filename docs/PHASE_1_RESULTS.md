@@ -10,7 +10,7 @@
 | Is seek recovery bounded? | Late targets in a 3 minute file: p95 3457 to 211 ms on Intel, 3337 to 207 ms on NVIDIA | Raw elementary streams are refused |
 | Can the monitor hold 4K30 with three layers? | 0.06 to 0.18 % missing over ten minutes, half and full UHD, both adapters. Target 0.5 % | 3.6 to 4.2 GiB of private memory, above the proposed 4 GiB in one of four runs |
 | Is reverse playback safe to cache? | Yes. Identical images after source, speed, crop, color, size and direction changes | Device loss is simulated, not forced by the driver |
-| Is audio and video timing stable for an hour? | **Not proven.** A full hour kept every marker within 2.9 ms, but their range was 5.08 ms against a 5 ms limit | Physical output is untested |
+| Is audio and video timing stable for an hour? | Yes at the device counter. The final hour passes the strict verdict with a 2.23 ms marker range against a 5 ms limit | One passing hour, without 4K load. Physical output is untested |
 | Native FFmpeg or MLT? | Both exact on one shared plan. Native is about 12 times faster and uses a quarter of the memory | One 720p H.264 plan. Effects were not compared |
 | Can Qt Quick carry the timeline? | 10,000 clips meet the 33/50 ms budget during 4K decode and across two display scales | Missed during continuous window resize, and narrowly at 188 % and 250 % scale |
 | Journal or SQLite for the project? | Journal: no silent damage. SQLite: 23 of 150 byte flips loaded silently wrong | Power loss was not modelled |
@@ -89,11 +89,12 @@ Each hour plays 108,000 frames at 30000/1001 fps against the sample position of 
 |---|---:|---:|---:|---:|---|
 | Hour, normal scheduling (earlier) | 18.83 ms | 14.94 ms | 300 | 221 | **fail** |
 | Hour, multimedia scheduling, 4 ms timer | 5.08 ms | 2.88 ms | 31 | 59 | **fail**, range only |
+| Hour, multimedia scheduling, 1 ms timer | 2.23 ms | 3.77 ms | 3 | 3 | **pass** |
 | 5 min, normal scheduling, twice | 4.27 / 2.67 ms | 3.00 / 1.88 ms | 2 / 3 | 9 / 3 | pilot |
 | 5 min, multimedia scheduling, twice | 4.19 / 4.58 ms | 3.23 / 3.00 ms | 0 / 0 | 1 / 0 | pilot |
 | 5 min, multimedia scheduling, 1 ms timer | 1.52 ms | 3.17 ms | 0 | 3 | pilot |
 
-There is no drift. In the last hour the median of the final ten markers is 0.04 ms from that of the first ten, and the audio queue never ran empty. Registering the interface and render threads for multimedia scheduling removes most late frames. The remaining spread is mainly the 4 ms timer that polls the clock. Polling every millisecond narrows it, but a five-minute pilot does not qualify an hour, so the strict verdict stays a failure. The limit was not relaxed.
+There is no drift. In the passing hour the median of the final ten markers is 0.25 ms from that of the first ten, and the audio queue never ran empty. Registering the interface and render threads for multimedia scheduling removes most late frames. The remaining spread is mainly the 4 ms timer that polls the clock. Polling every millisecond narrows it enough for a full hour to pass. The limit was not relaxed. That hour still contains one isolated stall of about 114 ms, which cost two or three frames and did not touch the audio.
 
 These runs do not decode 4K footage at the same time. An independent decode of the one-hour reference file places all 122 markers within 0.01 ms, so the rendered samples are correct.
 

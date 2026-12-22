@@ -15,7 +15,7 @@ Four measured rules shape the engine:
 1. Drain the decoder after every flush and verify the returned timestamp. Bound attempts, pictures and time per request.
 2. Prepare known jumps on a standby decoder and pace that work. A decode burst delays the presentation queued behind it on the shared D3D11 context.
 3. Key cached pictures by source, frame, crop, size, color and device generation. Count leased textures inside the byte bound.
-4. Register the interface and render threads for multimedia scheduling during playback.
+4. Register the interface and render threads for multimedia scheduling during playback, and follow the device clock at 1 ms resolution.
 
 ```mermaid
 flowchart TD
