@@ -34,12 +34,15 @@ void Renderer::clear() {
     sizes_.clear();
 }
 
-std::optional<Image> Renderer::draw(const Layers& layers, QSize size) {
-    if (layers.pictures.empty()) return std::nullopt;
+Renderer::Shared Renderer::draw(const Layers& layers, QSize size) {
+    if (layers.pictures.empty()) return nullptr;
+    // One picture that fills the canvas needs no copy.
+    const auto& [only, placement] = layers.pictures.front();
+    if (layers.pictures.size() == 1 && placement == Placement{} && QSize(only->width, only->height) == size) return only;
     std::vector<Drawing> drawings;
     for (auto layer = layers.pictures.rbegin(); layer != layers.pictures.rend(); ++layer)
         drawings.push_back({layer->first.get(), layer->second});
-    return compose(drawings, size.width(), size.height());
+    return std::make_shared<const Image>(compose(drawings, size.width(), size.height()));
 }
 
 Renderer::Targets Renderer::targets(const Sequence& sequence, const Plan& plan, std::int64_t frame, QSize size,

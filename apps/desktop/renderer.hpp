@@ -43,8 +43,8 @@ public:
     static std::int64_t bytes(QSize);
     // Only the layers that can be seen. Later calls are faster, thanks to a cache.
     Layers visible(const Targets&, QSize, std::stop_token);
-    // Nothing without a picture.
-    static std::optional<Image> draw(const Layers&, QSize);
+    // Null without a picture.
+    static Shared draw(const Layers&, QSize);
     // Closes all files.
     void clear();
 

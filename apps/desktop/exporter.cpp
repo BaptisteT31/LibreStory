@@ -139,19 +139,19 @@ std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& enco
         return found == sequence.assets.end() ? std::filesystem::path{} : job.paths.at(found->first);
     };
     // Pictures are made on another thread while the previous one is encoded.
-    struct Made { std::optional<Image> image; QString problem; };
+    struct Made { Renderer::Shared image; QString problem; };
     const auto make = [&](std::int64_t frame) -> Made {
         const auto plan = Plan::compile(sequence, {frame, frame + 1});
-        if (!plan) return {{}, tr("this edit cannot be written to a file")};
+        if (!plan) return {nullptr, tr("this edit cannot be written to a file")};
         const auto targets = Renderer::targets(sequence, **plan, frame, size, pathOf);
         const auto layers = renderer.visible(targets, size, stop);
-        if (!layers.problem.isEmpty()) return {{}, layers.problem};
+        if (!layers.problem.isEmpty()) return {nullptr, layers.problem};
         return {Renderer::draw(layers, size), {}};
     };
     const auto black = [&] {
         const auto count = static_cast<std::size_t>(size.width()) * static_cast<std::size_t>(size.height());
-        return Image{size.width(), size.height(), std::vector<std::uint32_t>(count, 0xff000000u)};
-    };
+        return std::make_shared<const Image>(Image{size.width(), size.height(), std::vector<std::uint32_t>(count, 0xff000000u)});
+    }();
     auto next = std::async(std::launch::async, make, 0);
     int percent = 0;
     for (std::int64_t frame = 0; frame < job.end; ++frame) {
@@ -159,7 +159,7 @@ std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& enco
         if (stop.stop_requested()) return std::nullopt;
         if (!made.problem.isEmpty()) return tr("frame %1, %2").arg(frame).arg(made.problem);
         if (frame + 1 < job.end) next = std::async(std::launch::async, make, frame + 1);
-        if (!made.image) made.image = black();
+        if (!made.image) made.image = black;
         if (const auto error = writer.picture(*made.image)) return explain(*error);
         const auto first = sampleBoundary(frame, sequence.rate, sequence.sampleRate);
         const auto last = sampleBoundary(frame + 1, sequence.rate, sequence.sampleRate);

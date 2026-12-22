@@ -16,6 +16,9 @@ struct Close {
     void operator()(void* handle) const { CloseHandle(handle); }
 };
 using Handle = std::unique_ptr<void, Close>;
+struct Unmap {
+    void operator()(void* view) const { UnmapViewOfFile(view); }
+};
 
 Handle own(HANDLE handle) { return Handle(handle == INVALID_HANDLE_VALUE ? nullptr : handle); }
 
@@ -69,9 +72,14 @@ public:
         answers_ = own(CreateNamedPipeW(name.c_str(), PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
                                         PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, 4u << 20, 0, nullptr));
         const Handle answersEnd = own(CreateFileW(name.c_str(), GENERIC_WRITE, 0, &inherited, OPEN_EXISTING, 0, nullptr));
+        // Only reserved. The pages exist once this side asks for them.
+        const Handle memoryEnd = own(CreateFileMappingW(INVALID_HANDLE_VALUE, &inherited, PAGE_READWRITE | SEC_RESERVE,
+                                                        0, static_cast<DWORD>(sharedBytes), nullptr));
+        if (!memoryEnd) return false;
+        shared_.reset(MapViewOfFile(memoryEnd.get(), FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sharedBytes));
         event_ = own(CreateEventW(nullptr, TRUE, FALSE, nullptr));
         job_ = own(CreateJobObjectW(nullptr, nullptr));
-        if (!answers_ || !answersEnd || !event_ || !job_) return false;
+        if (!shared_ || !answers_ || !answersEnd || !event_ || !job_) return false;
         SetHandleInformation(requests_.get(), HANDLE_FLAG_INHERIT, 0);
         SetHandleInformation(cancels_.get(), HANDLE_FLAG_INHERIT, 0);
 
@@ -82,7 +90,7 @@ public:
         limit.ProcessMemoryLimit = limits.memory;
         if (!SetInformationJobObject(job_.get(), JobObjectExtendedLimitInformation, &limit, sizeof limit)) return false;
 
-        std::array<HANDLE, 3> handles{requestsEnd.get(), answersEnd.get(), cancelsEnd.get()};
+        std::array<HANDLE, 4> handles{requestsEnd.get(), answersEnd.get(), cancelsEnd.get(), memoryEnd.get()};
         std::wstring command = L"\"" + program.wstring() + L"\" --pipes";
         for (const HANDLE handle : handles) command += L" " + std::to_wstring(reinterpret_cast<std::uintptr_t>(handle));
         SIZE_T size = 0;
@@ -110,6 +118,15 @@ public:
     bool send(const void* data, std::size_t size) override { return writeAll(requests_.get(), data, size); }
     void cancel(std::uint64_t request) override { writeAll(cancels_.get(), &request, sizeof request); }
 
+    const void* shared(std::size_t size) override {
+        if (size > sharedBytes) return nullptr;
+        if (size > ready_) {
+            if (!VirtualAlloc(shared_.get(), size, MEM_COMMIT, PAGE_READWRITE)) return nullptr;
+            ready_ = size;
+        }
+        return shared_.get();
+    }
+
     Read receive(void* data, std::size_t size, std::chrono::milliseconds limit) override {
         const auto end = GetTickCount64() + static_cast<ULONGLONG>(limit.count());
         while (filled_ < size) {
@@ -135,6 +152,8 @@ public:
 
 private:
     Handle requests_, cancels_, answers_, event_, job_, process_;
+    std::unique_ptr<void, Unmap> shared_;
+    std::size_t ready_ = 0; // bytes of it that have pages
     OVERLAPPED overlapped_{};
     bool pending_ = false;
     std::size_t filled_ = 0;
@@ -150,8 +169,8 @@ std::unique_ptr<Service> startService(const std::filesystem::path& program, cons
 
 std::unique_ptr<ServiceEnd> ServiceEnd::connect(const std::wstring& line) {
     const auto at = line.rfind(L"--pipes ");
-    unsigned long long in = 0, out = 0, cancels = 0;
-    if (at == std::wstring::npos || std::swscanf(line.c_str() + at, L"--pipes %llu %llu %llu", &in, &out, &cancels) != 3) return nullptr;
+    unsigned long long in = 0, out = 0, cancels = 0, memory = 0;
+    if (at == std::wstring::npos || std::swscanf(line.c_str() + at, L"--pipes %llu %llu %llu %llu", &in, &out, &cancels, &memory) != 4) return nullptr;
     // A crash ends the process at once, without a dialog.
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     // Windows slows down processes without a window, but the editor waits for this one.
@@ -161,10 +180,13 @@ std::unique_ptr<ServiceEnd> ServiceEnd::connect(const std::wstring& line) {
     speed.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
     SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &speed, sizeof speed);
     const auto handle = [](unsigned long long value) { return reinterpret_cast<void*>(static_cast<std::uintptr_t>(value)); };
-    return std::unique_ptr<ServiceEnd>(new ServiceEnd(handle(in), handle(out), handle(cancels)));
+    void* shared = MapViewOfFile(handle(memory), FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sharedBytes);
+    if (!shared) return nullptr;
+    return std::unique_ptr<ServiceEnd>(new ServiceEnd(handle(in), handle(out), handle(cancels), shared));
 }
 
 ServiceEnd::~ServiceEnd() {
+    UnmapViewOfFile(shared_);
     for (void* handle : {in_, out_, cancels_}) CloseHandle(handle);
 }
 bool ServiceEnd::receive(void* data, std::size_t size) { return readAll(in_, data, size); }

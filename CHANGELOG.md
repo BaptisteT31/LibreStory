@@ -17,6 +17,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - A button that adds a video track, and clips that can be dragged to another track of the same kind.
 - Video tracks are decoded at the same time, each in its own media process.
 - The preview shows every video track, with these placements. Opacity mixes light, not coded values.
+- Decoded pictures come through memory that both processes share. A 4K export takes about half the time.
 - Export to an MP4 file (H.264 and AAC) or a lossless MKV file (FFV1 and 24-bit FLAC). The file gets its name only when it is complete.
 - Project format 3. Formats 1 and 2 still open.
 - `librestory-headless`, a runner that applies edit commands and prints plans.

@@ -57,6 +57,8 @@ struct ImageConverter::State {
         void operator()(SwsContext* context) const { sws_free_context(&context); }
     };
     std::unique_ptr<SwsContext, Free> scaler;
+    Image image; // the last result, unless the target already has its layout
+    Frame target; // reused, because new memory costs more than the conversion
     Conversion current{};
 
     // Null if FFmpeg cannot convert the format.
@@ -94,6 +96,13 @@ Result<Image> toImage(const Picture& picture, const StreamInfo& stream, int maxi
 }
 
 Result<Image> ImageConverter::operator()(const Picture& picture, const StreamInfo& stream, int maximumWidth, int maximumHeight) {
+    const auto seen = view(picture, stream, maximumWidth, maximumHeight);
+    if (!seen) return seen.error();
+    const auto count = static_cast<std::size_t>(seen->width) * static_cast<std::size_t>(seen->height);
+    return Image{seen->width, seen->height, {seen->pixels, seen->pixels + count}};
+}
+
+Result<ImageConverter::View> ImageConverter::view(const Picture& picture, const StreamInfo& stream, int maximumWidth, int maximumHeight) {
     if (!picture.owner || maximumWidth <= 0 || maximumHeight <= 0) return Error::InvalidArgument;
     const auto& frame = *static_cast<const AVFrame*>(picture.owner.get());
     const auto format = static_cast<AVPixelFormat>(frame.format);
@@ -105,19 +114,26 @@ Result<Image> ImageConverter::operator()(const Picture& picture, const StreamInf
     SwsContext* const scaler = state_->prepared({frame.width, frame.height, format, size.width, size.height, matrix,
                                          frame.color_range == AVCOL_RANGE_JPEG});
     if (!scaler) return Error::UnsupportedMedia;
-    const Frame target(av_frame_alloc());
-    if (!target) throw std::bad_alloc();
-    target->width = size.width;
-    target->height = size.height;
-    target->format = AV_PIX_FMT_BGRA;
+    Frame& target = state_->target;
+    if (!target || target->width != size.width || target->height != size.height) {
+        target.reset(av_frame_alloc());
+        if (!target) throw std::bad_alloc();
+        target->width = size.width;
+        target->height = size.height;
+        target->format = AV_PIX_FMT_BGRA;
+        if (av_frame_get_buffer(target.get(), 0) < 0) throw std::bad_alloc();
+    }
     if (sws_scale_frame(scaler, target.get(), &frame) < 0) return Error::DecodeFailed;
-    Image image{size.width, size.height, {}};
+    if (stream.rotation == 0 && target->linesize[0] == size.width * 4)
+        return View{size.width, size.height, reinterpret_cast<const std::uint32_t*>(target->data[0])};
+    Image image{size.width, size.height, std::move(state_->image.pixels)};
     const auto width = static_cast<std::size_t>(size.width);
     image.pixels.resize(width * static_cast<std::size_t>(size.height));
     for (int y = 0; y < size.height; ++y)
         std::memcpy(image.pixels.data() + static_cast<std::size_t>(y) * width,
                     target->data[0] + static_cast<std::ptrdiff_t>(y) * target->linesize[0], width * 4);
-    return rotated(std::move(image), stream.rotation);
+    state_->image = rotated(std::move(image), stream.rotation);
+    return View{state_->image.width, state_->image.height, state_->image.pixels.data()};
 }
 
 } // namespace librestory

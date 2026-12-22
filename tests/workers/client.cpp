@@ -48,6 +48,8 @@ int main(int argc, char** argv) {
         CHECK(source->video->start == local->video->start && source->video->end == local->video->end);
         CHECK(source->audio->end == local->audio->end && source->audio->stream == local->audio->stream);
         auto remote = std::move(RemoteVideo::open(media, video, 0)).value();
+        CHECK(remote.read(2, 10, 10)); // the shared memory grows after this
+        CHECK(remote.read(2, 0, 10).error() == Error::InvalidArgument && remote.read(2, 9000, 9000).error() == Error::LimitReached);
         for (const std::size_t i : {0u, 59u, 20u, 21u, 47u, 48u}) {
             const auto index = remote.indexAt(Rational(static_cast<std::int64_t>(i) * 1001 + 500, 30000));
             CHECK(index && *index == i);
