@@ -7,10 +7,12 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QWheelEvent>
+#include <cmath>
+#include <mutex>
 #include <source_location>
 
+#include "apps/desktop/player.hpp"
 #include "apps/desktop/preview.hpp"
-#include "apps/desktop/timeline.hpp"
 #include "platform/windows/files.hpp"
 #include "tests/check.hpp"
 #include "tests/media/fixture.hpp"
@@ -28,6 +30,37 @@ public:
     }
 };
 
+// A sound device whose clock the test moves.
+struct Speaker {
+    std::mutex mutex;
+    std::vector<std::int16_t> heard; // everything queued since the device was opened
+    std::atomic<std::int64_t> played{0};
+    std::atomic<int> opened{0};
+    std::atomic<bool> running{false};
+};
+
+class FakeOutput : public SoundOutput {
+public:
+    explicit FakeOutput(Speaker& speaker) : speaker_(speaker) {
+        const std::lock_guard lock(speaker_.mutex);
+        speaker_.heard.clear();
+        speaker_.played = 0;
+        ++speaker_.opened;
+    }
+    ~FakeOutput() override { speaker_.running = false; }
+    bool write(const std::int16_t* stereo, int count) override {
+        const std::lock_guard lock(speaker_.mutex);
+        if (static_cast<std::int64_t>(speaker_.heard.size() / 2) - speaker_.played > 8192) return false;
+        speaker_.heard.insert(speaker_.heard.end(), stereo, stereo + count * 2);
+        return true;
+    }
+    void start() override { speaker_.running = true; }
+    std::int64_t played() override { return speaker_.played; }
+
+private:
+    Speaker& speaker_;
+};
+
 const std::vector<Clip>& clips(const Editor& editor, std::size_t track) {
     static std::shared_ptr<const Sequence> keep;
     keep = editor.sequence();
@@ -41,6 +74,7 @@ int main(int argc, char** argv) {
     QGuiApplication::setFont(QFont(QStringLiteral("Segoe UI"), 9));
     qmlRegisterType<Timeline>("LibreStory", 1, 0, "Timeline");
     qmlRegisterType<Preview>("LibreStory", 1, 0, "Preview");
+    qmlRegisterType<Player>("LibreStory", 1, 0, "Player");
     qmlRegisterUncreatableType<Editor>("LibreStory", 1, 0, "Editor", QString());
     QTemporaryDir first, second, fourth, fifth; // outlive the editor, which locks its project
     const auto files = std::make_shared<FullDisk>();
@@ -264,6 +298,119 @@ int main(int argc, char** argv) {
     wait([&] { return preview->settled(); });
     CHECK(preview->message().contains(QStringLiteral("missing")) && goTo(95) == 5);
     save("window-missing.png");
+
+    // Playback. The test moves the clock of the sound device.
+    auto* player = window->findChild<Player*>();
+    CHECK(player && !player->playing());
+    CHECK(place.mkdir(QStringLiteral("play")));
+    AudioFixture noise;
+    for (std::int64_t i = 0; i < 2 * 144144; ++i) noise.samples.push_back(static_cast<float>(i * 7919 % 20011 - 10005) / 32768.f);
+    write(file("noise.wav"), noise); // as long as the picture
+    mux(file("play/both.mkv"), file("picture.mkv"), file("noise.wav"));
+    CHECK(place.mkdir(QStringLiteral("played")) && editor.createProject(url("played")));
+    CHECK(editor.importMedia({url("play/both.mkv")}));
+    wait([&] { return !editor.importing(); });
+    CHECK(clips(editor, 0)[0].frames == (Range{0, 90}) && clips(editor, 1)[0].frames == (Range{0, 90}));
+    Speaker speaker;
+    const auto fake = [&](int rate) {
+        CHECK(rate == 48000);
+        return std::make_unique<FakeOutput>(speaker);
+    };
+    Player::setOutputs(fake, std::chrono::minutes{5}); // the clock often stands still here
+    // What was queued is the sound of the file from this sample on.
+    const auto heard = [&](std::int64_t sample, std::int64_t count) {
+        wait([&] {
+            const std::lock_guard lock(speaker.mutex);
+            return static_cast<std::int64_t>(speaker.heard.size() / 2) >= count;
+        });
+        const std::lock_guard lock(speaker.mutex);
+        for (std::int64_t i = 0; i < count * 2; ++i)
+            CHECK(speaker.heard[static_cast<std::size_t>(i)] == std::lrint(noise.samples[static_cast<std::size_t>(sample * 2 + i)] * 32768.f));
+    };
+    const auto starts = [&](int times) { wait([&] { return speaker.opened == times && speaker.running; }); };
+    timeline->goTo(10);
+    QTest::keyClick(window, Qt::Key_Space);
+    CHECK(player->playing());
+    starts(1);
+    heard(16016, 8192);
+    CHECK(timeline->playhead() == 10); // nothing was played yet
+    const auto start10 = 16016;
+    for (const int frame : {11, 12, 13, 20, 47, 48, 49}) {
+        const auto due = *sampleBoundary(frame, editor.sequence()->rate, 48000) - start10;
+        speaker.played = due - 1;
+        QTest::qWait(60);
+        CHECK(timeline->playhead() == frame - 1);
+        speaker.played = due;
+        wait([&] { return timeline->playhead() == frame; });
+        CHECK(onScreen() == frame);
+    }
+    heard(16016, speaker.played + 4096);
+    CHECK(speaker.opened == 1 && player->message().isEmpty() && editor.save() && player->playing());
+
+    // A click and an edit continue from the new place. Space pauses there.
+    QTest::mouseClick(window, Qt::LeftButton, {}, at(30, 0));
+    starts(2);
+    heard(48048, 4096);
+    CHECK(editor.apply(SplitClip{clips(editor, 1)[0].id, 60}));
+    starts(3);
+    heard(48048, 8192);
+    speaker.played = 1602;
+    wait([&] { return timeline->playhead() == 31; });
+    QTest::keyClick(window, Qt::Key_Space);
+    CHECK(!player->playing() && !speaker.running);
+    speaker.played = 9999;
+    QTest::qWait(30);
+    CHECK(timeline->playhead() == 31 && onScreen() == 31);
+
+    // It stops after the last frame, and then starts over.
+    timeline->goTo(88);
+    player->play();
+    starts(4);
+    speaker.played = 3203;
+    wait([&] { return !player->playing(); });
+    CHECK(timeline->playhead() == 90 && !speaker.running);
+    player->play();
+    starts(5);
+    heard(0, 8192);
+    CHECK(timeline->playhead() == 0);
+
+    // The device stops counting: the system clock takes over, and says so.
+    speaker.played = 1700;
+    wait([&] { return timeline->playhead() == 1; });
+    player->pause();
+    Player::setOutputs(fake, std::chrono::milliseconds{300});
+    player->play();
+    starts(6);
+    wait([&] { return timeline->playhead() > 10; });
+    CHECK(player->message().contains(QStringLiteral("No sound device")));
+    // Opening another project stops and releases the files.
+    CHECK(editor.openProject(folder) && !player->playing() && player->message().isEmpty());
+    wait([&] { return QFile::rename(place.filePath(QStringLiteral("play/both.mkv")), place.filePath(QStringLiteral("play/gone.mkv"))); });
+    CHECK(editor.openProject(url("played")));
+    player->play();
+    starts(7);
+    wait([&] { return player->message().contains(QStringLiteral("both.mkv")); });
+    player->pause();
+    CHECK(QFile::rename(place.filePath(QStringLiteral("play/gone.mkv")), place.filePath(QStringLiteral("play/both.mkv"))));
+
+    // In real time without a device: every picture is shown, in order.
+    CHECK(editor.openProject(folder) && editor.openProject(url("played")));
+    Player::setOutputs([](int) { return nullptr; });
+    CHECK(goTo(0) == 0);
+    std::vector<qint64> order;
+    int blank = 0;
+    const auto listening = QObject::connect(preview, &Preview::shown, [&] {
+        if (order.empty() || order.back() != preview->shownFrame()) order.push_back(preview->shownFrame());
+        blank += preview->shownFrame() < 90 && !preview->message().isEmpty();
+    });
+    QElapsedTimer elapsed;
+    elapsed.start();
+    player->play();
+    wait([&] { return !player->playing(); });
+    std::printf("Real time: %zu of 90 frames shown in %lld ms\n", order.size() - 1, elapsed.elapsed());
+    QObject::disconnect(listening);
+    CHECK(std::is_sorted(order.begin(), order.end()) && blank == 0 && elapsed.elapsed() >= 3000 && player->interruptions() == 0);
+    save("window-played.png");
 
     // 10,000 clips: the whole edit in view, then one screen of it.
     Session large = *Session::create({25}, 48000);

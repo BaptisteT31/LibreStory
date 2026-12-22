@@ -2,8 +2,9 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 
+#include "apps/desktop/player.hpp"
 #include "apps/desktop/preview.hpp"
-#include "apps/desktop/timeline.hpp"
+#include "platform/windows/sound_output.hpp"
 #include "platform/windows/files.hpp"
 
 int main(int argc, char** argv) {
@@ -12,8 +13,10 @@ int main(int argc, char** argv) {
     QGuiApplication::setApplicationName(QStringLiteral("LibreStory"));
     qmlRegisterType<Timeline>("LibreStory", 1, 0, "Timeline");
     qmlRegisterType<Preview>("LibreStory", 1, 0, "Preview");
+    qmlRegisterType<Player>("LibreStory", 1, 0, "Player");
     qmlRegisterUncreatableType<Editor>("LibreStory", 1, 0, "Editor", QStringLiteral("Created by the application"));
 
+    const PlaybackPriority priority; // this thread moves the picture
     Editor editor(std::make_shared<WindowsFiles>());
     if (app.arguments().size() > 1) editor.openProject(QUrl::fromLocalFile(app.arguments().at(1)));
     QQmlApplicationEngine engine;

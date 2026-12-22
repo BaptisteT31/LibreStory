@@ -21,7 +21,8 @@ ApplicationWindow {
 
     required property Editor editor
 
-    component Tool: Button { implicitWidth: contentItem.implicitWidth + 28 }
+    // Space plays, so it must not press the button that was clicked last.
+    component Tool: Button { implicitWidth: contentItem.implicitWidth + 28; focusPolicy: Qt.NoFocus }
 
     Shortcut { sequences: [StandardKey.Undo]; onActivated: window.editor.undo() }
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; onActivated: window.editor.redo() }
@@ -29,6 +30,14 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.Open]; onActivated: openFolder.open() }
 
     Shortcut { sequence: "Ctrl+I"; enabled: importFiles.allowed; onActivated: importFiles.open() }
+
+    Shortcut { sequence: "Space"; enabled: window.editor.open; onActivated: player.toggle() }
+
+    Player {
+        id: player
+        editor: window.editor
+        timeline: timeline
+    }
 
     Connections {
         target: window.editor
@@ -79,6 +88,12 @@ ApplicationWindow {
                 enabled: window.editor.open && !window.editor.readOnly
                 onClicked: timeline.splitAtPlayhead()
             }
+            ToolSeparator {}
+            Tool {
+                text: player.playing ? qsTr("Pause") : qsTr("Play")
+                enabled: window.editor.open
+                onClicked: player.toggle()
+            }
             Item { Layout.fillWidth: true }
             Label {
                 visible: window.editor.open
@@ -97,6 +112,7 @@ ApplicationWindow {
             anchors.fill: parent
             editor: window.editor
             frame: timeline.playhead
+            playing: player.playing
             Accessible.role: Accessible.Graphic
             Accessible.name: qsTr("Picture at the playhead")
         }
@@ -180,7 +196,7 @@ ApplicationWindow {
         anchors.centerIn: parent
         visible: !window.editor.open
         horizontalAlignment: Text.AlignHCenter
-        text: qsTr("Create or open a project, then import media or drop files here.\nPlayback does not exist yet.")
+        text: qsTr("Create or open a project, then import media or drop files here.")
         color: "#aebacd"
     }
 
@@ -193,7 +209,7 @@ ApplicationWindow {
 
     footer: Label {
         padding: 8
-        text: window.editor.message || (window.editor.open ? (window.editor.saved ? qsTr("All changes saved") : qsTr("Changes not saved")) : " ")
+        text: (player.playing && player.message) || window.editor.message || (window.editor.open ? (window.editor.saved ? qsTr("All changes saved") : qsTr("Changes not saved")) : " ")
         color: "#aebacd"
         background: Rectangle { color: "#1b2027" }
         Accessible.role: Accessible.StatusBar

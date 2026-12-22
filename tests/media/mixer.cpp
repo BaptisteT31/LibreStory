@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <numbers>
+#include <random>
+
+#include "core/edit/session.hpp"
+#include "engine/audio/mixer.hpp"
+#include "tests/check.hpp"
+#include "tests/media/fixture.hpp"
+
+using namespace librestory;
+namespace fs = std::filesystem;
+
+namespace {
+
+constexpr int length = 96000;
+
+double tone(double seconds, double hz) { return .5 * std::sin(2 * std::numbers::pi * hz * seconds); }
+
+struct Edit {
+    Session session;
+    TrackId track;
+    AssetId asset;
+    bool apply(const Command& command) { return static_cast<bool>(session.apply(session.revision(), command)); }
+    bool apply(const InsertClip& clip) { return apply(Command{std::vector{clip}}); }
+};
+
+Edit edit(Rational rate, int hz, Rational end = Rational{2}) {
+    Session session = *Session::create({rate}, hz);
+    const TrackId track = session.addTrack(TrackKind::Audio);
+    const AssetId asset = *session.addAsset({Rational{0}, end});
+    return {std::move(session), track, asset};
+}
+
+Mixer mixer(const Edit& edit, const fs::path& file) {
+    Mixer made;
+    made.load(edit.session.snapshot(), {{edit.asset, file}});
+    return made;
+}
+
+} // namespace
+
+int main() {
+    const fs::path folder = fs::temp_directory_path() / "librestory-mixer-test";
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    const fs::path file = folder / "noise.wav", sine = folder / "sine.wav";
+    // Unrelated neighbors, so an offset of one sample cannot pass.
+    std::mt19937 random(5);
+    AudioFixture noise;
+    noise.samples.resize(length * 2);
+    for (auto& value : noise.samples) value = static_cast<float>(static_cast<int>(random() % 30000) - 15000) / 32768.f;
+    write(file, noise);
+    AudioFixture wave;
+    wave.codec = "pcm_f32le";
+    for (int i = 0; i < length; ++i) {
+        wave.samples.push_back(static_cast<float>(tone(i / 48000., 1000)));
+        wave.samples.push_back(static_cast<float>(tone(i / 48000., 5000)));
+    }
+    write(sine, wave);
+    const auto source = [&](std::int64_t sample, int channel) {
+        return sample < 0 || sample >= length ? 0.f : noise.samples[static_cast<std::size_t>(sample * 2 + channel)];
+    };
+
+    { // Same rate: exact copies, also reversed, with silence around.
+        Edit e = edit(Rational{25}, 48000);
+        CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {5, 30}, Rational{1, 5}, Rational{1}, false}}));
+        CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {30, 40}, Rational{1, 2}, Rational{1}, true}}));
+        Mixer m = mixer(e, file);
+        const auto check = [&](std::int64_t first, int count) {
+            const auto got = m.read(first, count);
+            CHECK(got && got->size() == static_cast<std::size_t>(count) * 2);
+            for (int i = 0; i < count * 2; ++i) {
+                const std::int64_t n = first + i / 2;
+                float want = 0;
+                if (n >= 5 * 1920 && n < 30 * 1920) want = source(n - 5 * 1920 + 9600, i % 2);
+                else if (n >= 30 * 1920 && n < 40 * 1920) want = source(24000 + 40 * 1920 - 1 - n, i % 2);
+                CHECK((*got)[static_cast<std::size_t>(i)] == want);
+            }
+        };
+        check(0, 90000);
+        for (std::int64_t at = 0; at < 90000; at += 1024) check(at, 1024);
+        for (int i = 0; i < 100; ++i) check(random() % 80000, static_cast<int>(1 + random() % 5000));
+        CHECK(m.failed().empty());
+    }
+
+    { // A cut inside a shot changes nothing, at a rate whose frames are not whole samples.
+        Edit whole = edit(Rational{30000, 1001}, 48000), cut = edit(Rational{30000, 1001}, 48000);
+        for (Edit* e : {&whole, &cut})
+            CHECK(e->apply(InsertClip{e->track, {{}, {}, e->asset, {0, 50}, Rational{0}, Rational{1}, false}}));
+        const ClipId clip = cut.session.snapshot()->tracks[0]->clips[0].id;
+        CHECK(cut.apply(SplitClip{clip, 7}));
+        CHECK(cut.session.snapshot()->tracks[0]->clips.size() == 2);
+        CHECK(*mixer(whole, file).read(0, 60000) == *mixer(cut, file).read(0, 60000));
+    }
+
+    // Other rates and speeds: a tone stays a tone at the right frequency and time.
+    struct Case {
+        int hz;
+        Rational speed;
+        bool reversed;
+    };
+    for (const auto& [hz, speed, reversed] : {Case{44100, Rational{1}, false}, Case{96000, Rational{1}, false},
+                                              Case{48000, Rational{3, 2}, false}, Case{44100, Rational{1, 3}, true}}) {
+        Edit e = edit(Rational{25}, hz);
+        CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {0, 25}, Rational{1, 10}, speed, reversed}}));
+        Mixer m = mixer(e, sine);
+        const auto all = m.read(0, hz);
+        CHECK(all);
+        const double pace = static_cast<double>(speed.num()) / static_cast<double>(speed.den());
+        double worst = 0;
+        for (int n = 0; n < hz; ++n)
+            for (int c = 0; c < 2; ++c) {
+                const double into = static_cast<double>(reversed ? hz - 1 - n : n) / hz * pace;
+                worst = std::max(worst, std::abs(static_cast<double>((*all)[static_cast<std::size_t>(n * 2 + c)]) -
+                                                 tone(.1 + into, c ? 5000 : 1000)));
+            }
+        std::printf("%d Hz, speed %.2f: largest error %.1f dB\n", hz, pace, 20 * std::log10(worst / .5));
+        CHECK(worst < .5e-4);
+        // The way requests are cut leaves no trace.
+        std::vector<float> pieces;
+        for (int at = 0; at < hz; at += 777) {
+            const auto piece = m.read(at, std::min(777, hz - at));
+            CHECK(piece);
+            pieces.insert(pieces.end(), piece->begin(), piece->end());
+        }
+        CHECK(pieces == *all);
+    }
+
+    { // Faster than the output can carry: removed, not folded back as another tone.
+        Edit e = edit(Rational{25}, 48000);
+        CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {0, 4}, Rational{0}, Rational{10}, false}}));
+        const auto got = mixer(e, sine).read(2000, 3000);
+        CHECK(got);
+        for (std::size_t i = 0; i < got->size(); i += 2)
+            CHECK(std::abs((*got)[i] - static_cast<float>(tone(static_cast<double>(2000 + i / 2) / 4800., 1000))) < 1e-3f &&
+                  std::abs((*got)[i + 1]) < 1e-3f);
+    }
+
+    { // Two tracks add up. A missing file is silent and named.
+        Edit e = edit(Rational{25}, 48000);
+        const TrackId other = e.session.addTrack(TrackKind::Audio);
+        const AssetId lost = *e.session.addAsset({Rational{0}, Rational{2}});
+        CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {0, 25}, Rational{0}, Rational{1}, false}}));
+        CHECK(e.apply(InsertClip{other, {{}, {}, e.asset, {0, 25}, Rational{1}, Rational{1}, false}}));
+        CHECK(e.apply(InsertClip{other, {{}, {}, lost, {25, 50}, Rational{0}, Rational{1}, false}}));
+        Mixer m;
+        CHECK(m.read(0, 10).error() == Error::InvalidArgument);
+        m.load(e.session.snapshot(), {{e.asset, file}, {lost, folder / "none.wav"}});
+        m.prepare(0);
+        CHECK(m.failed() == std::set<fs::path>{folder / "none.wav"});
+        const auto got = m.read(40000, 20000);
+        CHECK(got);
+        for (int i = 0; i < 40000; ++i) {
+            const std::int64_t n = 40000 + i / 2;
+            CHECK((*got)[static_cast<std::size_t>(i)] == (n < 48000 ? source(n, i % 2) + source(n + 48000, i % 2) : 0.f));
+        }
+        CHECK(m.read(-1, 10).error() == Error::InvalidArgument);
+        std::stop_source stop;
+        stop.request_stop();
+        CHECK(m.read(0, 10, stop.get_token()).error() == Error::Cancelled);
+        CHECK((*m.read(0, 1))[0] == source(0, 0) + source(48000, 0)); // the cancelled read left no silence behind
+    }
+    fs::remove_all(folder);
+}

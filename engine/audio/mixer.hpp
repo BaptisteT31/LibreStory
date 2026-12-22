@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <list>
+#include <map>
+#include <set>
+#include <tuple>
+
+#include "core/plan/plan.hpp"
+#include "engine/media/media.hpp"
+
+namespace librestory {
+
+// Mixes the sound clips of a sequence to stereo at its sample rate. A sample
+// depends only on its position, never on how the requests were cut, so playback
+// and export give the same sound. One mixer serves one thread at a time.
+// ponytail: speed changes the pitch, and cuts have no short fade.
+class Mixer {
+public:
+    using Paths = std::map<AssetId, std::filesystem::path>; // no entry or an empty path is silent
+
+    // Readers of files that are still used stay open.
+    void load(std::shared_ptr<const Sequence>, Paths);
+    // Opens what plays first from a sample on, because opening a long file can
+    // take longer than the queued sound lasts.
+    void prepare(std::int64_t first, std::stop_token = {});
+    // Interleaved, full scale is 1, not clipped. Starts at sample 0 of the sequence.
+    Result<std::vector<float>> read(std::int64_t first, int count, std::stop_token = {});
+    // Files that could not be opened or read. Their clips are silent.
+    const std::set<std::filesystem::path>& failed() const { return failed_; }
+
+private:
+    static constexpr std::size_t openSources = 16;
+    struct Source {
+        TrackId track; // clips of one file on two tracks would fight over one reader
+        std::filesystem::path file;
+        int stream;
+        AudioReader reader;
+        std::int64_t first = 0;     // of the kept samples
+        std::vector<float> samples; // stereo, the end of the previous request
+    };
+    Source* open(TrackId, const Asset&, const std::filesystem::path&, std::stop_token);
+    const float* window(Source&, std::int64_t first, std::int64_t last, std::stop_token);
+    void mix(const Layer&, Range samples, std::int64_t first, std::vector<float>& out, std::stop_token);
+
+    std::shared_ptr<const Sequence> sequence_;
+    Paths paths_;
+    std::set<std::filesystem::path> failed_;
+    std::list<Source> sources_; // most recent first
+};
+
+} // namespace librestory
