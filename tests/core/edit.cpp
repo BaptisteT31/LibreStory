@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "core/edit/session.hpp"
+
+#include <limits>
+
+#include "tests/check.hpp"
+
+using namespace librestory;
+
+namespace {
+
+struct Fixture {
+    Session session = *Session::create({30000, 1001}, 48000);
+    AssetId asset = *session.addAsset({Rational{-1}, Rational{100}});
+    TrackId video = session.addTrack(TrackKind::Video);
+    TrackId audio = session.addTrack(TrackKind::Audio);
+
+    Result<ChangeSet> apply(const Command& command) { return session.apply(session.revision(), command); }
+
+    // A linked picture and sound pair. Returns the picture.
+    ClipId pair(Range frames, Rational in, bool reversed = false) {
+        const LinkId link = session.newLink();
+        const Clip clip{{}, link, asset, frames, in, Rational{1}, reversed};
+        const auto result = apply(std::vector<InsertClip>{{video, clip}, {audio, clip}});
+        CHECK(result);
+        return result->clips[0].after->id;
+    }
+    std::vector<Clip> clips(std::size_t track) const { return session.snapshot()->tracks[track]->clips; }
+};
+
+template <class C>
+void rejected(Fixture& f, const C& command, Error error) {
+    const auto before = f.session.snapshot();
+    const auto revision = f.session.revision();
+    const auto result = f.apply(command);
+    CHECK(!result && result.error() == error);
+    CHECK(f.session.snapshot() == before && f.session.revision() == revision);
+}
+
+void splitMakesIndependentHalves(bool reversed) {
+    Fixture f;
+    const ClipId id = f.pair({10, 110}, Rational{2}, reversed);
+    const auto original = f.session.snapshot();
+    CHECK(f.apply(SplitClip{id, 40}));
+    const auto halves = f.clips(0);
+    CHECK(halves.size() == 2 && f.clips(1).size() == 2);
+    CHECK((halves[0].frames == Range{10, 40}) && (halves[1].frames == Range{40, 110}));
+    CHECK(halves[0].link != halves[1].link && halves[1].link == f.clips(1)[1].link);
+    // The halves cover the original source without a gap or an overlap.
+    const auto& low = reversed ? halves[1] : halves[0];
+    const auto& high = reversed ? halves[0] : halves[1];
+    CHECK(low.sourceIn == Rational{2});
+    CHECK(low.sourceIn + sourceSpan(*original, low, low.frames.end - low.frames.start) == high.sourceIn);
+    // Deleting one half leaves the other pair in place.
+    CHECK(f.apply(RemoveClip{halves[1].id}));
+    CHECK(f.clips(0).size() == 1 && f.clips(1).size() == 1 && f.clips(1)[0].frames.end == 40);
+    CHECK(f.session.undo(f.session.revision()) && f.session.undo(f.session.revision()));
+    CHECK(equal(*f.session.snapshot(), *original) && digest(*f.session.snapshot()) == digest(*original));
+    // Trimming the tail back over the split gives the original clip.
+    CHECK(f.session.redo(f.session.revision()) && f.session.redo(f.session.revision()));
+    CHECK(f.apply(TrimTail{id, 70}));
+    CHECK(f.clips(0)[0] == original->tracks[0]->clips[0]);
+}
+
+void rejectionsChangeNothing() {
+    Fixture f;
+    const ClipId a = f.pair({0, 50}, Rational{0});
+    const ClipId b = f.pair({50, 100}, Rational{10});
+    rejected(f, MoveClip{a, 1}, Error::Overlap);
+    rejected(f, MoveClip{a, -1}, Error::BeforeStart);
+    rejected(f, TrimHead{a, 50}, Error::EmptyClip);
+    rejected(f, SplitClip{a, 50}, Error::NoEditPoint);
+    rejected(f, RollTail{b, 1}, Error::NoEditPoint);
+    rejected(f, SlipClip{a, Rational{-2}}, Error::OutsideSource);
+    rejected(f, SlipClip{a, Rational{99}}, Error::OutsideSource);
+    rejected(f, RemoveClip{{999}}, Error::UnknownClip);
+    rejected(f, MoveClip{b, std::numeric_limits<std::int64_t>::max()}, Error::Overflow);
+    rejected(f, SlipClip{a, Rational(1, std::numeric_limits<std::int64_t>::max())}, Error::Overflow);
+    rejected(f, std::vector<InsertClip>{}, Error::InvalidArgument);
+    const Clip good{{}, {}, f.asset, {200, 210}, Rational{0}, Rational{1}, false};
+    Clip bad = good;
+    bad.asset = {999};
+    rejected(f, std::vector<InsertClip>{{f.video, good}, {f.audio, bad}}, Error::UnknownAsset);
+    rejected(f, std::vector<InsertClip>{{f.video, good}, {{999}, good}}, Error::UnknownTrack);
+    bad = good;
+    bad.speed = Rational{0};
+    rejected(f, std::vector<InsertClip>{{f.video, bad}}, Error::InvalidArgument);
+    bad = good;
+    bad.link = {999};
+    rejected(f, std::vector<InsertClip>{{f.video, bad}}, Error::InvalidArgument);
+
+    // A lock on the sound track protects the whole linked pair.
+    CHECK(f.session.setLocked(f.audio, true));
+    rejected(f, MoveClip{b, 5}, Error::LockedTrack);
+    CHECK(f.session.undo(f.session.revision()).error() == Error::LockedTrack);
+    CHECK(f.session.setLocked(f.audio, false));
+
+    const auto stale = f.session.revision();
+    CHECK(f.apply(MoveClip{b, 5}));
+    CHECK(f.session.apply(stale, MoveClip{b, 5}).error() == Error::StaleRevision);
+    CHECK(f.session.undo(stale).error() == Error::StaleRevision);
+    CHECK(f.session.redo(f.session.revision()).error() == Error::NothingToRedo);
+}
+
+void rollKeepsBothSidesLinked() {
+    Fixture f;
+    const ClipId a = f.pair({0, 50}, Rational{0});
+    f.pair({50, 100}, Rational{10});
+    const auto result = f.apply(RollTail{a, 5});
+    CHECK(result && result->clips.size() == 4 && result->dirty == std::vector<Range>({{0, 100}}));
+    for (const std::size_t track : {0u, 1u}) {
+        CHECK(f.clips(track)[0].frames.end == 55 && f.clips(track)[1].frames.start == 55);
+        CHECK(f.clips(track)[1].sourceIn == Rational{10} + Rational(5 * 1001, 30000));
+    }
+    // The next clip is linked to sound that does not follow this one.
+    const Clip alone{{}, {}, f.asset, {100, 120}, Rational{0}, Rational{1}, false};
+    const auto single = f.apply(std::vector<InsertClip>{{f.video, alone}});
+    CHECK(single);
+    const LinkId link = f.session.newLink();
+    Clip picture{{}, link, f.asset, {120, 140}, Rational{5}, Rational{1}, false};
+    Clip sound = picture;
+    sound.frames = {130, 150};
+    CHECK(f.apply(std::vector<InsertClip>{{f.video, picture}, {f.audio, sound}}));
+    rejected(f, RollTail{single->clips[0].after->id, 2}, Error::BrokenLink);
+}
+
+void hundredEditsUndoExactly() {
+    Fixture f;
+    for (std::int64_t i = 0; i < 20; ++i) f.pair({i * 50, i * 50 + 40}, Rational{i}, i % 3 == 0);
+    const auto start = f.session.snapshot();
+    std::vector<std::uint64_t> digests;
+    for (std::size_t i = 0; i < 100; ++i) {
+        digests.push_back(digest(*f.session.snapshot()));
+        const auto clips = f.clips(0);
+        const Clip& clip = clips[(i * 7) % clips.size()];
+        Command command = MoveClip{clip.id, i % 2 ? 1 : -1};
+        if (i % 4 == 1) command = SplitClip{clip.id, clip.frames.start + 1 + std::int64_t(i % 3)};
+        if (i % 4 == 2) command = SlipClip{clip.id, Rational(1, 7)};
+        if (i % 4 == 3) command = TrimTail{clip.id, -1};
+        if (!f.apply(command)) CHECK(f.apply(SlipClip{clip.id, Rational(1, 1000)}));
+    }
+    const auto end = f.session.snapshot();
+    for (std::size_t i = 100; i-- > 0;) {
+        CHECK(f.session.undo(f.session.revision()));
+        CHECK(digest(*f.session.snapshot()) == digests[i]);
+    }
+    CHECK(equal(*f.session.snapshot(), *start));
+    for (int i = 0; i < 100; ++i) CHECK(f.session.redo(f.session.revision()));
+    CHECK(equal(*f.session.snapshot(), *end) && digest(*f.session.snapshot()) == digest(*end));
+}
+
+void historyIsBounded() {
+    Session session = *Session::create({25}, 48000, 3);
+    const AssetId asset = *session.addAsset({Rational{0}, Rational{100}});
+    const TrackId track = session.addTrack(TrackKind::Video);
+    CHECK(session.apply(session.revision(), std::vector<InsertClip>{{track, {{}, {}, asset, {0, 10}, {}, Rational{1}, false}}}));
+    const ClipId id = session.snapshot()->tracks[0]->clips[0].id;
+    for (int i = 0; i < 5; ++i) CHECK(session.apply(session.revision(), MoveClip{id, 1}));
+    for (int i = 0; i < 3; ++i) CHECK(session.undo(session.revision()));
+    CHECK(session.undo(session.revision()).error() == Error::NothingToUndo);
+    CHECK(session.snapshot()->tracks[0]->clips[0].frames.start == 2);
+}
+
+} // namespace
+
+int main() {
+    splitMakesIndependentHalves(false);
+    splitMakesIndependentHalves(true);
+    rejectionsChangeNothing();
+    rollKeepsBothSidesLinked();
+    hundredEditsUndoExactly();
+    historyIsBounded();
+    CHECK(Session::create({0}, 48000).error() == Error::InvalidArgument);
+    // A fixed value guards the digest against accidental format changes.
+    CHECK(digest(*Session::create({25}, 48000)->snapshot()) == 0x65b9e2b1ae1c8954);
+}

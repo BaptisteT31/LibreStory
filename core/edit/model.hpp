@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <vector>
+
+#include "core/time/time.hpp"
+
+namespace librestory {
+
+// Identities are never reused within a session. Zero means none.
+template <class Tag>
+struct Id {
+    std::uint64_t value = 0;
+    explicit operator bool() const { return value != 0; }
+    friend auto operator<=>(const Id&, const Id&) = default;
+};
+using AssetId = Id<struct AssetTag>;
+using TrackId = Id<struct TrackTag>;
+using ClipId = Id<struct ClipTag>;
+using LinkId = Id<struct LinkTag>;
+
+// Available source material in seconds, half-open. The origin may be negative.
+struct Asset {
+    Rational start;
+    Rational end;
+    friend bool operator==(const Asset&, const Asset&) = default;
+};
+
+struct Clip {
+    ClipId id;
+    LinkId link;
+    AssetId asset;
+    Range frames;      // position in the sequence
+    Rational sourceIn; // lowest source time used, also for a reversed clip
+    Rational speed{1}; // source seconds per sequence second, always positive
+    bool reversed = false;
+    friend bool operator==(const Clip&, const Clip&) = default;
+};
+
+enum class TrackKind { Video, Audio };
+
+struct Track {
+    TrackId id;
+    TrackKind kind = TrackKind::Video;
+    bool locked = false;
+    std::vector<Clip> clips; // sorted, never overlapping
+    friend bool operator==(const Track&, const Track&) = default;
+};
+
+// One immutable revision. Unchanged tracks are shared between revisions.
+struct Sequence {
+    Rational rate{25};
+    std::int32_t sampleRate = 48000;
+    std::map<AssetId, Asset> assets;
+    std::vector<std::shared_ptr<const Track>> tracks; // bottom to top
+};
+
+// Source time covered by a number of frames at the speed of a clip.
+Rational sourceSpan(const Sequence&, const Clip&, std::int64_t frames);
+bool equal(const Sequence&, const Sequence&);
+// Stable across runs and platforms. Covers everything that defines the edit.
+std::uint64_t digest(const Sequence&);
+
+} // namespace librestory

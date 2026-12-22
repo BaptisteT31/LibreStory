@@ -1,0 +1,371 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "core/edit/session.hpp"
+
+#include <algorithm>
+#include <stdexcept>
+
+namespace librestory {
+namespace {
+
+// Thrown inside the core only. Session::apply converts it to a Result.
+struct Rejected { Error error; };
+
+struct Member {
+    TrackId track;
+    const Clip* clip;
+};
+
+// ponytail: linear lookup, about 10 us for 10,000 clips. Add an index when profiles ask for it.
+std::vector<Member> group(const Sequence& sequence, ClipId id) {
+    std::vector<Member> members;
+    for (const auto& track : sequence.tracks)
+        for (const auto& clip : track->clips)
+            if (clip.id == id) members.push_back({track->id, &clip});
+    if (members.empty()) throw Rejected{Error::UnknownClip};
+    const LinkId link = members.front().clip->link;
+    if (!link) return members;
+    members.clear();
+    for (const auto& track : sequence.tracks)
+        for (const auto& clip : track->clips)
+            if (clip.link == link) members.push_back({track->id, &clip});
+    return members;
+}
+
+Clip trimmedHead(const Sequence& sequence, Clip clip, std::int64_t delta) {
+    if (!clip.reversed) clip.sourceIn = clip.sourceIn + sourceSpan(sequence, clip, delta);
+    clip.frames.start = checkedAdd(clip.frames.start, delta);
+    return clip;
+}
+
+Clip trimmedTail(const Sequence& sequence, Clip clip, std::int64_t delta) {
+    if (clip.reversed) clip.sourceIn = clip.sourceIn - sourceSpan(sequence, clip, delta);
+    clip.frames.end = checkedAdd(clip.frames.end, delta);
+    return clip;
+}
+
+struct Builder {
+    const Sequence& sequence;
+    std::uint64_t& nextId;
+    std::vector<ClipChange> changes;
+
+    void change(const Member& member, std::optional<Clip> after) {
+        changes.push_back({member.track, *member.clip, std::move(after)});
+    }
+
+    void operator()(const std::vector<InsertClip>& inserts) {
+        if (inserts.empty()) throw Rejected{Error::InvalidArgument};
+        for (auto [track, clip] : inserts) {
+            if (clip.link.value >= nextId) throw Rejected{Error::InvalidArgument};
+            clip.id = {nextId++};
+            changes.push_back({track, std::nullopt, clip});
+        }
+    }
+
+    void operator()(const RemoveClip& command) {
+        for (const auto& member : group(sequence, command.clip)) change(member, std::nullopt);
+    }
+
+    void operator()(const MoveClip& command) {
+        for (const auto& member : group(sequence, command.clip)) {
+            Clip clip = *member.clip;
+            clip.frames = {checkedAdd(clip.frames.start, command.delta),
+                           checkedAdd(clip.frames.end, command.delta)};
+            change(member, clip);
+        }
+    }
+
+    void operator()(const SplitClip& command) {
+        const auto members = group(sequence, command.clip);
+        const auto inside = [&](const Clip& clip) {
+            return command.at > clip.frames.start && command.at < clip.frames.end;
+        };
+        for (const auto& member : members)
+            if (member.clip->id == command.clip && !inside(*member.clip))
+                throw Rejected{Error::NoEditPoint};
+        // Each side becomes its own group, so either half can be edited alone.
+        const LinkId right = members.front().clip->link ? LinkId{nextId++} : LinkId{};
+        for (const auto& member : members) {
+            const Clip& clip = *member.clip;
+            if (inside(clip)) {
+                change(member, trimmedTail(sequence, clip, command.at - clip.frames.end));
+                Clip tail = trimmedHead(sequence, clip, command.at - clip.frames.start);
+                tail.id = {nextId++};
+                tail.link = right;
+                changes.push_back({member.track, std::nullopt, tail});
+            } else if (clip.frames.start >= command.at) {
+                Clip moved = clip;
+                moved.link = right;
+                change(member, moved);
+            }
+        }
+    }
+
+    void operator()(const TrimHead& command) {
+        for (const auto& member : group(sequence, command.clip))
+            change(member, trimmedHead(sequence, *member.clip, command.delta));
+    }
+
+    void operator()(const TrimTail& command) {
+        for (const auto& member : group(sequence, command.clip))
+            change(member, trimmedTail(sequence, *member.clip, command.delta));
+    }
+
+    void operator()(const RollTail& command) {
+        std::vector<ClipId> rolled;
+        std::vector<ClipId> required;
+        for (const auto& member : group(sequence, command.clip)) {
+            const auto& clips = track(member.track).clips;
+            const auto next = std::next(std::find(clips.begin(), clips.end(), *member.clip));
+            if (next == clips.end() || next->frames.start != member.clip->frames.end)
+                throw Rejected{Error::NoEditPoint};
+            if (next->link && next->link == member.clip->link) throw Rejected{Error::BrokenLink};
+            change(member, trimmedTail(sequence, *member.clip, command.delta));
+            change({member.track, &*next}, trimmedHead(sequence, *next, command.delta));
+            rolled.push_back(next->id);
+            for (const auto& linked : group(sequence, next->id)) required.push_back(linked.clip->id);
+        }
+        // Rolling only part of the following group would lose its synchronization.
+        for (const ClipId id : required)
+            if (std::find(rolled.begin(), rolled.end(), id) == rolled.end())
+                throw Rejected{Error::BrokenLink};
+    }
+
+    void operator()(const SlipClip& command) {
+        for (const auto& member : group(sequence, command.clip)) {
+            Clip clip = *member.clip;
+            clip.sourceIn = clip.sourceIn + command.delta;
+            change(member, clip);
+        }
+    }
+
+    const Track& track(TrackId id) const {
+        for (const auto& track : sequence.tracks)
+            if (track->id == id) return *track;
+        throw Rejected{Error::UnknownTrack};
+    }
+};
+
+void validate(const Sequence& sequence, const Clip& clip) {
+    if (clip.frames.start < 0) throw Rejected{Error::BeforeStart};
+    if (clip.frames.empty()) throw Rejected{Error::EmptyClip};
+    if (clip.speed <= Rational{0}) throw Rejected{Error::InvalidArgument};
+    const auto asset = sequence.assets.find(clip.asset);
+    if (asset == sequence.assets.end()) throw Rejected{Error::UnknownAsset};
+    const Rational end = clip.sourceIn + sourceSpan(sequence, clip, clip.frames.end - clip.frames.start);
+    if (clip.sourceIn < asset->second.start || end > asset->second.end)
+        throw Rejected{Error::OutsideSource};
+}
+
+std::vector<Range> dirtyRanges(const std::vector<ClipChange>& changes) {
+    std::vector<Range> ranges;
+    for (const auto& change : changes) {
+        if (change.before) ranges.push_back(change.before->frames);
+        if (change.after) ranges.push_back(change.after->frames);
+    }
+    std::sort(ranges.begin(), ranges.end(), [](const Range& a, const Range& b) { return a.start < b.start; });
+    std::vector<Range> merged;
+    for (const auto& range : ranges) {
+        if (!merged.empty() && range.start <= merged.back().end)
+            merged.back().end = std::max(merged.back().end, range.end);
+        else
+            merged.push_back(range);
+    }
+    return merged;
+}
+
+Sequence changed(const Sequence& base, const std::vector<ClipChange>& changes) {
+    Sequence next = base;
+    std::size_t placed = 0;
+    for (auto& shared : next.tracks) {
+        const TrackId id = shared->id;
+        if (std::none_of(changes.begin(), changes.end(), [&](const auto& c) { return c.track == id; }))
+            continue;
+        if (shared->locked) throw Rejected{Error::LockedTrack};
+        auto track = std::make_shared<Track>(*shared);
+        for (const auto& change : changes) {
+            if (change.track != id) continue;
+            ++placed;
+            if (change.before && !std::erase(track->clips, *change.before))
+                throw Rejected{Error::UnknownClip};
+        }
+        for (const auto& change : changes) {
+            if (change.track != id || !change.after) continue;
+            validate(base, *change.after);
+            track->clips.push_back(*change.after);
+        }
+        std::sort(track->clips.begin(), track->clips.end(),
+                  [](const Clip& a, const Clip& b) { return a.frames.start < b.frames.start; });
+        for (std::size_t i = 1; i < track->clips.size(); ++i)
+            if (track->clips[i].frames.start < track->clips[i - 1].frames.end)
+                throw Rejected{Error::Overlap};
+        shared = std::move(track);
+    }
+    if (placed != changes.size()) throw Rejected{Error::UnknownTrack};
+    return next;
+}
+
+std::vector<ClipChange> inverse(std::vector<ClipChange> changes) {
+    for (auto& change : changes) std::swap(change.before, change.after);
+    return changes;
+}
+
+class Hash {
+public:
+    void add(std::uint64_t value) {
+        for (int shift = 0; shift < 64; shift += 8) {
+            state_ ^= (value >> shift) & 0xff;
+            state_ *= 0x100000001b3;
+        }
+    }
+    void add(std::int64_t value) { add(static_cast<std::uint64_t>(value)); }
+    void add(const Rational& value) {
+        add(value.num());
+        add(value.den());
+    }
+    std::uint64_t value() const { return state_; }
+
+private:
+    std::uint64_t state_ = 0xcbf29ce484222325; // FNV-1a, for comparison and not for security
+};
+
+} // namespace
+
+Rational sourceSpan(const Sequence& sequence, const Clip& clip, std::int64_t frames) {
+    return Rational{frames} / sequence.rate * clip.speed;
+}
+
+bool equal(const Sequence& a, const Sequence& b) {
+    return a.rate == b.rate && a.sampleRate == b.sampleRate && a.assets == b.assets &&
+           std::equal(a.tracks.begin(), a.tracks.end(), b.tracks.begin(), b.tracks.end(),
+                      [](const auto& x, const auto& y) { return x == y || *x == *y; });
+}
+
+std::uint64_t digest(const Sequence& sequence) {
+    Hash hash;
+    hash.add(sequence.rate);
+    hash.add(std::int64_t{sequence.sampleRate});
+    hash.add(std::uint64_t{sequence.assets.size()});
+    for (const auto& [id, asset] : sequence.assets) {
+        hash.add(id.value);
+        hash.add(asset.start);
+        hash.add(asset.end);
+    }
+    hash.add(std::uint64_t{sequence.tracks.size()});
+    for (const auto& track : sequence.tracks) {
+        hash.add(track->id.value);
+        hash.add(std::uint64_t{track->kind == TrackKind::Audio});
+        hash.add(std::uint64_t{track->locked});
+        hash.add(std::uint64_t{track->clips.size()});
+        for (const auto& clip : track->clips) {
+            hash.add(clip.id.value);
+            hash.add(clip.link.value);
+            hash.add(clip.asset.value);
+            hash.add(clip.frames.start);
+            hash.add(clip.frames.end);
+            hash.add(clip.sourceIn);
+            hash.add(clip.speed);
+            hash.add(std::uint64_t{clip.reversed});
+        }
+    }
+    return hash.value();
+}
+
+Result<Session> Session::create(Rational rate, std::int32_t sampleRate, std::size_t maxHistory) {
+    if (rate <= Rational{0} || sampleRate <= 0) return Error::InvalidArgument;
+    Session session;
+    session.maxHistory_ = maxHistory;
+    session.current_ = std::make_shared<const Sequence>(Sequence{rate, sampleRate, {}, {}});
+    return session;
+}
+
+Result<AssetId> Session::addAsset(Asset asset) {
+    if (asset.end <= asset.start) return Error::InvalidArgument;
+    Sequence next = *current_;
+    const AssetId id{nextId_++};
+    next.assets.emplace(id, asset);
+    current_ = std::make_shared<const Sequence>(std::move(next));
+    ++revision_;
+    return id;
+}
+
+TrackId Session::addTrack(TrackKind kind) {
+    Sequence next = *current_;
+    const TrackId id{nextId_++};
+    next.tracks.push_back(std::make_shared<const Track>(Track{id, kind, false, {}}));
+    current_ = std::make_shared<const Sequence>(std::move(next));
+    ++revision_;
+    return id;
+}
+
+Result<std::uint64_t> Session::setLocked(TrackId id, bool locked) {
+    Sequence next = *current_;
+    for (auto& shared : next.tracks) {
+        if (shared->id != id) continue;
+        auto track = std::make_shared<Track>(*shared);
+        track->locked = locked;
+        shared = std::move(track);
+        current_ = std::make_shared<const Sequence>(std::move(next));
+        return ++revision_;
+    }
+    return Error::UnknownTrack;
+}
+
+Result<ChangeSet> Session::commit(Changes changes, std::uint64_t nextId) {
+    try {
+        auto next = std::make_shared<const Sequence>(changed(*current_, changes));
+        ChangeSet result{revision_ + 1, std::move(changes), {}};
+        result.dirty = dirtyRanges(result.clips);
+        current_ = std::move(next);
+        nextId_ = nextId;
+        ++revision_;
+        return result;
+    } catch (const Rejected& rejected) {
+        return rejected.error;
+    } catch (const std::overflow_error&) {
+        return Error::Overflow;
+    }
+}
+
+Result<ChangeSet> Session::apply(std::uint64_t base, const Command& command) {
+    if (base != revision_) return Error::StaleRevision;
+    std::uint64_t nextId = nextId_;
+    Builder builder{*current_, nextId, {}};
+    try {
+        std::visit(builder, command);
+    } catch (const Rejected& rejected) {
+        return rejected.error;
+    } catch (const std::overflow_error&) {
+        return Error::Overflow;
+    }
+    auto result = commit(std::move(builder.changes), nextId);
+    if (result) {
+        redo_.clear();
+        undo_.push_back(result->clips);
+        if (undo_.size() > maxHistory_) undo_.pop_front();
+    }
+    return result;
+}
+
+Result<ChangeSet> Session::undo(std::uint64_t base) {
+    if (base != revision_) return Error::StaleRevision;
+    if (undo_.empty()) return Error::NothingToUndo;
+    auto result = commit(inverse(undo_.back()), nextId_);
+    if (result) {
+        redo_.push_back(std::move(undo_.back()));
+        undo_.pop_back();
+    }
+    return result;
+}
+
+Result<ChangeSet> Session::redo(std::uint64_t base) {
+    if (base != revision_) return Error::StaleRevision;
+    if (redo_.empty()) return Error::NothingToRedo;
+    auto result = commit(redo_.back(), nextId_);
+    if (result) {
+        undo_.push_back(std::move(redo_.back()));
+        redo_.pop_back();
+    }
+    return result;
+}
+
+} // namespace librestory
