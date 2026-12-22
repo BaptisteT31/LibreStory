@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "engine/audio/mixer.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <stdexcept>
+
+namespace librestory {
+namespace {
+
+constexpr ReadLimits limits{.open = std::chrono::minutes{30}};
+
+// Windowed sinc: 24 zero crossings on each side, Kaiser window for about 90 dB.
+constexpr int lobes = 24;
+constexpr int steps = 1024; // table entries per zero crossing
+
+const std::vector<double>& kernel() {
+    static const auto table = [] {
+        std::vector<double> values(lobes * steps + 2); // the last one allows interpolation
+        constexpr double beta = 9;
+        for (int i = 0; i < lobes * steps; ++i) {
+            const double x = static_cast<double>(i) / steps, edge = x / lobes;
+            const double sinc = i % steps ? std::sin(std::numbers::pi * x) / (std::numbers::pi * x) : i == 0;
+            values[static_cast<std::size_t>(i)] =
+                sinc * std::cyl_bessel_i(0., beta * std::sqrt(1 - edge * edge)) / std::cyl_bessel_i(0., beta);
+        }
+        return values;
+    }();
+    return table;
+}
+
+std::int64_t boundary(std::int64_t frame, const Sequence& sequence) {
+    const auto sample = sampleBoundary(frame, sequence.rate, sequence.sampleRate);
+    if (!sample) throw std::overflow_error("sample");
+    return *sample;
+}
+
+// Weight of each channel in the left output. The right one mirrors it.
+// ponytail: the reader gives a channel count, not a layout. Six and eight
+// channels are taken in the usual order, others keep their first two.
+std::pair<double, double> weights(int channel, int channels) {
+    if (channels == 1) return {1, 1};
+    if (channels != 6 && channels != 8) return {channel == 0, channel == 1};
+    constexpr double side = std::numbers::sqrt2 / 2;
+    const double scale = 1 / (1 + side * (channels == 6 ? 2 : 3)); // cannot clip
+    switch (channel) {
+    case 0: return {scale, 0};
+    case 1: return {0, scale};
+    case 2: return {side * scale, side * scale};
+    case 3: return {0, 0}; // low frequency effects
+    default: return channel % 2 ? std::pair{0., side * scale} : std::pair{side * scale, 0.};
+    }
+}
+
+} // namespace
+
+void Mixer::load(std::shared_ptr<const Sequence> sequence, Paths paths) {
+    sequence_ = std::move(sequence);
+    paths_ = std::move(paths);
+    failed_.clear();
+    sources_.remove_if([&](const Source& source) {
+        return std::none_of(paths_.begin(), paths_.end(), [&](const auto& entry) { return entry.second == source.file; });
+    });
+}
+
+Mixer::Source* Mixer::open(TrackId track, const Asset& asset, const std::filesystem::path& file, std::stop_token stop) {
+    const auto found = std::find_if(sources_.begin(), sources_.end(), [&](const Source& s) {
+        return s.track == track && s.file == file && s.stream == asset.stream;
+    });
+    if (found != sources_.end()) {
+        sources_.splice(sources_.begin(), sources_, found);
+        return &sources_.front();
+    }
+    if (failed_.contains(file)) return nullptr;
+    auto reader = AudioReader::open(file, asset.stream, stop, limits);
+    if (!reader) {
+        if (!stop.stop_requested()) failed_.insert(file);
+        return nullptr;
+    }
+    sources_.push_front({track, file, asset.stream, std::move(reader).value(), 0, {}});
+    if (sources_.size() > openSources) sources_.pop_back();
+    return &sources_.front();
+}
+
+void Mixer::prepare(std::int64_t first, std::stop_token stop) {
+    if (!sequence_) return;
+    std::vector<std::pair<std::int64_t, const Clip*>> next;
+    std::map<const Clip*, TrackId> tracks;
+    for (const auto& track : sequence_->tracks) {
+        if (track->kind != TrackKind::Audio) continue;
+        for (const auto& clip : track->clips) {
+            const auto end = sampleBoundary(clip.frames.end, sequence_->rate, sequence_->sampleRate);
+            if (!end || *end <= first) continue;
+            next.emplace_back(clip.frames.start, &clip);
+            tracks.emplace(&clip, track->id);
+        }
+    }
+    std::stable_sort(next.begin(), next.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::set<std::tuple<TrackId, std::filesystem::path, int>> opened;
+    for (const auto& [start, clip] : next) {
+        if (stop.stop_requested()) return;
+        const Asset& asset = sequence_->assets.at(clip->asset);
+        const auto path = paths_.find(clip->asset);
+        if (path == paths_.end() || path->second.empty()) continue;
+        if (!opened.emplace(tracks.at(clip), path->second, asset.stream).second) continue;
+        if (opened.size() > openSources) return;
+        open(tracks.at(clip), asset, path->second, stop);
+    }
+}
+
+// Stereo samples [first, last) of a source, silent outside the stream. Requests
+// overlap by the length of the filter, and the overlap is not decoded again.
+const float* Mixer::window(Source& source, std::int64_t first, std::int64_t last, std::stop_token stop) {
+    const std::int64_t end = source.first + static_cast<std::int64_t>(source.samples.size() / 2);
+    if (first >= source.first && last <= end) return source.samples.data() + (first - source.first) * 2;
+    std::vector<float> samples(static_cast<std::size_t>(last - first) * 2);
+    std::int64_t at = first;
+    if (first >= source.first && first < end) {
+        std::copy(source.samples.begin() + (first - source.first) * 2, source.samples.end(), samples.begin());
+        at = end;
+    }
+    const std::int64_t from = std::max(at, source.reader.start()), to = std::min(last, source.reader.end());
+    bool complete = true;
+    for (std::int64_t position = from; position < to;) {
+        const auto count = std::min<std::int64_t>(to - position, source.reader.rate() * 10LL);
+        const auto block = source.reader.read(position, static_cast<int>(count), stop);
+        if (!block) {
+            if (!stop.stop_requested()) failed_.insert(source.file);
+            complete = false;
+            break;
+        }
+        for (int c = 0; c < block->channels; ++c) {
+            const auto [left, right] = weights(c, block->channels);
+            if (left == 0 && right == 0) continue;
+            for (std::int64_t i = 0; i < count; ++i) {
+                const float value = block->samples[static_cast<std::size_t>(i * block->channels + c)];
+                float* out = samples.data() + (position - first + i) * 2;
+                out[0] += static_cast<float>(left) * value;
+                out[1] += static_cast<float>(right) * value;
+            }
+        }
+        position += count;
+    }
+    source.first = first;
+    source.samples = std::move(samples);
+    if (!complete) source.first = std::int64_t{-1} << 60; // silent this time, but not remembered as silence
+    return source.samples.data();
+}
+
+void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vector<float>& out, std::stop_token stop) {
+    const Clip& clip = layer.clip;
+    const Asset& asset = sequence_->assets.at(clip.asset);
+    const auto path = paths_.find(clip.asset);
+    if (path == paths_.end() || path->second.empty()) return;
+    Source* source = open(layer.track, asset, path->second, stop);
+    if (!source) return;
+
+    // Exact source position of the first sample, then a constant step. Positions
+    // come from the time of the clip, so a cut inside a shot is not audible.
+    const Rational hz{sequence_->sampleRate}, rate{source->reader.rate()};
+    const Rational into = clip.reversed ? Rational{clip.frames.end} / sequence_->rate - Rational{samples.start + 1} / hz
+                                        : Rational{samples.start} / hz - Rational{clip.frames.start} / sequence_->rate;
+    const Rational start = (clip.sourceIn + into * clip.speed) * rate;
+    const Rational step = clip.speed * rate / hz;
+    const std::int64_t whole = floor(step);
+    const Rational part = step - Rational{whole};
+
+    const double cutoff = std::min(1., static_cast<double>(step.den()) / static_cast<double>(step.num()));
+    const auto reach = static_cast<std::int64_t>(std::ceil(lobes / cutoff)) + 1;
+    const std::int64_t length = samples.end - samples.start;
+    const std::int64_t far = floor(clip.reversed ? start - step * Rational{length - 1} : start + step * Rational{length - 1});
+    const std::int64_t low = checkedSub(std::min(floor(start), far), reach);
+    const std::int64_t high = checkedAdd(std::max(floor(start), far), reach + 2);
+    if (high - low > rate.num() * 60) throw std::overflow_error("speed");
+    const float* const input = window(*source, low, high, stop);
+
+    const auto& table = kernel();
+    // Position as a whole sample and a fraction with one denominator for all.
+    const Rational offset = start - Rational{floor(start)};
+    const Rational unit = Rational{1, offset.den()} * Rational{1, part.den()};
+    const std::int64_t denominator = unit.den();
+    const std::int64_t advance = floor(part * Rational{denominator});
+    std::int64_t at = floor(start), fraction = floor(offset * Rational{denominator});
+    float* output = out.data() + (samples.start - first) * 2;
+    for (std::int64_t n = 0; n < length; ++n, output += 2) {
+        if (fraction == 0 && cutoff == 1) {
+            output[0] += input[(at - low) * 2];
+            output[1] += input[(at - low) * 2 + 1];
+        } else {
+            const double shift = static_cast<double>(fraction) / static_cast<double>(denominator);
+            double left = 0, right = 0;
+            for (std::int64_t k = 1 - reach; k <= reach; ++k) {
+                const double x = std::abs(static_cast<double>(k) - shift) * cutoff * steps;
+                if (x >= lobes * steps) continue;
+                const auto i = static_cast<std::size_t>(x);
+                const double weight = table[i] + (table[i + 1] - table[i]) * (x - static_cast<double>(i));
+                left += weight * static_cast<double>(input[(at - low + k) * 2]);
+                right += weight * static_cast<double>(input[(at - low + k) * 2 + 1]);
+            }
+            output[0] += static_cast<float>(left * cutoff);
+            output[1] += static_cast<float>(right * cutoff);
+        }
+        if (clip.reversed) {
+            at -= whole;
+            fraction -= advance;
+            if (fraction < 0) {
+                fraction += denominator;
+                --at;
+            }
+        } else {
+            at += whole;
+            fraction += advance;
+            if (fraction >= denominator) {
+                fraction -= denominator;
+                ++at;
+            }
+        }
+    }
+}
+
+Result<std::vector<float>> Mixer::read(std::int64_t first, int count, std::stop_token stop) {
+    if (!sequence_ || first < 0 || count <= 0 || count > sequence_->sampleRate * 10) return Error::InvalidArgument;
+    try {
+        const std::int64_t last = checkedAdd(first, count);
+        // One frame more on each side covers the rounding of the boundaries.
+        const Rational perSample = sequence_->rate / Rational{sequence_->sampleRate};
+        const Range frames{std::max<std::int64_t>(0, floor(Rational{first} * perSample) - 1),
+                           floor(Rational{last} * perSample) + 2};
+        const auto plan = Plan::compile(*sequence_, frames);
+        if (!plan) return plan.error();
+        std::vector<float> out(static_cast<std::size_t>(count) * 2);
+        for (const Span& span : (*plan)->spans()) {
+            const Range samples{std::max(first, boundary(span.frames.start, *sequence_)),
+                                std::min(last, boundary(span.frames.end, *sequence_))};
+            if (samples.empty()) continue;
+            for (const Layer& layer : span.audio) mix(layer, samples, first, out, stop);
+        }
+        if (stop.stop_requested()) return Error::Cancelled;
+        return out;
+    } catch (const std::overflow_error&) {
+        return Error::Overflow;
+    }
+}
+
+} // namespace librestory
