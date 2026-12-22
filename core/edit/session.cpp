@@ -139,6 +139,15 @@ struct Builder {
         }
     }
 
+    void operator()(const PlaceClip& command) {
+        for (const auto& member : group(sequence, command.clip)) {
+            if (member.clip->id != command.clip) continue;
+            Clip clip = *member.clip;
+            clip.placement = command.placement;
+            change(member, clip);
+        }
+    }
+
     const Track& track(TrackId id) const {
         for (const auto& track : sequence.tracks)
             if (track->id == id) return *track;
@@ -146,7 +155,20 @@ struct Builder {
     }
 };
 
-void validate(const Sequence& sequence, const Clip& clip) {
+void validate(const Placement& place) {
+    const Rational none{0}, whole{1}, most{100}; // far more than any use, and safe to compute with
+    for (const Rational& offset : {place.x, place.y})
+        if (offset < none - most || offset > most) throw Rejected{Error::InvalidArgument};
+    if (place.scale <= none || place.scale > most) throw Rejected{Error::InvalidArgument};
+    for (const Rational& side : {place.left, place.top, place.right, place.bottom})
+        if (side < none || side >= whole) throw Rejected{Error::InvalidArgument};
+    if (place.left >= whole - place.right || place.top >= whole - place.bottom) throw Rejected{Error::InvalidArgument};
+    if (place.opacity < none || place.opacity > whole) throw Rejected{Error::InvalidArgument};
+}
+
+void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
+    if (kind == TrackKind::Audio && clip.placement != Placement{}) throw Rejected{Error::InvalidArgument};
+    validate(clip.placement);
     if (clip.frames.start < 0) throw Rejected{Error::BeforeStart};
     if (clip.frames.empty()) throw Rejected{Error::EmptyClip};
     if (clip.speed <= Rational{0}) throw Rejected{Error::InvalidArgument};
@@ -198,7 +220,7 @@ Sequence changed(const Sequence& base, const std::vector<ClipChange>& changes) {
         }
         for (const auto& change : changes) {
             if (change.track != id || !change.after) continue;
-            validate(base, *change.after);
+            validate(base, track->kind, *change.after);
             track->clips.push_back(*change.after);
         }
         sortWithoutOverlap(track->clips);
@@ -239,7 +261,7 @@ Rational sourceSpan(const Sequence& sequence, const Clip& clip, std::int64_t fra
 }
 
 bool equal(const Sequence& a, const Sequence& b) {
-    return a.rate == b.rate && a.sampleRate == b.sampleRate && a.assets == b.assets &&
+    return a.rate == b.rate && a.sampleRate == b.sampleRate && a.width == b.width && a.height == b.height && a.assets == b.assets &&
            std::equal(a.tracks.begin(), a.tracks.end(), b.tracks.begin(), b.tracks.end(),
                       [](const auto& x, const auto& y) { return x == y || *x == *y; });
 }
@@ -248,6 +270,8 @@ std::uint64_t digest(const Sequence& sequence) {
     Hash hash;
     hash.add(sequence.rate);
     hash.add(std::int64_t{sequence.sampleRate});
+    hash.add(std::int64_t{sequence.width});
+    hash.add(std::int64_t{sequence.height});
     hash.add(std::uint64_t{sequence.assets.size()});
     for (const auto& [id, asset] : sequence.assets) {
         hash.add(id.value);
@@ -272,6 +296,9 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(clip.sourceIn);
             hash.add(clip.speed);
             hash.add(std::uint64_t{clip.reversed});
+            const Placement& place = clip.placement;
+            for (const Rational& value : {place.x, place.y, place.scale, place.left, place.top, place.right, place.bottom, place.opacity})
+                hash.add(value);
         }
     }
     return hash.value();
@@ -281,7 +308,7 @@ Result<Session> Session::create(Rational rate, std::int32_t sampleRate, std::siz
     if (rate <= Rational{0} || sampleRate <= 0) return Error::InvalidArgument;
     Session session;
     session.maxHistory_ = maxHistory;
-    session.current_ = std::make_shared<const Sequence>(Sequence{rate, sampleRate, {}, {}});
+    session.current_ = std::make_shared<const Sequence>(Sequence{.rate = rate, .sampleRate = sampleRate, .assets = {}, .tracks = {}});
     return session;
 }
 
@@ -289,6 +316,8 @@ Result<Session> Session::restore(Sequence sequence, std::uint64_t revision, std:
                                  std::size_t maxHistory) {
     auto session = create(sequence.rate, sequence.sampleRate, maxHistory);
     if (!session) return session.error();
+    for (const auto side : {sequence.width, sequence.height})
+        if (side < 16 || side > 16384 || side % 2) return Error::InvalidArgument;
     std::set<std::uint64_t> ids;
     const auto claim = [&](std::uint64_t id) {
         if (id == 0 || id >= nextId || !ids.insert(id).second) throw Rejected{Error::InvalidArgument};
@@ -304,7 +333,7 @@ Result<Session> Session::restore(Sequence sequence, std::uint64_t revision, std:
             for (const auto& clip : track->clips) {
                 claim(clip.id.value);
                 if (clip.link.value >= nextId) throw Rejected{Error::InvalidArgument};
-                validate(sequence, clip);
+                validate(sequence, track->kind, clip);
             }
             sortWithoutOverlap(track->clips);
             shared = std::move(track);

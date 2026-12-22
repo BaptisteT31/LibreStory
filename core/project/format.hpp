@@ -9,7 +9,7 @@
 // changes on a round trip. docs/PROJECT_FORMAT.md describes it.
 namespace librestory::format {
 
-inline constexpr std::int64_t schema = 2; // 1 had no media files
+inline constexpr std::int64_t schema = 3; // 1 had no media files, 2 no canvas and no placement
 
 // CRC-64/XZ. Detects accidental damage. It is not a protection against forgery.
 std::uint64_t checksum(std::string_view, std::uint64_t previous = 0);
@@ -17,6 +17,9 @@ std::uint64_t checksum(std::string_view, std::uint64_t previous = 0);
 std::string manifest(const Session&);
 // Damaged, NewerVersion or the reason why the content is not a valid edit.
 Result<Session> readManifest(std::string_view);
+
+// False for an intact manifest of an older schema.
+bool isCurrent(std::string_view manifest);
 
 struct Record {
     std::uint64_t revision = 0;

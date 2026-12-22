@@ -65,6 +65,8 @@ struct MediaSource {
     std::optional<StreamExtent> video;
     std::optional<StreamExtent> audio;
     Rational frameRate{0};
+    int width = 0; // of the picture as displayed, upright and with square pixels
+    int height = 0;
     int skippedStreams = 0; // other picture and sound streams
 };
 

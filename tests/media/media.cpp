@@ -212,6 +212,8 @@ void images(const fs::path& folder) {
         fixture.rotation = rotation;
         const Image image = first(fixture, "turned.mp4", 1000, 1000);
         CHECK(image.width == (rotation % 180 ? 176 : 320) && image.height == (rotation % 180 ? 320 : 176));
+        const auto size = inspect(folder / "turned.mp4");
+        CHECK(size && size->width == image.width && size->height == image.height); // what an import uses as canvas
         CHECK(light(image, x0, y0) && !light(image, x1, y1));
     }
     const Image small = first(fixture, "turned.mp4", 100, 100); // turned by 270 degrees
@@ -220,6 +222,8 @@ void images(const fs::path& folder) {
     fixture.pixelWidth = 2;
     const Image wide = first(fixture, "wide.mp4", 1000, 1000);
     CHECK(wide.width == 640 && wide.height == 176);
+    const auto stretched = inspect(folder / "wide.mp4");
+    CHECK(stretched && stretched->width == 640 && stretched->height == 176);
 }
 
 void refusals(const fs::path& folder, const fs::path& good) {

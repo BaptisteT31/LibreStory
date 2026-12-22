@@ -13,7 +13,8 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - A first desktop window that imports media, shows the exact picture at the playhead, edits the timeline and plays it.
 - Media files are read in a separate process. A crash or a hang there is an error message, not the end of the editor.
 - Playback with sound. The sound device is the clock, and clips of any sample rate and speed are mixed.
-- Project format 2, which stores media locations. Format 1 still opens.
+- Position, scale, crop and opacity for each picture, and a canvas size that the first import sets. Stored and undoable, but not shown yet.
+- Project format 3. Formats 1 and 2 still open.
 - `librestory-headless`, a runner that applies edit commands and prints plans.
 - CMake build with debug and release presets, native tests and an independent Python model that checks random edits.
 - Architecture decision records 001 to 006.

@@ -219,6 +219,7 @@ int main(int argc, char** argv) {
     CHECK(editor.importMedia({both}) && editor.importing() && !editor.importMedia({both}));
     wait([&] { return !editor.importing(); });
     CHECK(editor.saved() && editor.canUndo() && editor.sequence()->rate == Rational(30000, 1001));
+    CHECK(editor.sequence()->width == 320 && editor.sequence()->height == 176);
     CHECK(timeline->trackNames() == QStringList({"V1", "A1"}));
     CHECK(clips(editor, 0).size() == 1 && clips(editor, 0)[0].frames == (Range{0, 90}));
     CHECK(clips(editor, 1).size() == 1 && clips(editor, 1)[0].frames == (Range{0, 30}));

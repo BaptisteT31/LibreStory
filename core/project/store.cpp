@@ -63,6 +63,7 @@ Result<std::uint64_t> ProjectStore::save(const Session& session) {
         files_->replace(temporary, folder_ / previousName))
         old = session.revision();
     base_ = stored_ = session.revision();
+    outdated_ = false;
     chain_ = valid_ = 0;
     // Journals older than both generations. A leftover one is harmless.
     for (const auto& path : files_->list(folder_))
@@ -73,7 +74,8 @@ Result<std::uint64_t> ProjectStore::save(const Session& session) {
 Result<std::uint64_t> ProjectStore::record(const Session& session, const ChangeSet& change) {
     if (readOnly_) return Error::ReadOnly;
     if (change.revision != session.revision()) return Error::StaleRevision;
-    if (change.revision != stored_ + 1) return save(session);
+    // An older version would open an older manifest and ignore what is new in its journal.
+    if (change.revision != stored_ + 1 || outdated_) return save(session);
     const std::string payload = format::record({change.revision, session.nextId(), change.clips});
     const std::uint64_t chain = format::checksum(payload, chain_);
     const std::string line = std::to_string(chain) + " " + payload + "\n";
@@ -132,6 +134,7 @@ Result<ProjectStore::Opened> ProjectStore::open(std::shared_ptr<Files> files, st
         OpenReport report;
         report.previousGeneration = name == previousName;
         store.base_ = session.revision();
+        store.outdated_ = !format::isCurrent(*data);
         while (true) {
             if (!store.replay(session, report)) {
                 report.damagedJournal = true;

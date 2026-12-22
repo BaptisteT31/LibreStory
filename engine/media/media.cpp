@@ -84,6 +84,10 @@ Result<MediaSource> inspect(const std::filesystem::path& path, std::stop_token s
             if (!reader) return reader.error();
             source.video = {stream.index, reader->start(), reader->end()};
             source.frameRate = stream.frameRate;
+            const double aspect = static_cast<double>(stream.pixelAspect.num()) / static_cast<double>(stream.pixelAspect.den());
+            source.width = static_cast<int>(std::clamp(stream.width * aspect + 0.5, 1.0, 1e6));
+            source.height = stream.height;
+            if (stream.rotation % 180) std::swap(source.width, source.height);
         } else {
             const auto reader = AudioReader::open(path, stream.index, stop, limits);
             if (!reader) return reader.error();

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "core/edit/session.hpp"
 
+#include <algorithm>
 #include <limits>
 
 #include "tests/check.hpp"
@@ -124,6 +125,67 @@ void rollKeepsBothSidesLinked() {
     rejected(f, RollTail{single->clips[0].after->id, 2}, Error::BrokenLink);
 }
 
+void placementBelongsToOnePicture() {
+    Fixture f;
+    const ClipId id = f.pair({0, 50}, Rational{0});
+    const auto before = f.session.snapshot();
+    Placement corner;
+    corner.x = Rational(1, 3);
+    corner.y = Rational(-1, 3);
+    corner.scale = Rational(1, 4);
+    corner.left = corner.right = Rational(1, 8);
+    corner.opacity = Rational(1, 2);
+    const auto placed = f.apply(PlaceClip{id, corner});
+    CHECK(placed && placed->clips.size() == 1 && placed->dirty == std::vector<Range>({{0, 50}}));
+    CHECK(f.clips(0)[0].placement == corner && f.clips(1)[0].placement == Placement{});
+    std::vector<std::uint64_t> seen{digest(*f.session.snapshot())};
+    for (Rational Placement::* field : {&Placement::x, &Placement::y, &Placement::scale, &Placement::left, &Placement::top,
+                                        &Placement::right, &Placement::bottom, &Placement::opacity}) {
+        Placement other = corner;
+        other.*field = Rational(1, 5);
+        CHECK(f.apply(PlaceClip{id, other}));
+        const auto value = digest(*f.session.snapshot());
+        CHECK(std::find(seen.begin(), seen.end(), value) == seen.end());
+        seen.push_back(value);
+        CHECK(f.session.undo(f.session.revision()));
+    }
+    CHECK(f.apply(SplitClip{id, 20}) && f.clips(0)[0].placement == corner && f.clips(0)[1].placement == corner);
+    CHECK(f.session.undo(f.session.revision()) && f.session.undo(f.session.revision()));
+    CHECK(equal(*f.session.snapshot(), *before));
+
+    rejected(f, PlaceClip{f.clips(1)[0].id, corner}, Error::InvalidArgument); // sound
+    rejected(f, PlaceClip{{999}, corner}, Error::UnknownClip);
+    const auto refused = [&](auto change) {
+        Placement bad;
+        change(bad);
+        rejected(f, PlaceClip{id, bad}, Error::InvalidArgument);
+    };
+    refused([](Placement& p) { p.scale = Rational{0}; });
+    refused([](Placement& p) { p.scale = Rational{101}; });
+    refused([](Placement& p) { p.x = Rational{101}; });
+    refused([](Placement& p) { p.y = Rational{-101}; });
+    refused([](Placement& p) { p.left = Rational(-1, 2); });
+    refused([](Placement& p) { p.left = p.right = Rational(1, 2); }); // nothing left to show
+    refused([](Placement& p) { p.top = p.bottom = Rational(1, 2); });
+    refused([](Placement& p) { p.opacity = Rational(3, 2); });
+    refused([](Placement& p) { p.opacity = Rational(-1, 2); });
+    CHECK(f.session.setLocked(f.video, true));
+    rejected(f, PlaceClip{id, corner}, Error::LockedTrack);
+}
+
+void canvasIsChecked() {
+    Sequence sequence;
+    CHECK(Session::restore(sequence, 1, 1));
+    for (const auto& [width, height] : {std::pair{1921, 1080}, {1920, 0}, {16386, 1080}, {-2, 1080}}) {
+        sequence.width = width;
+        sequence.height = height;
+        CHECK(Session::restore(sequence, 1, 1).error() == Error::InvalidArgument);
+    }
+    Sequence tall, wide;
+    std::swap(tall.width, tall.height);
+    CHECK(!equal(tall, wide) && digest(tall) != digest(wide));
+}
+
 void hundredEditsUndoExactly() {
     Fixture f;
     for (std::int64_t i = 0; i < 20; ++i) f.pair({i * 50, i * 50 + 40}, Rational{i}, i % 3 == 0);
@@ -168,9 +230,11 @@ int main() {
     splitMakesIndependentHalves(true);
     rejectionsChangeNothing();
     rollKeepsBothSidesLinked();
+    placementBelongsToOnePicture();
+    canvasIsChecked();
     hundredEditsUndoExactly();
     historyIsBounded();
     CHECK(Session::create({0}, 48000).error() == Error::InvalidArgument);
     // A fixed value guards the digest against accidental format changes.
-    CHECK(digest(*Session::create({25}, 48000)->snapshot()) == 0x65b9e2b1ae1c8954);
+    CHECK(digest(*Session::create({25}, 48000)->snapshot()) == 0xa864b9426135ed0d);
 }

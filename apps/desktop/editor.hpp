@@ -49,7 +49,7 @@ public:
     Q_INVOKABLE bool createSample(const QUrl& folder);
     Q_INVOKABLE bool openProject(const QUrl& folder);
     // Reads the files in the background, then adds each one after the last clip.
-    // The first picture of an empty project sets its frame rate.
+    // The first picture of an empty project sets its frame rate and its canvas.
     Q_INVOKABLE bool importMedia(const QList<QUrl>& files);
     Q_INVOKABLE void cancelImport();
     Q_INVOKABLE bool undo();

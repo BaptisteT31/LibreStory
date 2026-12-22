@@ -99,9 +99,12 @@ Result<MediaSource> MediaProcess::inspect(const std::filesystem::path& file, std
             *extent = StreamExtent{stream, start, end};
         }
         source.frameRate = in.rational();
+        source.width = in.get<std::int32_t>();
+        source.height = in.get<std::int32_t>();
         source.skippedStreams = in.get<std::int32_t>();
         in.finish();
         if (!source.video && !source.audio) throw Malformed();
+        if (source.video && (source.width <= 0 || source.height <= 0)) throw Malformed();
         return source;
     } catch (const Malformed&) {
         return stopped(file);

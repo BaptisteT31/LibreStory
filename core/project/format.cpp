@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "core/project/format.hpp"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <stdexcept>
@@ -29,6 +30,10 @@ struct Json {
         for (const auto& [name, item] : as<Object>())
             if (name == key) return item;
         throw Malformed();
+    }
+    bool has(std::string_view key) const {
+        const auto& items = as<Object>();
+        return std::any_of(items.begin(), items.end(), [&](const auto& item) { return item.first == key; });
     }
     std::uint64_t id() const {
         const auto number = as<std::int64_t>();
@@ -164,14 +169,30 @@ std::string text(const Rational& value) {
     return "[" + std::to_string(value.num()) + "," + std::to_string(value.den()) + "]";
 }
 
+// Nothing for the default, which most clips keep.
+std::string text(const Placement& place) {
+    if (place == Placement{}) return {};
+    return ",\"placement\":{\"x\":" + text(place.x) + ",\"y\":" + text(place.y) + ",\"scale\":" + text(place.scale) +
+           ",\"left\":" + text(place.left) + ",\"top\":" + text(place.top) + ",\"right\":" + text(place.right) +
+           ",\"bottom\":" + text(place.bottom) + ",\"opacity\":" + text(place.opacity) + "}";
+}
+
 std::string text(const Clip& clip) {
     return "{\"id\":" + std::to_string(clip.id.value) + ",\"link\":" + std::to_string(clip.link.value) +
            ",\"asset\":" + std::to_string(clip.asset.value) + ",\"start\":" + std::to_string(clip.frames.start) +
            ",\"end\":" + std::to_string(clip.frames.end) + ",\"in\":" + text(clip.sourceIn) +
-           ",\"speed\":" + text(clip.speed) + ",\"reversed\":" + (clip.reversed ? "true}" : "false}");
+           ",\"speed\":" + text(clip.speed) + ",\"reversed\":" + (clip.reversed ? "true" : "false") +
+           text(clip.placement) + "}";
 }
 
 std::string text(const std::optional<Clip>& clip) { return clip ? text(*clip) : "null"; }
+
+Placement placement(const Json& json) {
+    if (!json.has("placement")) return {};
+    const Json& place = json["placement"];
+    return {place["x"].rational(), place["y"].rational(), place["scale"].rational(), place["left"].rational(),
+            place["top"].rational(), place["right"].rational(), place["bottom"].rational(), place["opacity"].rational()};
+}
 
 Clip clip(const Json& json) {
     return {{json["id"].id()},
@@ -180,7 +201,8 @@ Clip clip(const Json& json) {
             {json["start"].as<std::int64_t>(), json["end"].as<std::int64_t>()},
             json["in"].rational(),
             json["speed"].rational(),
-            json["reversed"].as<bool>()};
+            json["reversed"].as<bool>(),
+            placement(json)};
 }
 
 std::optional<Clip> optionalClip(const Json& json) {
@@ -218,7 +240,8 @@ std::string manifest(const Session& session) {
     const auto sequence = session.snapshot();
     std::string out = "{\"schema\":" + std::to_string(schema) + ",\n\"revision\":" + std::to_string(session.revision()) +
                       ",\n\"nextId\":" + std::to_string(session.nextId()) + ",\n\"rate\":" + text(sequence->rate) +
-                      ",\n\"sampleRate\":" + std::to_string(sequence->sampleRate) + ",\n\"assets\":[";
+                      ",\n\"sampleRate\":" + std::to_string(sequence->sampleRate) +
+                      ",\n\"canvas\":[" + std::to_string(sequence->width) + "," + std::to_string(sequence->height) + "],\n\"assets\":[";
     const char* separator = "\n";
     for (const auto& [id, asset] : sequence->assets) {
         out += separator + ("{\"id\":" + std::to_string(id.value)) + ",\"start\":" + text(asset.start) +
@@ -259,7 +282,15 @@ Result<Session> readManifest(std::string_view data) {
         if (version < 1) return Error::Damaged;
         const auto hz = json["sampleRate"].as<std::int64_t>();
         if (!std::in_range<std::int32_t>(hz)) return Error::Damaged;
-        Sequence sequence{json["rate"].rational(), static_cast<std::int32_t>(hz), {}, {}};
+        Sequence sequence{.rate = json["rate"].rational(), .sampleRate = static_cast<std::int32_t>(hz), .assets = {}, .tracks = {}};
+        if (version >= 3) {
+            const auto& canvas = json["canvas"].as<Json::Array>();
+            if (canvas.size() != 2) return Error::Damaged;
+            const auto width = canvas[0].as<std::int64_t>(), height = canvas[1].as<std::int64_t>();
+            if (!std::in_range<std::int32_t>(width) || !std::in_range<std::int32_t>(height)) return Error::Damaged;
+            sequence.width = static_cast<std::int32_t>(width);
+            sequence.height = static_cast<std::int32_t>(height);
+        }
         for (const auto& item : json["assets"].as<Json::Array>()) {
             Asset asset{item["start"].rational(), item["end"].rational()};
             if (version >= 2) {
@@ -282,6 +313,10 @@ Result<Session> readManifest(std::string_view data) {
     } catch (const Malformed&) {
         return Error::Damaged;
     }
+}
+
+bool isCurrent(std::string_view manifest) {
+    return manifest.starts_with("{\"schema\":" + std::to_string(schema) + ",");
 }
 
 std::string record(const Record& record) {

@@ -67,6 +67,7 @@ Session sample() {
     for (std::int64_t i = 0; i < 4; ++i) {
         const Clip clip{{}, session.newLink(), asset, {i * 50, i * 50 + 40}, Rational(i, 7), Rational(3, 2), i == 2};
         inserts.push_back({video, clip});
+        if (i == 1) inserts.back().clip.placement = {Rational(1, 3), Rational(-1, 4), Rational(1, 2), Rational(1, 9), {}, Rational(2, 9), {}, Rational(3, 5)};
         inserts.push_back({audio, clip});
     }
     CHECK(session.apply(session.revision(), inserts));
@@ -92,6 +93,7 @@ void edit(Run& run, const std::shared_ptr<Files>& files, const fs::path& path) {
                                            return a.frames.end - a.frames.start < b.frames.end - b.frames.start;
                                        });
         Command command = SlipClip{clip.id, Rational(1, 11 + i)};
+        if (i % 6 == 2) command = PlaceClip{clip.id, {Rational(i, 100), {}, Rational(1, 1 + i), {}, Rational(1, 5), {}, {}, Rational{1}}};
         if (i % 3 == 1) command = SplitClip{clip.id, clip.frames.start + 3};
         const auto change = i % 5 == 4 ? session.undo(session.revision()) : session.apply(session.revision(), command);
         CHECK(change);
@@ -240,18 +242,49 @@ void refusals() {
     CHECK(format::readManifest(sealed(body)));
     // A newer project is never replaced by its older generation.
     std::string newer = body;
-    newer.replace(newer.find("\"schema\":2"), 10, "\"schema\":3");
+    newer.replace(newer.find("\"schema\":3"), 10, "\"schema\":4");
     CHECK(real->write(path / "project.json", sealed(newer)));
     CHECK(ProjectStore::open(real, path).error() == Error::NewerVersion);
 
-    // Schema 1 had no media files.
-    std::string older = body;
+    // Schema 2 had no canvas and no placement.
+    Session plain = sample();
+    const auto placed = plain.snapshot(); // keeps the clips alive during the edits
+    for (const auto& clip : placed->tracks[0]->clips)
+        CHECK(plain.apply(plain.revision(), PlaceClip{clip.id, {}}));
+    std::string older = format::manifest(plain);
+    older.erase(older.rfind(",\n\"checksum\""));
+    CHECK(older.find("placement") == std::string::npos);
+    older.replace(older.find("\"schema\":3"), 10, "\"schema\":2");
+    const std::string canvas = ",\n\"canvas\":[1920,1080]";
+    CHECK(older.find(canvas) != std::string::npos);
+    older.erase(older.find(canvas), canvas.size());
+    const auto second = format::readManifest(sealed(older));
+    CHECK(second && digest(*second->snapshot()) == digest(*plain.snapshot()));
+    // The first edit writes a new manifest. In the journal of the old one, an
+    // older version would read it and drop the placement without a word.
+    {
+        const auto old = folder("schema-2");
+        CHECK(real->write(old / "project.json", sealed(older)));
+        auto opened = std::move(ProjectStore::open(real, old)).value();
+        Placement half;
+        half.scale = Rational(1, 2);
+        const auto change = opened.session.apply(opened.session.revision(),
+                                                 PlaceClip{plain.snapshot()->tracks[0]->clips[0].id, half});
+        CHECK(change && opened.store.record(opened.session, *change));
+        CHECK(real->read(old / "project.json", 1u << 20)->starts_with("{\"schema\":3,"));
+        const auto next = opened.session.undo(opened.session.revision());
+        const std::string kept = *real->read(old / "project.json", 1u << 20);
+        CHECK(next && opened.store.record(opened.session, *next)); // the journal again
+        CHECK(real->read(old / "project.json", 1u << 20) == kept);
+    }
+
+    // Schema 1 had no media files either.
     older.replace(older.find("\"schema\":2"), 10, "\"schema\":1");
     const std::string media = ",\"file\":\"\",\"stream\":0";
     CHECK(older.find(media) != std::string::npos);
     older.erase(older.find(media), media.size());
     const auto migrated = format::readManifest(sealed(older));
-    CHECK(migrated && digest(*migrated->snapshot()) == digest(*run.session.snapshot()));
+    CHECK(migrated && digest(*migrated->snapshot()) == digest(*plain.snapshot()));
 
     // Any text survives as a file name.
     Session named = *Session::create({25}, 48000);
@@ -271,6 +304,9 @@ void refusals() {
     broken("\"nextId\":", "\"nextId\":1,\"x\":");
     broken("\"rate\":[30000,1001]", "\"rate\":[30000,0]");
     broken("\"sampleRate\":48000", "\"sampleRate\":48000.5");
+    broken("\"canvas\":[1920,1080]", "\"canvas\":[1921,1080]");
+    broken("\"canvas\":[1920,1080]", "\"canvas\":[1920]");
+    broken("\"scale\":[1,3]", "\"scale\":[0,1]");
     broken("\"kind\":\"video\"", "\"kind\":\"other\"");
     broken("\"start\":0,", "\"start\":-1,");
     broken("\"start\":50,", "\"start\":1,");
