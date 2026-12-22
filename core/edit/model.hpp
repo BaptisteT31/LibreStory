@@ -49,6 +49,9 @@ struct Levels {
     Rational volume{1};       // factor, sounds only
     std::int64_t fadeIn = 0;  // frames at the start of the clip
     std::int64_t fadeOut = 0; // frames at its end. Both together fit into the clip
+    // Frames at the start during which the clip before it on the track goes on and
+    // gives way to this one. Not together with fadeIn. See crossfade().
+    std::int64_t crossfade = 0;
     friend bool operator==(const Levels&, const Levels&) = default;
 };
 
@@ -87,6 +90,11 @@ struct Sequence {
 
 // Source time covered by a number of frames at the speed of a clip.
 Rational sourceSpan(const Sequence&, const Clip&, std::int64_t frames);
+// Frames of levels.crossfade that can be shown. The clip before must end where this
+// one starts, without a fade, and its source must go on after its end. Otherwise
+// this is 0 and the cut is a plain one. The wish stays in the project, so moving a
+// clip away and back changes nothing. May throw std::overflow_error.
+std::int64_t crossfade(const Sequence&, const Clip* before, const Clip&);
 // Share of a clip that is visible or audible, from 0 to 1, at a moment in frames
 // after its start.
 double faded(const Clip&, double moment);

@@ -295,6 +295,7 @@ ApplicationWindow {
                     { field: "volume", label: qsTr("Volume (%)"), from: 0, to: 1000 },
                     { field: "fadeIn", label: qsTr("Fade in (s)"), from: 0, to: 3600, step: 1 },
                     { field: "fadeOut", label: qsTr("Fade out (s)"), from: 0, to: 3600, step: 1 },
+                    { field: "crossfade", label: qsTr("Crossfade (s)"), from: 0, to: 3600, step: 1 },
                     { field: "x", label: qsTr("Horizontal (%)"), from: -10000, to: 10000 },
                     { field: "y", label: qsTr("Vertical (%)"), from: -10000, to: 10000 },
                     { field: "scale", label: qsTr("Scale (%)"), from: 0.1, to: 10000 },

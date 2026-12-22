@@ -180,7 +180,7 @@ std::string text(const Placement& place) {
 std::string text(const Levels& levels) {
     if (levels == Levels{}) return {};
     return ",\"levels\":{\"volume\":" + text(levels.volume) + ",\"fadeIn\":" + std::to_string(levels.fadeIn) +
-           ",\"fadeOut\":" + std::to_string(levels.fadeOut) + "}";
+           ",\"fadeOut\":" + std::to_string(levels.fadeOut) + ",\"crossfade\":" + std::to_string(levels.crossfade) + "}";
 }
 
 std::string text(const Clip& clip) {
@@ -203,7 +203,8 @@ Placement placement(const Json& json) {
 Levels levels(const Json& json) {
     if (!json.has("levels")) return {};
     const Json& found = json["levels"];
-    return {found["volume"].rational(), found["fadeIn"].as<std::int64_t>(), found["fadeOut"].as<std::int64_t>()};
+    return {found["volume"].rational(), found["fadeIn"].as<std::int64_t>(), found["fadeOut"].as<std::int64_t>(),
+            found.has("crossfade") ? found["crossfade"].as<std::int64_t>() : 0};
 }
 
 Clip clip(const Json& json) {

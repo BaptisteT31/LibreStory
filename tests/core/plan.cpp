@@ -62,6 +62,32 @@ int main() {
     CHECK(full->at(0)->video[0].clip == first);
     CHECK((*Plan::compile(*session.snapshot(), {0, 120}))->at(0)->video.empty());
 
+    { // A crossfade: the first clip goes on under the second one.
+        for (const bool backward : {false, true}) {
+            Session cut = *Session::create({25}, 48000);
+            const AssetId film = *cut.addAsset({Rational{0}, Rational{10}});
+            const TrackId line = cut.addTrack(TrackKind::Video);
+            CHECK(cut.apply(cut.revision(), std::vector<InsertClip>{{line, {{}, {}, film, {0, 20}, Rational{2}, Rational{2}, backward}},
+                                                                    {line, {{}, {}, film, {20, 50}, Rational{6}, Rational{1}, false, {}, {Rational{1}, 0, 0, 10}}}}));
+            const auto sequence = cut.snapshot();
+            const Clip leaves = sequence->tracks[0]->clips[0], enters = sequence->tracks[0]->clips[1];
+            const auto plan = *Plan::compile(*sequence, {0, 60});
+            CHECK(plan->spans().size() == 4 && plan->spans()[1].frames == (Range{20, 30}) && plan->spans()[2].frames == (Range{30, 50}));
+            CHECK(plan->at(19)->video.size() == 1 && plan->at(30)->video.size() == 1 && !plan->at(30)->video[0].partner);
+            const auto& both = plan->at(25)->video;
+            CHECK(both.size() == 2 && both[0].leaving && !both[1].leaving && both[0].partner == enters.id && both[1].partner == leaves.id);
+            CHECK(both[1].clip == enters && both[0].entered(20) == 0 && both[0].entered(25) == .5 && both[1].entered(31) == 1);
+            for (std::int64_t frame = 0; frame < 30; ++frame) { // two source frames each, without a jump at the cut
+                const Rational start = backward ? Rational{2} + Rational(2 * (19 - frame), 25) : Rational{2} + Rational(2 * frame, 25);
+                CHECK(plan->source(plan->at(frame)->video[0].clip, frame) == (SourceInterval{start, start + Rational(2, 25)}));
+            }
+            // Each clip keeps its side, also when the plan starts later.
+            CHECK(!plan->at(0)->video[0].side && !both[0].side && both[1].side && plan->at(40)->video[0].side);
+            CHECK((*Plan::compile(*sequence, {40, 41}))->at(40)->video[0].side);
+            const auto late = *Plan::compile(*sequence, {27, 28}); // from the middle
+            CHECK(late->spans().size() == 1 && late->at(27)->video.size() == 2 && late->at(27)->video[0].clip == both[0].clip && late->at(27)->video[1].side);
+        }
+    }
     CHECK(Plan::compile(*snapshot, {5, 5}).error() == Error::InvalidArgument);
     CHECK(Plan::compile(*snapshot, {-1, 5}).error() == Error::InvalidArgument);
     CHECK(Plan::compile(*snapshot, {0, std::numeric_limits<std::int64_t>::max()}).error() == Error::Overflow);

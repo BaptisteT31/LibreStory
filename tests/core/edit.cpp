@@ -206,7 +206,7 @@ void levelsBelongToOneClip() {
     CHECK(f.apply(PlaceClip{id, {}}) && f.clips(0)[0].levels == (Levels{Rational{1}, 10, 20})); // unchanged if absent
     CHECK(f.clips(1)[0].levels == (Levels{Rational(1, 2), 30, 20}));
     std::vector<std::uint64_t> seen{digest(*f.session.snapshot())};
-    for (const Levels& other : {Levels{Rational(1, 3), 30, 20}, {Rational(1, 2), 29, 20}, {Rational(1, 2), 30, 19}}) {
+    for (const Levels& other : {Levels{Rational(1, 3), 30, 20}, {Rational(1, 2), 29, 20}, {Rational(1, 2), 30, 19}, {Rational(1, 2), 0, 20, 30}}) {
         CHECK(f.apply(PlaceClip{sound, {}, other}));
         const auto value = digest(*f.session.snapshot());
         CHECK(std::find(seen.begin(), seen.end(), value) == seen.end());
@@ -231,9 +231,46 @@ void levelsBelongToOneClip() {
 
     rejected(f, PlaceClip{id, {}, Levels{Rational(1, 2), 0, 0}}, Error::InvalidArgument); // a picture has no volume
     for (const Levels& bad : {Levels{Rational{-1}, 0, 0}, {Rational{11}, 0, 0}, {Rational{1}, -1, 0}, {Rational{1}, 0, -1}, {Rational{1}, 51, 0},
-                              {Rational{1}, 0, 51}, {Rational{1}, 25, 26}, {Rational{1}, INT64_MAX, INT64_MAX}})
+                              {Rational{1}, 0, 51}, {Rational{1}, 25, 26}, {Rational{1}, INT64_MAX, INT64_MAX},
+                              {Rational{1}, 0, 0, -1}, {Rational{1}, 0, 0, 51}, {Rational{1}, 0, 26, 25}, {Rational{1}, 1, 0, 1}})
         rejected(f, PlaceClip{sound, {}, bad}, Error::InvalidArgument);
     CHECK(f.apply(PlaceClip{sound, {}, Levels{Rational{0}, 25, 25}}));
+}
+
+void crossfadeUsesWhatIsLeft() {
+    Fixture f;
+    const ClipId id = f.pair({0, 50}, Rational{0});
+    CHECK(f.apply(SplitClip{id, 30}));
+    const auto shown = [&] { return crossfade(*f.session.snapshot(), &f.clips(0)[0], f.clips(0)[1]); };
+    const ClipId second = f.clips(0)[1].id;
+    CHECK(shown() == 0);
+    CHECK(f.apply(PlaceClip{second, {}, Levels{Rational{1}, 0, 0, 12}}) && shown() == 12);
+    // The end of the first clip shows after the cut, so that part changes as well.
+    const auto changed = f.apply(PlaceClip{id, {}, Levels{Rational{1}, 5, 0}});
+    CHECK(changed && changed->dirty == std::vector<Range>({{0, 42}}) && shown() == 12);
+    // Without its place, its neighbor or its source it is a plain cut. The wish stays.
+    CHECK(f.apply(PlaceClip{id, {}, Levels{Rational{1}, 0, 5}}) && shown() == 0 && f.session.undo(f.session.revision()));
+    CHECK(f.apply(MoveClip{second, 1}) && shown() == 0 && f.clips(0)[1].levels.crossfade == 12);
+    CHECK(f.apply(MoveClip{second, -1}) && shown() == 12);
+    CHECK(crossfade(*f.session.snapshot(), nullptr, f.clips(0)[1]) == 0);
+    Sequence shorter = *f.session.snapshot();
+    const Clip first = f.clips(0)[0];
+    Asset& asset = shorter.assets.at(first.asset);
+    const Rational end = first.sourceIn + sourceSpan(shorter, first, 30);
+    for (const auto& [frames, wanted] : {std::pair{0, 0}, {7, 7}, {12, 12}, {13, 12}}) {
+        asset.end = end + sourceSpan(shorter, first, frames);
+        CHECK(crossfade(shorter, &first, f.clips(0)[1]) == wanted);
+    }
+    asset.end = end + sourceSpan(shorter, first, 7) - Rational(1, 1000); // not a whole frame
+    CHECK(crossfade(shorter, &first, f.clips(0)[1]) == 6);
+    Clip backward = first;
+    backward.reversed = true;
+    backward.sourceIn = asset.start + sourceSpan(shorter, first, 4);
+    CHECK(crossfade(shorter, &backward, f.clips(0)[1]) == 4);
+
+    // Only the first half keeps it, and a shorter clip keeps what fits.
+    CHECK(f.apply(SplitClip{second, 40}));
+    CHECK(f.clips(0)[1].levels.crossfade == 10 && f.clips(0)[2].levels.crossfade == 0);
 }
 
 void canvasIsChecked() {
@@ -296,6 +333,7 @@ int main() {
     clipsChangeTracks();
     placementBelongsToOnePicture();
     levelsBelongToOneClip();
+    crossfadeUsesWhatIsLeft();
     canvasIsChecked();
     hundredEditsUndoExactly();
     historyIsBounded();

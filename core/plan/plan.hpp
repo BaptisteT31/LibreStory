@@ -7,6 +7,20 @@ namespace librestory {
 struct Layer {
     TrackId track;
     Clip clip;
+    // Both clips of a crossfade name each other and its frames. The one that leaves
+    // comes first, directly before the other, and is extended to the last of them.
+    ClipId partner = {};
+    Range cross = {};
+    bool leaving = false;
+    // Changes with each crossfade of a track. Clips that overlap differ, so that a
+    // reader for each side never has to serve two places at once.
+    bool side = false;
+
+    // Share of the clip that enters, from 0 to 1, at a moment in frames of the sequence.
+    double entered(double moment) const {
+        const double share = (moment - static_cast<double>(cross.start)) / static_cast<double>(cross.end - cross.start);
+        return share < 0 ? 0 : share > 1 ? 1 : share;
+    }
 };
 
 // Constant set of layers over a frame range. No layers means black and silence.

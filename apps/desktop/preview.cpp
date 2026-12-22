@@ -76,14 +76,14 @@ void Preview::request() {
         wake_.notify_one();
     }
     const std::uint64_t number = ++wanted_;
-    const auto plan = Plan::compile(*sequence, {frame_, frame_ + 1 + (playing_ ? lookahead : 0)});
+    const auto plan = Plan::compile(*sequence, {frame_, frame_ + 1 + (playing_ ? preparation : 0)});
     // The window enlarges a small canvas, which is cheaper than composing it larger.
     const QSize canvas(sequence->width, sequence->height);
     const QSize size = canvas.width() <= box.width() && canvas.height() <= box.height()
                            ? canvas : canvas.scaled(box, Qt::KeepAspectRatio).expandedTo({1, 1});
     if (!plan || (*plan)->spans().front().video.empty()) return publish(number, frame_, {}, {});
     const auto pathOf = [this](const Asset& asset) { return editor_->mediaPath(asset); };
-    Job job{number, frame_, Renderer::targets(*sequence, **plan, frame_, size, pathOf), {}, size, reading_.get_token()};
+    Job job{number, frame_, Renderer::targets(*sequence, **plan, frame_, size, pathOf), {}, {}, size, reading_.get_token()};
     if (std::ranges::all_of(job.layers, [](const Renderer::Target& target) { return target.file.empty(); }))
         return publish(number, frame_, {}, job.layers.empty() ? QString() : job.layers.front().problem);
     if (playing_) {
@@ -94,6 +94,12 @@ void Preview::request() {
             for (const Renderer::Target& target : next) room -= Renderer::bytes(target.box);
             if (room < 0) break;
             if (!next.empty()) job.next.push_back(std::move(next));
+        }
+        for (const Span& span : (*plan)->spans()) {
+            if (span.frames.start <= frame_ || std::ranges::none_of(span.video, [](const Layer& layer) { return bool(layer.partner); })) continue;
+            for (Renderer::Target& target : Renderer::targets(*sequence, **plan, span.frames.start, size, pathOf))
+                if (target.entering) job.soon.push_back(std::move(target));
+            break;
         }
     }
     {
@@ -135,6 +141,9 @@ void Preview::work(std::stop_token stop) {
             if (auto drawn = Renderer::draw(layers, job.size)) image = wrapped(std::move(drawn));
         }
         if (job.stop.stop_requested()) continue;
+        for (const Renderer::Target& target : job.soon)
+            if (std::ranges::none_of(job.layers, [&](const Renderer::Target& now) { return now.track == target.track && now.side == target.side; }))
+                renderer_.prepare(target, job.stop);
         QMetaObject::invokeMethod(this, [this, job = job, image, message] {
             if (!job.stop.stop_requested()) publish(job.number, job.frame, image, message);
         }, Qt::QueuedConnection);

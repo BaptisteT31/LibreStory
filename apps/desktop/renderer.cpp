@@ -26,6 +26,13 @@ QString explain(Error error, const std::filesystem::path& file) {
     }
 }
 
+// In steps as fine as compose() uses. An exact product could overflow.
+Rational fine(double share) { return Rational(std::llround(share * 65536), 65536); }
+
+void fade(Placement& placement, double share) {
+    if (share < 1) placement.opacity = fine(static_cast<double>(placement.opacity.num()) / static_cast<double>(placement.opacity.den()) * share);
+}
+
 } // namespace
 
 std::int64_t Renderer::bytes(QSize size) { return std::int64_t{4} * size.width() * size.height(); }
@@ -38,11 +45,11 @@ void Renderer::clear() {
 Renderer::Shared Renderer::draw(const Layers& layers, QSize size) {
     if (layers.pictures.empty()) return nullptr;
     // One picture that fills the canvas needs no copy.
-    const auto& [only, placement] = layers.pictures.front();
-    if (layers.pictures.size() == 1 && placement == Placement{} && QSize(only->width, only->height) == size) return only;
+    const auto& [only, placement, share] = layers.pictures.front();
+    if (layers.pictures.size() == 1 && placement == Placement{} && share == Rational{1} && QSize(only->width, only->height) == size) return only;
     std::vector<Drawing> drawings;
     for (auto layer = layers.pictures.rbegin(); layer != layers.pictures.rend(); ++layer)
-        drawings.push_back({layer->first.get(), layer->second});
+        drawings.push_back({layer->image.get(), layer->placement, layer->share});
     return std::make_shared<const Image>(compose(drawings, size.width(), size.height()));
 }
 
@@ -53,16 +60,18 @@ Renderer::Targets Renderer::targets(const Sequence& sequence, const Plan& plan, 
     for (auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
         const Clip& clip = layer->clip;
         // Half a frame later, so that a fade over one frame shows it at half.
-        const double share = faded(clip, static_cast<double>(frame - clip.frames.start) + 0.5);
         Placement placement = clip.placement;
-        if (share < 1) {
-            // In steps as fine as compose() uses. An exact product could overflow.
-            const double opacity = static_cast<double>(placement.opacity.num()) / static_cast<double>(placement.opacity.den());
-            placement.opacity = Rational(std::llround(opacity * share * 65536), 65536);
-        }
+        fade(placement, faded(clip, static_cast<double>(frame - clip.frames.start) + 0.5));
         if (placement.opacity == Rational{0}) continue;
         const Asset& asset = sequence.assets.at(clip.asset);
-        Target target{layer->track, mediaPath(asset), {}, asset.stream, {}, placement, {}};
+        Target target{layer->track, mediaPath(asset), {}, asset.stream, {}, placement, {}, clip.id};
+        target.side = layer->side;
+        if (layer->partner) {
+            target.partner = layer->partner;
+            target.entering = !layer->leaving;
+            const double entered = layer->entered(static_cast<double>(frame) + 0.5);
+            target.share = layer->leaving ? 1 - entered : entered;
+        }
         if (target.file.empty())
             target.problem = asset.file.empty() ? tr("This clip has no media file")
                                                 : tr("The media file is on a network path, which is not supported");
@@ -82,18 +91,30 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
     // Tracks that are not used now give their process back once there are many.
     if (lanes_.size() > std::max(openSources, targets.size()))
         std::erase_if(lanes_, [&](const auto& lane) {
-            return std::ranges::none_of(targets, [&](const Target& target) { return target.track == lane.first; });
+            const auto& preparing = lane.second.preparing;
+            if (preparing.valid() && preparing.wait_for(std::chrono::seconds{0}) != std::future_status::ready) return false;
+            return std::ranges::none_of(targets, [&](const Target& target) { return std::pair{target.track, target.side} == lane.first; });
         });
     // Before any thread starts, because they read the map.
     for (const Target& target : targets)
-        if (!target.file.empty()) lanes_[target.track];
+        if (!target.file.empty()) lanes_[{target.track, target.side}];
+    const std::size_t sources = sourcesPerLane();
     const auto sizeOf = [&](const Target& target) -> QSize& {
         return sizes_[{target.file, target.stream, target.box.width(), target.box.height()}];
     };
-    const auto hides = [&](const Target& target) {
+    const auto fills = [&](const Target& target) {
         const QSize known = sizeOf(target);
         const Image shape{known.width(), known.height(), {}};
-        return covers({&shape, target.placement}, size.width(), size.height());
+        return !known.isEmpty() && covers({&shape, target.placement}, size.width(), size.height());
+    };
+    // Whether the target after this one is the other clip of a crossfade.
+    const auto paired = [&](std::size_t i) {
+        return targets[i].entering && i + 1 < targets.size() && targets[i + 1].clip == targets[i].partner && targets[i + 1].partner == targets[i].clip;
+    };
+    // A crossfade hides what is below if both of its pictures do.
+    const auto hides = [&](std::size_t i, const auto& full) {
+        if (!targets[i].partner) return full(targets[i]);
+        return i > 0 && paired(i - 1) && full(targets[i - 1]) && full(targets[i]);
     };
     for (std::size_t next = 0; next < targets.size();) {
         // Decode down to the first picture that hides the rest. The first time,
@@ -106,20 +127,30 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
                 results.push_back(std::async(std::launch::deferred, [&] { return std::pair{Shared{}, target.problem}; }));
                 continue;
             }
-            last = sizeOf(target).isEmpty() ? target.placement.opacity == Rational{1} : hides(target);
-            Lane& lane = lanes_.at(target.track);
+            last = hides(end, [&](const Target& t) { return sizeOf(t).isEmpty() ? t.placement.opacity == Rational{1} : fills(t); });
+            Lane& lane = lanes_.at({target.track, target.side});
             const bool alone = last && next == end; // no thread for a single track
             results.push_back(std::async(alone ? std::launch::deferred : std::launch::async,
-                                         [this, &lane, &target, stop] { return decode(lane, target, stop); }));
+                                         [this, &lane, &target, sources, stop] { return decode(lane, target, sources, stop); }));
         }
-        bool hidden = false;
+        std::vector<Shared> pictures;
         for (std::size_t i = next; i < end; ++i) {
             auto [picture, problem] = results[i - next].get();
             if (layers.problem.isEmpty()) layers.problem = problem;
-            if (!picture) continue;
-            sizeOf(targets[i]) = {picture->width, picture->height};
-            hidden = hides(targets[i]);
-            layers.pictures.emplace_back(std::move(picture), targets[i].placement);
+            if (picture) sizeOf(targets[i]) = {picture->width, picture->height};
+            pictures.push_back(std::move(picture));
+        }
+        const auto there = [&](std::size_t i) { return i >= next && i < end && pictures[i - next]; };
+        bool hidden = false;
+        for (std::size_t i = next; i < end; ++i) {
+            if (!there(i)) continue;
+            const Target& target = targets[i];
+            Layers::Picture picture{pictures[i - next], target.placement};
+            const bool above = paired(i) && there(i + 1), below = i > 0 && paired(i - 1) && there(i - 1);
+            if (above) picture.share = fine(target.share);
+            else if (!below) fade(picture.placement, target.share); // the other one is missing
+            hidden = target.partner && !below ? false : hides(i, fills);
+            layers.pictures.push_back(std::move(picture));
         }
         if (hidden) break;
         next = end;
@@ -127,7 +158,19 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
     return layers;
 }
 
-std::pair<Renderer::Shared, QString> Renderer::decode(Lane& lane, const Target& target, std::stop_token stop) {
+std::size_t Renderer::sourcesPerLane() const { return lanes_.size() > 1 ? openSources / 2 : openSources; }
+
+void Renderer::prepare(const Target& target, std::stop_token stop) {
+    if (target.file.empty()) return;
+    Lane& lane = lanes_[{target.track, target.side}];
+    if (lane.prepared == target.clip) return;
+    if (lane.preparing.valid() && lane.preparing.wait_for(std::chrono::seconds{0}) != std::future_status::ready) return;
+    lane.prepared = target.clip;
+    lane.preparing = std::async(std::launch::async, [this, &lane, target, sources = sourcesPerLane(), stop] { decode(lane, target, sources, stop); });
+}
+
+std::pair<Renderer::Shared, QString> Renderer::decode(Lane& lane, const Target& target, std::size_t sourceLimit, std::stop_token stop) {
+    const std::lock_guard lock(lane.mutex);
     auto& sources = lane.sources;
     const QSize box = target.box;
     // After a crash, the second try does without the GPU.
@@ -143,7 +186,7 @@ std::pair<Renderer::Shared, QString> Renderer::decode(Lane& lane, const Target& 
         auto opened = retry([&] { return RemoteVideo::open(lane.media, target.file, target.stream, stop, limits, Decoding{.hardware = true}); });
         if (!opened) return {{}, explain(opened.error(), target.file)};
         sources.push_front({target.file, target.stream, std::move(opened).value(), ++openings_});
-        if (sources.size() > (lanes_.size() > 1 ? openSources / 2 : openSources)) sources.pop_back();
+        if (sources.size() > sourceLimit) sources.pop_back();
     } else {
         sources.splice(sources.begin(), sources, source);
     }

@@ -584,6 +584,26 @@ int main(int argc, char** argv) {
         CHECK(clips(editor, 1)[0].frames == (Range{10, 40}));
         timeline->resetSelected();
         CHECK(clips(editor, 1)[0].levels == Levels{} && goTo(10) == 50);
+        // A crossfade between two places of one file. Both show at once.
+        CHECK(editor.apply(SplitClip{id, 20}));
+        const ClipId later = clips(editor, 1)[1].id;
+        CHECK(editor.apply(SlipClip{later, Rational(-52 * 1001, 30000)}));
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(25, 1));
+        CHECK(timeline->selected() == later && goTo(19) == 59 && goTo(20) == 8);
+        type("crossfade", "0,3");
+        CHECK(clips(editor, 1)[1].levels == (Levels{Rational{1}, 0, 0, 9}));
+        for (const int frame : {20, 21, 22, 23}) // bit 5 is white in pictures 60 to 63 and black in 8 to 11
+            CHECK(std::abs(light(frame) - (1 - (frame - 20 + .5) / 9)) <= 0.02);
+        save("window-crossfade.png");
+        CHECK(goTo(29) == 17 && goTo(19) == 59);
+        // Not possible at the first clip, and the window says why.
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(15, 1));
+        timeline->setLevel(QStringLiteral("crossfade"), 1);
+        CHECK(clips(editor, 1)[0].levels == Levels{} && editor.message().contains(QStringLiteral("directly before")));
+        for (int i = 0; i < 3; ++i) CHECK(editor.undo());
+        CHECK(goTo(20) == 60);
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(12, 1));
+
         timeline->removeSelected();
         CHECK(timeline->placement().isEmpty() && timeline->levels().isEmpty() && editor.undo());
     }

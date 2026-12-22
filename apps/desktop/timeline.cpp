@@ -163,8 +163,21 @@ QVariantMap Timeline::levels() const {
     if (editor_->sequence()->tracks[current->track]->kind == TrackKind::Audio)
         values.insert(QStringLiteral("volume"), 100. * static_cast<double>(levels.volume.num()) / static_cast<double>(levels.volume.den()));
     values.insert(QStringLiteral("fadeIn"), static_cast<double>(levels.fadeIn) / framesPerSecond());
+    values.insert(QStringLiteral("crossfade"), static_cast<double>(levels.crossfade) / framesPerSecond());
     values.insert(QStringLiteral("fadeOut"), static_cast<double>(levels.fadeOut) / framesPerSecond());
     return values;
+}
+
+std::int64_t Timeline::shownCrossfade(std::size_t track, const Clip& clip) const {
+    const auto sequence = editor_->sequence();
+    const auto& clips = sequence->tracks[track]->clips;
+    const auto found = std::partition_point(clips.begin(), clips.end(), [&](const Clip& c) { return c.frames.end < clip.frames.start; });
+    const Clip* before = found == clips.end() ? nullptr : &*found;
+    try {
+        return crossfade(*sequence, before, clip);
+    } catch (const std::overflow_error&) {
+        return 0;
+    }
 }
 
 void Timeline::setLevel(const QString& name, double value) {
@@ -175,8 +188,18 @@ void Timeline::setLevel(const QString& name, double value) {
     const std::int64_t length = clip.frames.end - clip.frames.start;
     const auto frames = static_cast<std::int64_t>(std::llround(value * framesPerSecond()));
     if (name == QStringLiteral("volume")) levels.volume = Rational(std::llround(value * 10), 1000);
-    else if (name == QStringLiteral("fadeIn")) levels.fadeIn = std::min(frames, length - levels.fadeOut);
-    else if (name == QStringLiteral("fadeOut")) levels.fadeOut = std::min(frames, length - levels.fadeIn);
+    else if (name == QStringLiteral("fadeIn")) {
+        levels.fadeIn = std::min(frames, length - levels.fadeOut);
+        if (levels.fadeIn) levels.crossfade = 0;
+    } else if (name == QStringLiteral("fadeOut")) levels.fadeOut = std::min(frames, length - std::max(levels.fadeIn, levels.crossfade));
+    else if (name == QStringLiteral("crossfade")) {
+        levels.crossfade = std::min(frames, length - levels.fadeOut);
+        Clip wanted = clip;
+        wanted.levels = levels;
+        levels.crossfade = shownCrossfade(current->track, wanted);
+        if (levels.crossfade) levels.fadeIn = 0;
+        else if (frames) editor_->tell(tr("A crossfade needs a clip directly before this one, without a fade out and with more of its file after its end"));
+    }
     if (levels != clip.levels) editor_->apply(PlaceClip{selected_, clip.placement, levels});
     else Q_EMIT selectionChanged(); // the field shows what is stored
 }
@@ -330,6 +353,12 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
             const QColor color = track.kind == TrackKind::Video ? QColor(0x30, 0x59, 0x81) : QColor(0x19, 0x66, 0x5f);
             boxes.push_back({frame, chosen ? QColor(0xff, 0xb3, 0x63) : color});
             if (chosen && frame.width() > 5) boxes.push_back({frame.adjusted(2, 2, -2, -2), color});
+            // A lighter start shows a crossfade, as far as it is possible.
+            if (clip->levels.crossfade && !drag_) {
+                const auto end = clip->frames.start + shownCrossfade(order[line], *clip);
+                const qreal low = std::max(left, 0.), high = std::min(right, (static_cast<qreal>(end) - origin_) * zoom_);
+                if (high > low + 4) boxes.push_back({{low + 2, top + 5, high - low - 4, row - 10}, QColor(0x5f, 0x8f, 0xb8)});
+            }
             // A line along the top shows how long a fade lasts.
             const qreal in = (static_cast<qreal>(clip->frames.start + clip->levels.fadeIn) + shift - origin_) * zoom_;
             const qreal out = (static_cast<qreal>(clip->frames.end - clip->levels.fadeOut) + shift - origin_) * zoom_;

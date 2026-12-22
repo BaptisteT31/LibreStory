@@ -2,6 +2,7 @@
 #include "core/plan/plan.hpp"
 
 #include <algorithm>
+#include <stdexcept>
 
 namespace librestory {
 
@@ -10,33 +11,61 @@ Result<std::shared_ptr<const Plan>> Plan::compile(const Sequence& sequence, Rang
     if (const auto last = sampleBoundary(frames.end, sequence.rate, sequence.sampleRate); !last)
         return last.error();
 
-    std::vector<std::int64_t> cuts{frames.start, frames.end};
-    for (const auto& track : sequence.tracks)
-        for (const auto& clip : track->clips)
-            for (const std::int64_t edge : {clip.frames.start, clip.frames.end})
-                if (edge > frames.start && edge < frames.end) cuts.push_back(edge);
-    std::sort(cuts.begin(), cuts.end());
-    cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
-
-    auto plan = std::make_shared<Plan>();
-    plan->frames_ = frames;
-    plan->rate_ = sequence.rate;
-    plan->sampleRate_ = sequence.sampleRate;
-    plan->spans_.reserve(cuts.size() - 1);
-    std::vector<std::size_t> cursor(sequence.tracks.size());
-    for (std::size_t i = 1; i < cuts.size(); ++i) {
-        Span span{{cuts[i - 1], cuts[i]}, {}, {}};
-        for (std::size_t t = 0; t < sequence.tracks.size(); ++t) {
-            const Track& track = *sequence.tracks[t];
-            auto& next = cursor[t];
-            while (next < track.clips.size() && track.clips[next].frames.end <= span.frames.start) ++next;
-            if (next == track.clips.size() || !track.clips[next].frames.contains(span.frames.start)) continue;
-            auto& layers = track.kind == TrackKind::Video ? span.video : span.audio;
-            layers.push_back({track.id, track.clips[next]});
+    try {
+        std::vector<std::int64_t> cuts{frames.start, frames.end};
+        for (const auto& track : sequence.tracks) {
+            const Clip* before = nullptr;
+            for (const auto& clip : track->clips) {
+                const std::int64_t entered = clip.frames.start + (clip.levels.crossfade ? crossfade(sequence, before, clip) : 0);
+                for (const std::int64_t edge : {clip.frames.start, entered, clip.frames.end})
+                    if (edge > frames.start && edge < frames.end) cuts.push_back(edge);
+                before = &clip;
+            }
         }
-        plan->spans_.push_back(std::move(span));
+        std::sort(cuts.begin(), cuts.end());
+        cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+
+        auto plan = std::make_shared<Plan>();
+        plan->frames_ = frames;
+        plan->rate_ = sequence.rate;
+        plan->sampleRate_ = sequence.sampleRate;
+        plan->spans_.reserve(cuts.size() - 1);
+        struct Cursor {
+            std::size_t next = 0;
+            bool side = false;
+        };
+        std::vector<Cursor> cursors(sequence.tracks.size());
+        for (std::size_t i = 1; i < cuts.size(); ++i) {
+            Span span{{cuts[i - 1], cuts[i]}, {}, {}};
+            for (std::size_t t = 0; t < sequence.tracks.size(); ++t) {
+                const Track& track = *sequence.tracks[t];
+                auto& [next, side] = cursors[t];
+                while (next < track.clips.size() && track.clips[next].frames.end <= span.frames.start) {
+                    ++next;
+                    if (next < track.clips.size() && track.clips[next].levels.crossfade &&
+                        crossfade(sequence, &track.clips[next - 1], track.clips[next])) side = !side;
+                }
+                if (next == track.clips.size() || !track.clips[next].frames.contains(span.frames.start)) continue;
+                auto& layers = track.kind == TrackKind::Video ? span.video : span.audio;
+                const Clip& clip = track.clips[next];
+                const Clip* before = next ? &track.clips[next - 1] : nullptr;
+                const Range cross{clip.frames.start, clip.frames.start + (clip.levels.crossfade ? crossfade(sequence, before, clip) : 0)};
+                if (cross.contains(span.frames.start)) {
+                    Clip leaving = *before;
+                    if (leaving.reversed) leaving.sourceIn = leaving.sourceIn - sourceSpan(sequence, leaving, cross.end - cross.start);
+                    leaving.frames.end = cross.end;
+                    layers.push_back({track.id, leaving, clip.id, cross, true, !side});
+                    layers.push_back({track.id, clip, before->id, cross, false, side});
+                } else {
+                    layers.push_back({track.id, clip, {}, {}, false, side});
+                }
+            }
+            plan->spans_.push_back(std::move(span));
+        }
+        return std::shared_ptr<const Plan>(std::move(plan));
+    } catch (const std::overflow_error&) {
+        return Error::Overflow;
     }
-    return std::shared_ptr<const Plan>(std::move(plan));
 }
 
 const Span* Plan::at(std::int64_t frame) const {

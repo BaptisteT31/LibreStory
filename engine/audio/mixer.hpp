@@ -41,6 +41,7 @@ private:
 // Mixes the sound clips of a sequence to stereo at its sample rate. A sample
 // depends only on its position, never on how the requests were cut, so playback
 // and export give the same sound. One mixer serves one thread at a time.
+// A crossfade keeps the power of the sound, not its sum.
 // ponytail: speed changes the pitch, and cuts have no short fade.
 class Mixer {
 public:
@@ -67,13 +68,14 @@ private:
     static constexpr std::size_t openSources = 16;
     struct Source {
         TrackId track; // clips of one file on two tracks would fight over one reader
+        bool side;     // and so would both clips of a crossfade
         std::filesystem::path file;
         int stream;
         std::unique_ptr<SoundSource> reader;
         std::int64_t first = 0;     // of the kept samples
         std::vector<float> samples; // stereo, the end of the previous request
     };
-    Source* open(TrackId, const Asset&, const std::filesystem::path&, std::stop_token);
+    Source* open(TrackId, bool side, const Asset&, const std::filesystem::path&, std::stop_token);
     const float* window(Source&, std::int64_t first, std::int64_t last, std::stop_token);
     std::optional<Error> sum(Range samples, std::stop_token);
     void mix(const Layer&, Range samples, std::int64_t first, std::vector<float>& out, std::stop_token);

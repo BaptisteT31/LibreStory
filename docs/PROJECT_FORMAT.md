@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 4 · Not stable yet.** Schema 1 to 3 projects still open. The first edit or save writes them as schema 4. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 5 · Not stable yet.** Schema 1 to 4 projects still open. The first edit or save writes them as schema 5. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -32,6 +32,9 @@ A clip with another volume or with fades has `levels`, which schema 1 to 3 did n
 |---|---|
 | `volume` | Factor from 0 to 10, 1 for a picture |
 | `fadeIn`, `fadeOut` | Length in frames at the start and at the end of the clip. Together they fit into it |
+| `crossfade` | Length in frames at the start, during which the clip before it goes on and gives way. Schema 4 did not have it. Not together with `fadeIn` |
+
+A crossfade is shorter, or a plain cut, if the clip before it does not end there, has a fade out or has too little left in its file.
 
 A sound fades in proportion to time. A picture fades through its opacity.
 
