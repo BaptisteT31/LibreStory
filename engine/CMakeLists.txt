@@ -10,5 +10,5 @@ foreach(name avformat avcodec swscale avutil)
 endforeach()
 
 # FFmpeg types stay inside the source files of this library.
-add_library(librestory_media STATIC media/media.cpp media/audio.cpp media/convert.cpp audio/mixer.cpp)
+add_library(librestory_media STATIC media/media.cpp media/audio.cpp media/convert.cpp audio/mixer.cpp video/compose.cpp)
 target_link_libraries(librestory_media PUBLIC librestory_core PRIVATE FFmpeg::libraries)
