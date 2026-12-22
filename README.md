@@ -4,6 +4,8 @@ LibreStory is an open-source, Windows-first project to build a desktop non-linea
 
 **Stage: foundations.** There is no usable editor yet. The architecture is decided: C++20, Qt Quick, direct FFmpeg and D3D11 on Windows, with a CPU route. An interactive prototype plays a fixed synthetic multicamera sequence and supports seeking, a linked roll, picture-in-picture and a color lookup table.
 
+The headless editing core is being built in `core/`. It covers exact time, linked edits with undo and immutable render plans. [Build and test it](CONTRIBUTING.md#build-and-test-on-windows) with `./scripts/build.ps1`.
+
 The [phase 1 results](docs/PHASE_1_RESULTS.md) summarize what was measured. The [decision records](docs/adr/README.md) explain what was chosen and what would change it.
 
 Start with the [GPU and reverse playback guide](experiments/integrated/GPU_TRIALS.md) and [device-clock results](docs/GPU_REVERSE_SYNC.md). Double-click **LibreStory GPU.cmd** in the integrated trial directory after building to select a three-layer preview on Intel, NVIDIA or CPU proxies.
@@ -37,7 +39,7 @@ The five checks cover fractional frame rates, adjacent cuts, variable frame dura
 | How will we judge a prototype? | [Testing strategy](docs/TESTING_STRATEGY.md) · [Performance targets](docs/PERFORMANCE_STRATEGY.md) |
 | What can we redistribute? | [License and provenance](docs/LICENSE_ANALYSIS.md) |
 
-Early contributions are most useful as small, independently verifiable test cases with synthetic input. Open an issue describing the use case and expected result before proposing a change. Keep private recordings and personal data out of reports.
+See [how to contribute](CONTRIBUTING.md), the [security policy](SECURITY.md) and the [changelog](CHANGELOG.md). Keep private recordings and personal data out of reports.
 
 ## License
 

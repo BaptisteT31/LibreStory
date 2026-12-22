@@ -1,0 +1,14 @@
+# Changelog
+
+Notable changes to LibreStory. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). There is no release yet.
+
+## Unreleased
+
+### Added
+
+- Headless core: exact rational time, linked edit commands with bounded undo, immutable render plans, request cancellation and byte-bounded leases.
+- `librestory-headless`, a runner that applies edit commands and prints plans.
+- CMake build with debug and release presets, native tests and an independent Python model that checks random edits.
+- Architecture decision records 001 to 006.
+- Contributor guide, security policy and repository checks.
+- Phase 1 experiments and results.
