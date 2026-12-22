@@ -45,7 +45,7 @@ void Renderer::clear() {
 Renderer::Shared Renderer::draw(const Layers& layers, QSize size) {
     if (layers.pictures.empty()) return nullptr;
     // One picture that fills the canvas needs no copy.
-    const auto& [only, placement, share] = layers.pictures.front();
+    const auto& [only, placement, share, clip] = layers.pictures.front();
     if (layers.pictures.size() == 1 && placement == Placement{} && share == Rational{1} && QSize(only->width, only->height) == size) return only;
     std::vector<Drawing> drawings;
     for (auto layer = layers.pictures.rbegin(); layer != layers.pictures.rend(); ++layer)
@@ -145,7 +145,7 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
         for (std::size_t i = next; i < end; ++i) {
             if (!there(i)) continue;
             const Target& target = targets[i];
-            Layers::Picture picture{pictures[i - next], target.placement};
+            Layers::Picture picture{.image = pictures[i - next], .placement = target.placement, .clip = target.clip};
             const bool above = paired(i) && there(i + 1), below = i > 0 && paired(i - 1) && there(i - 1);
             if (above) picture.share = fine(target.share);
             else if (!below) fade(picture.placement, target.share); // the other one is missing

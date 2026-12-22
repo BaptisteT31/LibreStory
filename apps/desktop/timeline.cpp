@@ -155,6 +155,21 @@ void Timeline::place(const QString& name, double percent) {
         }
 }
 
+void Timeline::placeAt(double x, double y, double scale) {
+    const auto current = chosen();
+    if (!current || !(std::abs(x) <= 1e6 && std::abs(y) <= 1e6 && std::abs(scale) <= 1e6)) return;
+    Placement placement = current->clip.placement;
+    // A value that the mouse did not change keeps its exact fraction.
+    const auto set = [](Rational& value, double percent) {
+        const Rational rounded(std::llround(percent * 10), 1000);
+        if (std::abs(100. * static_cast<double>(value.num()) / static_cast<double>(value.den()) - percent) > 1e-6) value = rounded;
+    };
+    set(placement.x, x);
+    set(placement.y, y);
+    set(placement.scale, scale);
+    if (placement != current->clip.placement) editor_->apply(PlaceClip{selected_, placement});
+}
+
 QVariantMap Timeline::levels() const {
     QVariantMap values;
     const auto current = chosen();

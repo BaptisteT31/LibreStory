@@ -53,6 +53,8 @@ public:
     Q_INVOKABLE void removeSelected();
     // One value of placement(), exact to a tenth of a percent.
     Q_INVOKABLE void place(const QString& field, double percent);
+    // Three values of placement() in one edit, for the mouse.
+    Q_INVOKABLE void placeAt(double x, double y, double scale);
     // One value of levels(). A fade is cut to the room that the other one leaves.
     Q_INVOKABLE void setLevel(const QString& field, double value);
     Q_INVOKABLE void resetSelected();

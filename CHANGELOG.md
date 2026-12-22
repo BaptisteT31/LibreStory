@@ -21,6 +21,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Export to an MP4 file (H.264 and AAC) or a lossless MKV file (FFV1 and 24-bit FLAC), with a choice of size, quality and part. The keys I and O mark a part. The file gets its name only when it is complete.
 - A sound level meter. Sound that would exceed full scale is lowered smoothly instead of being cut off.
 - Volume for each sound, and fades for sounds and pictures.
+- Move and resize the selected picture with the mouse in the preview.
 - Crossfades between two neighboring clips, for pictures and sounds.
 - Project format 5. Formats 1 to 4 still open.
 - `librestory-headless`, a runner that applies edit commands and prints plans.
