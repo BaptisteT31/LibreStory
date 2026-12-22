@@ -195,6 +195,8 @@ int main(int argc, char** argv) {
     save("window-import.png");
     CHECK(goTo(90) == 0 && preview->message().isEmpty()); // black after the end
 
+    for (int frame = 89; frame >= 0; --frame) CHECK(goTo(frame) == frame); // prepared in groups
+
     // Fast scrubbing ends on the right picture.
     for (int i = 0; i < 300; ++i) {
         timeline->goTo(i * 37 % 90);

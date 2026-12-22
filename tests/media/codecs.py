@@ -79,7 +79,18 @@ def main():
                        input=frames, check=True, timeout=120)
         first = 30 if name == "trimmed.mp4" else 0
         result = subprocess.run([sys.argv[1], str(path), str(COUNT - first), str(first)], capture_output=True, text=True, timeout=200)
-        return name, result.returncode, result.stderr.strip()
+        if result.returncode:
+            return name, result.returncode, result.stderr.strip()
+        # The same file on the first two GPUs. Status 77 means that one cannot do it.
+        used = []
+        for adapter in "01":
+            result = subprocess.run([sys.argv[1], str(path), str(COUNT - first), str(first), adapter],
+                                    capture_output=True, text=True, timeout=200)
+            if result.returncode not in (0, 77):
+                return f"{name} on GPU {adapter}", result.returncode, result.stderr.strip()
+            if result.returncode == 0:
+                used.append(adapter)
+        return f"{name} (GPU: {', '.join(used) or 'none'})", 0, ""
 
     def listen(case):
         name, (rate, options, *expected) = case

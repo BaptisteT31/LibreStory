@@ -5,8 +5,10 @@
 #include <condition_variable>
 #include <list>
 #include <mutex>
+#include <tuple>
 
 #include "apps/desktop/editor.hpp"
+#include "core/runtime/lease_cache.hpp"
 
 namespace librestory {
 
@@ -44,6 +46,7 @@ protected:
     QSGNode* updatePaintNode(QSGNode*, UpdatePaintNodeData*) override;
 
 private:
+    static constexpr std::size_t cacheBytes = 256u << 20;
     struct Job {
         std::uint64_t number = 0;
         std::int64_t frame = 0;
@@ -57,7 +60,10 @@ private:
         std::filesystem::path file;
         int stream;
         VideoReader reader;
+        std::uint64_t number; // tells apart two openings of one file
+        std::size_t last = 0; // picture of the previous request
     };
+    using Key = std::tuple<std::uint64_t, std::size_t, int, int>; // opening, picture, box
 
     void request();
     void publish(std::uint64_t number, std::int64_t frame, QImage, const QString& message);
@@ -79,7 +85,10 @@ private:
     std::condition_variable_any wake_;
     std::optional<Job> waiting_;
     bool release_ = false; // close all files, so that the folder of a closed project can move
-    std::list<Source> sources_; // worker only, most recent first
+    // Worker only, most recent first.
+    std::list<Source> sources_;
+    std::uint64_t openings_ = 0;
+    LeaseCache<Key, QImage> images_{cacheBytes};
     std::jthread worker_;       // last, so that it starts after the rest
 };
 
