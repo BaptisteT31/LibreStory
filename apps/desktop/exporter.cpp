@@ -3,7 +3,10 @@
 
 #include <algorithm>
 #include <cmath>
-#include <future>
+#include <condition_variable>
+#include <deque>
+#include <exception>
+#include <mutex>
 #include <new>
 
 #include "apps/desktop/renderer.hpp"
@@ -18,6 +21,54 @@ bool same(const std::filesystem::path& a, const std::filesystem::path& b) {
     std::error_code missing;
     return std::filesystem::equivalent(a, b, missing) && !missing;
 }
+
+// Makes values on one thread for another one, in order and a few ahead. The thread
+// lasts, because a new one for each picture started 10 ms late and more while the
+// encoder was working.
+template <class T>
+class Ahead {
+public:
+    static constexpr std::size_t most = 2; // large pictures
+
+    template <class Make>
+    Ahead(std::int64_t first, std::int64_t end, Make make)
+        : thread_([this, first, end, make = std::move(make)](std::stop_token stop) {
+              try {
+                  for (std::int64_t i = first; i < end; ++i) {
+                      T value = make(i, stop);
+                      std::unique_lock lock(mutex_);
+                      if (!changed_.wait(lock, stop, [&] { return ready_.size() < most; })) return;
+                      ready_.push_back(std::move(value));
+                      changed_.notify_all();
+                  }
+              } catch (...) {
+                  const std::lock_guard lock(mutex_);
+                  failure_ = std::current_exception();
+                  changed_.notify_all();
+              }
+          }) {}
+
+    // The next value. Throws what making it threw.
+    T take() {
+        std::unique_lock lock(mutex_);
+        changed_.wait(lock, [&] { return !ready_.empty() || failure_; });
+        if (ready_.empty()) std::rethrow_exception(failure_);
+        T value = std::move(ready_.front());
+        ready_.pop_front();
+        changed_.notify_all();
+        return value;
+    }
+
+    // Ends early. The value being made and an error in its place can still be taken.
+    void stop() { thread_.request_stop(); }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable_any changed_;
+    std::deque<T> ready_;
+    std::exception_ptr failure_;
+    std::jthread thread_; // last, so that it stops first
+};
 
 std::int64_t endOf(const Sequence& sequence) {
     std::int64_t end = 0;
@@ -176,27 +227,27 @@ std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& enco
         const auto found = std::ranges::find_if(sequence.assets, [&](const auto& entry) { return &entry.second == &asset; });
         return found == sequence.assets.end() ? std::filesystem::path{} : job.paths.at(found->first);
     };
-    // Pictures are made on another thread while the previous one is encoded.
+    // Pictures are made on another thread while earlier ones are encoded.
     struct Made { Renderer::Shared image; QString problem; };
-    const auto make = [&](std::int64_t frame) -> Made {
+    const auto make = [&](std::int64_t frame, std::stop_token ended) -> Made {
         const auto plan = Plan::compile(sequence, {frame, frame + 1});
         if (!plan) return {nullptr, tr("this edit cannot be written to a file")};
         const auto targets = Renderer::targets(sequence, **plan, frame, size, pathOf);
-        const auto layers = renderer.visible(targets, size, stop);
+        const auto layers = renderer.visible(targets, size, ended);
         if (!layers.problem.isEmpty()) return {nullptr, layers.problem};
         return {Renderer::draw(layers, size), {}};
     };
     const auto black = [&] {
         const auto count = static_cast<std::size_t>(size.width()) * static_cast<std::size_t>(size.height());
-        return std::make_shared<const Image>(Image{size.width(), size.height(), std::vector<std::uint32_t>(count, 0xff000000u)});
+        return std::make_shared<const Image>(Image{size.width(), size.height(), Pixels(count, 0xff000000u)});
     }();
-    auto next = std::async(std::launch::async, make, job.frames.start);
+    Ahead<Made> pictures(job.frames.start, job.frames.end, make);
+    const std::stop_callback forward(stop, [&] { pictures.stop(); });
     int percent = 0;
     for (std::int64_t frame = job.frames.start; frame < job.frames.end; ++frame) {
-        Made made = next.get();
+        Made made = pictures.take();
         if (stop.stop_requested()) return std::nullopt;
         if (!made.problem.isEmpty()) return tr("frame %1, %2").arg(frame).arg(made.problem);
-        if (frame + 1 < job.frames.end) next = std::async(std::launch::async, make, frame + 1);
         if (!made.image) made.image = black;
         if (const auto error = writer.picture(*made.image)) return explain(*error);
         const auto first = sampleBoundary(frame, sequence.rate, sequence.sampleRate);

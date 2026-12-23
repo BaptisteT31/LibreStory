@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "core/runtime/byte_source.hpp"
+#include "core/runtime/recycled.hpp"
 #include "core/time/time.hpp"
 
 // Reads local media files. Every call is bounded and returns a typed error.
@@ -102,10 +103,11 @@ struct Picture {
 };
 
 // Upright picture with square pixels, one 0xffRRGGBB value per pixel.
+using Pixels = std::vector<std::uint32_t, Recycled<std::uint32_t>>;
 struct Image {
     int width = 0;
     int height = 0;
-    std::vector<std::uint32_t> pixels;
+    Pixels pixels;
 };
 
 // Fits a picture into a box without enlarging it. The stream gives rotation and

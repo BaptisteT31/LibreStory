@@ -24,6 +24,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Volume for each sound, and fades for sounds and pictures.
 - Fix a few columns too many at the left of cropped videos that the CPU decodes.
 - Click an empty part of a track and press Delete to close it.
+- Export 4K faster, by using the memory of pictures again.
 - Mix pictures on several processor cores. Transparency and crossfades are about two to four times faster.
 - Pictures that the GPU decodes are also converted on the GPU. A 4K picture is ready several times faster.
 - Delete a clip and close its gap with Shift and Delete, or the **Ripple delete** button. What follows on the same tracks moves back with its linked clips.

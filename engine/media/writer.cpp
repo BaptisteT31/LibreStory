@@ -61,6 +61,7 @@ struct MediaWriter::State {
     bool hardware = false;
     std::unique_ptr<SwsContext, FreeScaler> scaler;
     std::int64_t frames = 0, samples = 0;
+    std::vector<Frame> targets; // converted pictures, used again once the encoder is done with them
     std::vector<float> waiting; // sound that does not fill a block yet
 
     State(const std::filesystem::path& path, const WriterSettings& settings) {
@@ -170,10 +171,21 @@ struct MediaWriter::State {
         if (image.width != video->width || image.height != video->height ||
             image.pixels.size() != static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height))
             throw Failed{Error::InvalidArgument};
-        const Frame source(av_frame_alloc()), target(av_frame_alloc());
-        if (!source || !target) throw std::bad_alloc();
-        source->width = target->width = image.width;
-        source->height = target->height = image.height;
+        const Frame source(av_frame_alloc());
+        if (!source) throw std::bad_alloc();
+        auto free = std::find_if(targets.begin(), targets.end(), [](const Frame& frame) { return av_frame_is_writable(frame.get()) > 0; });
+        if (free == targets.end()) {
+            Frame made(av_frame_alloc());
+            if (!made) throw std::bad_alloc();
+            made->width = video->width;
+            made->height = video->height;
+            made->format = video->pix_fmt;
+            if (av_frame_get_buffer(made.get(), 0) < 0) throw std::bad_alloc();
+            free = targets.insert(targets.end(), std::move(made));
+        }
+        AVFrame* const target = free->get();
+        source->width = image.width;
+        source->height = image.height;
         source->format = AV_PIX_FMT_0RGB32;
         // The scaler only reads it, but it wants a counted buffer.
         source->data[0] = reinterpret_cast<std::uint8_t*>(const_cast<std::uint32_t*>(image.pixels.data()));
@@ -181,15 +193,14 @@ struct MediaWriter::State {
         source->buf[0] = av_buffer_create(source->data[0], image.pixels.size() * 4, [](void*, std::uint8_t*) {}, nullptr,
                                           AV_BUFFER_FLAG_READONLY);
         if (!source->buf[0]) throw std::bad_alloc();
-        target->format = video->pix_fmt;
-        encoded(sws_scale_frame(scaler.get(), target.get(), source.get()));
+        encoded(sws_scale_frame(scaler.get(), target, source.get()));
         target->color_primaries = video->color_primaries;
         target->color_trc = video->color_trc;
         target->colorspace = video->colorspace;
         target->color_range = video->color_range;
         target->pts = frames++;
         target->duration = 1;
-        send(video.get(), 0, target.get());
+        send(video.get(), 0, target);
     }
 
     void sound(std::span<const float> stereo, bool last) {
