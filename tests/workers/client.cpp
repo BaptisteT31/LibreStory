@@ -59,6 +59,24 @@ int main(int argc, char** argv) {
             const auto image = remote.read(i, 4000, 4000);
             CHECK(image && image->width == fixtureWidth && image->height == fixtureHeight && shown(*image) == static_cast<int>(i));
         }
+        { // The GPU also works in there. Its pixels are recognized by their rounding.
+            Fixture film;
+            film.codec = "h264_mf";
+            film.bFrames = 0;
+            film.blue = 101;
+            film.red = 173;
+            film.times = picture.times;
+            const auto path = folder / "film.mp4";
+            write(path, film);
+            auto here = std::move(VideoReader::open(path, 0, {}, {}, {.hardware = true})).value();
+            const auto there = std::move(RemoteVideo::open(media, path, 0, {}, {}, {.hardware = true})).value().read(5, 211, 211);
+            const auto mine = here.show(5, 211, 211);
+            const auto cpu = toImage(*std::move(VideoReader::open(path, 0)).value().read(5), here.info(), 211, 211);
+            CHECK(there && mine && cpu && there->pixels.size() == cpu->pixels.size());
+            const bool telling = here.converted() && !std::equal(cpu->pixels.begin(), cpu->pixels.end(), mine->pixels);
+            std::printf("GPU conversion: %s\n", telling ? "compared with the media process" : "not available, or not told apart");
+            if (telling) CHECK(std::equal(there->pixels.begin(), there->pixels.end(), mine->pixels));
+        }
         const auto small = remote.read(3, 100, 100);
         CHECK(small && small->width == 100 && small->height == 55);
         CHECK(remote.indexAt(Rational{100}).error() == Error::NoPicture && remote.read(60, 100, 100).error() == Error::NoPicture);

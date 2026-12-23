@@ -104,6 +104,38 @@ void sameAsSoftware(const fs::path& path, const Decoding& decoding) {
     for (const std::size_t index : {101u, 20u}) compare(index);
 }
 
+// What the GPU converts looks like what the CPU converts, also after it fails.
+void sameColors(const fs::path& path, const Decoding& decoding) {
+    auto hard = std::move(VideoReader::open(path, videoStream(path), {}, patient, decoding)).value();
+    auto soft = std::move(VideoReader::open(path, videoStream(path))).value();
+    // Not below 33 pixels: there the CPU is up to 17 levels away from the exact
+    // result in a corner, and the GPU half a level.
+    ImageConverter converter;
+    const auto compare = [&](std::size_t index, int width, int height) {
+        const auto want = converter(*soft.read(index), soft.info(), width, height);
+        const auto got = hard.show(index, width, height);
+        CHECK(want && got && got->width == want->width && got->height == want->height);
+        std::size_t far = 0;
+        for (std::size_t i = 0; i < want->pixels.size(); ++i) {
+            CHECK(got->pixels[i] >> 24 == 255);
+            for (const int shift : {0, 8, 16}) {
+                const int off = std::abs(static_cast<int>(got->pixels[i] >> shift & 255) - static_cast<int>(want->pixels[i] >> shift & 255));
+                CHECK(off <= 5); // the CPU rounds the weights of its filter
+                far += off > 1;
+            }
+        }
+        CHECK(far * 200 <= want->pixels.size() * 3);
+    };
+    for (const auto& [width, height] : {std::pair{4000, 4000}, {200, 200}, {4000, 4000}, {101, 99}, {33, 4000}}) {
+        for (const std::size_t index : {0u, 7u}) compare(index, width, height);
+        CHECK(hard.converted());
+    }
+    CHECK(hard.show(0, 0, 10).error() == Error::InvalidArgument && hard.show(hard.size(), 10, 10).error() == Error::NoPicture);
+    hard.failHardware();
+    for (const std::size_t index : {7u, 8u}) compare(index, 200, 200);
+    CHECK(!hard.converted() && !hard.accelerated());
+}
+
 void timesAndRanges(const fs::path& folder) {
     // T02: unequal durations, a gap and a start away from zero.
     Fixture fixture;
@@ -383,6 +415,16 @@ int main(int argc, char** argv) {
         if (!reader.accelerated()) return 77; // no such adapter, or a format it cannot decode
         exact(argv[1], static_cast<std::size_t>(std::atoi(argv[2])), std::atoi(argv[3]), decoding);
         sameAsSoftware(argv[1], decoding);
+        return 0;
+    }
+    if (argc == 3) {
+        const Decoding decoding{true, std::atoi(argv[2])};
+        auto opened = VideoReader::open(argv[1], videoStream(argv[1]), {}, patient, decoding);
+        CHECK(opened);
+        VideoReader reader = std::move(opened).value();
+        CHECK(reader.read(0));
+        if (!reader.accelerated()) return 77;
+        sameColors(argv[1], decoding);
         return 0;
     }
     if (argc == 4) {

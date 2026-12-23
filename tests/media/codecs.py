@@ -41,6 +41,18 @@ CASES = {
 }
 
 
+# Pictures with fine colors, for the conversion on the GPU: format, encoder, matrix, range, rotation and size.
+# Sizes that are not a multiple of 16 leave a part of the surface unused. The first one is also cropped at the left and top.
+COLORS = {
+    "hd.mp4": ("yuv420p", "libx264", "bt709", "limited", 0, "1282x726"),
+    "small.mp4": ("yuv420p", "libx264", "smpte170m", "limited", 90, "322x182"),
+    "full.mp4": ("yuv420p", "libx264", "bt709", "full", 180, "642x360"),
+    "deep.mp4": ("yuv420p10le", "libx265", "bt709", "limited", 270, "642x362"),
+    "deep-full.mp4": ("yuv420p10le", "libx265", "bt709", "full", 0, "642x362"),
+    "wide.mp4": ("yuv420p10le", "libx265", "bt2020nc", "limited", 0, "642x362"),
+}
+
+
 # A sound that changes all the time, so a shift cannot go unnoticed.
 SOUND = "aevalsrc='0.3*sin(2*PI*t*(200+40*t))+0.05*random(0)|0.3*sin(2*PI*t*(330+25*t))':s={}:d=12"
 
@@ -92,6 +104,24 @@ def main():
                 used.append(adapter)
         return f"{name} (GPU: {', '.join(used) or 'none'})", 0, ""
 
+    def colors(case):
+        name, (pixels, codec, matrix, scope, rotation, size) = case
+        path, plain = Path(folder) / f"colors-{name}", Path(folder) / f"plain-{name}"
+        subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s={size}:r=30:d=1", "-vf",
+                        f"noise=alls=20:allf=t,format={pixels}", "-c:v", codec, "-crf", "12", "-colorspace", matrix, "-color_range",
+                        scope, *(["-x265-params", "log-level=error"] if codec == "libx265" else []), str(plain)], check=True, timeout=120)
+        subprocess.run([ffmpeg, "-v", "error", "-display_rotation", str(-rotation), "-i", str(plain), "-c", "copy",
+                        *(["-bsf:v", "h264_metadata=crop_left=4:crop_top=6"] if name == "hd.mp4" else []), str(path)],
+                       check=True, timeout=120)
+        used = []
+        for adapter in "01":
+            result = subprocess.run([sys.argv[1], str(path), adapter], capture_output=True, text=True, timeout=200)
+            if result.returncode not in (0, 77):
+                return f"colors of {name} on GPU {adapter}", result.returncode, result.stderr.strip()
+            if result.returncode == 0:
+                used.append(adapter)
+        return f"colors of {name} (GPU: {', '.join(used) or 'none'})", 0, ""
+
     def listen(case):
         name, (rate, options, *expected) = case
         path = Path(folder) / name
@@ -103,7 +133,7 @@ def main():
         return name, result.returncode, result.stderr.strip()
 
     with tempfile.TemporaryDirectory(prefix="librestory-codecs-") as folder, ThreadPoolExecutor(3) as pool:
-        results = list(pool.map(run, CASES.items())) + list(pool.map(listen, SOUNDS.items()))
+        results = list(pool.map(run, CASES.items())) + list(pool.map(colors, COLORS.items())) + list(pool.map(listen, SOUNDS.items()))
     for name, status, message in results:
         print(name, "ok" if status == 0 else f"FAILED {status} {message}")
     sys.exit(any(status for _, status, _ in results))

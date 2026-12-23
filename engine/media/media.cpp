@@ -7,7 +7,7 @@
 #include <thread>
 #include <utility>
 
-#include "engine/media/ffmpeg.hpp"
+#include "engine/media/gpu.hpp"
 
 namespace librestory {
 
@@ -123,6 +123,9 @@ struct VideoReader::State {
     std::uint64_t decoded = 0;
     std::unique_ptr<AVBufferRef, Release<AVBufferRef, av_buffer_unref>> device; // empty when the CPU decodes
     bool failing = false;
+    ImageConverter converter;
+    GpuConverter gpu;
+    bool converted = false;
 
     static AVPixelFormat choose(AVCodecContext*, const AVPixelFormat* formats) {
         // FFmpeg asks again without the hardware format if the GPU refuses the stream.
@@ -141,6 +144,8 @@ struct VideoReader::State {
         if (!codec) throw std::bad_alloc();
         if (avcodec_parameters_to_context(codec.get(), source.codecpar) < 0) throw Failed{Error::UnsupportedMedia};
         codec->max_pixels = limits.pixels;
+        // Otherwise FFmpeg leaves some of the columns that the stream hides at the left.
+        codec->flags |= AV_CODEC_FLAG_UNALIGNED;
         codec->pkt_timebase = source.time_base;
         // Each frame thread delays the first picture after a jump by one more
         // picture, and does not help a GPU.
@@ -172,10 +177,45 @@ struct VideoReader::State {
         return copy;
     }
 
-    std::shared_ptr<AVFrame> picture(std::size_t index) {
-        if (last != index) find(index);
-        last = index;
-        return hold();
+    // Finds a picture and uses it. If the GPU fails, does it again with the CPU.
+    template <class Use>
+    auto with(std::size_t index, std::stop_token stop, Use use) {
+        if (index >= times.size()) throw Failed{Error::NoPicture};
+        guard.begin(std::move(stop), limits.request);
+        guard.check();
+        const auto attempt = [&] {
+            if (last != index) find(index);
+            last = index;
+            return use();
+        };
+        try {
+            return attempt();
+        } catch (const Failed& failed) {
+            // A lost device, a driver error or a damaged stream. The CPU takes over
+            // for good, because it also explains damage better.
+            if (!device || failed.error != Error::DecodeFailed) throw;
+            device.reset();
+            last.reset();
+            av_frame_unref(frame.get());
+            start();
+            return attempt();
+        }
+    }
+
+    Picture describe(std::size_t index, std::shared_ptr<AVFrame> held) const {
+        Picture picture;
+        picture.index = index;
+        picture.time = Rational{times[index]} * timeBase;
+        picture.width = held->width;
+        picture.height = held->height;
+        picture.format = text(av_get_pix_fmt_name(static_cast<AVPixelFormat>(held->format)));
+        for (std::size_t i = 0; i < picture.planes.size(); ++i) {
+            picture.planes[i] = held->data[i];
+            picture.strides[i] = held->linesize[i];
+        }
+        picture.damaged = (held->flags & AV_FRAME_FLAG_CORRUPT) || held->decode_error_flags;
+        picture.owner = std::move(held);
+        return picture;
     }
 
     // Reads one packet of the stream. False at the end of the file.
@@ -360,38 +400,34 @@ std::optional<std::size_t> VideoReader::indexAt(const Rational& seconds) const {
     return state_->map->at(floor(seconds / state_->timeBase));
 }
 
+bool VideoReader::converted() const { return state_->converted; }
+
 Result<Picture> VideoReader::read(std::size_t index, std::stop_token stop) {
-    State& state = *state_;
-    if (index >= state.times.size()) return Error::NoPicture;
     return guarded([&] {
-        state.guard.begin(std::move(stop), state.limits.request);
-        state.guard.check();
-        std::shared_ptr<AVFrame> held;
-        try {
-            held = state.picture(index);
-        } catch (const Failed& failed) {
-            // A lost device, a driver error or a damaged stream. The CPU takes over
-            // for good, because it also explains damage better.
-            if (!state.device || failed.error != Error::DecodeFailed) throw;
-            state.device.reset();
-            state.last.reset();
-            av_frame_unref(state.frame.get());
-            state.start();
-            held = state.picture(index);
-        }
-        Picture picture;
-        picture.index = index;
-        picture.time = Rational{state.times[index]} * state.timeBase;
-        picture.width = held->width;
-        picture.height = held->height;
-        picture.format = text(av_get_pix_fmt_name(static_cast<AVPixelFormat>(held->format)));
-        for (std::size_t i = 0; i < picture.planes.size(); ++i) {
-            picture.planes[i] = held->data[i];
-            picture.strides[i] = held->linesize[i];
-        }
-        picture.damaged = (held->flags & AV_FRAME_FLAG_CORRUPT) || held->decode_error_flags;
-        picture.owner = std::move(held);
-        return picture;
+        return state_->with(index, std::move(stop), [&] { return state_->describe(index, state_->hold()); });
+    });
+}
+
+Result<ImageConverter::View> VideoReader::show(std::size_t index, int maximumWidth, int maximumHeight, std::stop_token stop) {
+    if (maximumWidth <= 0 || maximumHeight <= 0) return Error::InvalidArgument;
+    State& state = *state_;
+    return guarded([&] {
+        return state.with(index, std::move(stop), [&] {
+            state.converted = false;
+            const AVFrame& frame = *state.frame;
+            if (frame.format == AV_PIX_FMT_D3D11 && !state.failing) {
+                const Size size = fit({frame.width - static_cast<int>(frame.crop_left), frame.height - static_cast<int>(frame.crop_top)},
+                                      state.info, {maximumWidth, maximumHeight});
+                if (const auto* pixels = state.gpu.convert(frame, state.info, size)) {
+                    state.converted = true;
+                    const bool turned = state.info.rotation % 180;
+                    return ImageConverter::View{turned ? size.height : size.width, turned ? size.width : size.height, pixels};
+                }
+            }
+            const auto seen = state.converter.view(state.describe(index, state.hold()), state.info, maximumWidth, maximumHeight);
+            if (!seen) throw Failed{seen.error()};
+            return *seen;
+        });
     });
 }
 

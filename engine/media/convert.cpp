@@ -3,22 +3,14 @@
 #include <cstring>
 #include <thread>
 
-#include "engine/media/ffmpeg.hpp"
+#include "engine/media/gpu.hpp"
 #include "engine/media/media.hpp"
 
 namespace librestory {
 
-using namespace media;
+namespace media {
 
-namespace {
-
-struct Size {
-    int width;
-    int height;
-};
-
-// Largest size with the display aspect that fits, for a picture before rotation.
-Size fit(const Picture& picture, const StreamInfo& stream, Size box) {
+Size fit(Size picture, const StreamInfo& stream, Size box) {
     if (stream.rotation % 180) std::swap(box.width, box.height);
     // Wide pixels are stretched, tall ones squeezed, so no line is ever lost.
     const double aspect = static_cast<double>(stream.pixelAspect.num()) / static_cast<double>(stream.pixelAspect.den());
@@ -27,6 +19,19 @@ Size fit(const Picture& picture, const StreamInfo& stream, Size box) {
     return {std::clamp(static_cast<int>(width * scale + 0.5), 1, box.width),
             std::clamp(static_cast<int>(height * scale + 0.5), 1, box.height)};
 }
+
+int matrixOf(const AVFrame& frame) {
+    // Without a declared matrix, HD is BT.709 and smaller pictures are BT.601.
+    return frame.colorspace != AVCOL_SPC_UNSPECIFIED ? frame.colorspace
+           : frame.height >= 720                     ? AVCOL_SPC_BT709
+                                                     : AVCOL_SPC_SMPTE170M;
+}
+
+} // namespace media
+
+using namespace media;
+
+namespace {
 
 Image rotated(Image image, int degrees) {
     if (degrees == 0) return image;
@@ -106,12 +111,8 @@ Result<ImageConverter::View> ImageConverter::view(const Picture& picture, const 
     if (!picture.owner || maximumWidth <= 0 || maximumHeight <= 0) return Error::InvalidArgument;
     const auto& frame = *static_cast<const AVFrame*>(picture.owner.get());
     const auto format = static_cast<AVPixelFormat>(frame.format);
-    const Size size = fit(picture, stream, {maximumWidth, maximumHeight});
-    // Without a declared matrix, HD is BT.709 and smaller pictures are BT.601.
-    const int matrix = frame.colorspace != AVCOL_SPC_UNSPECIFIED ? frame.colorspace
-                       : frame.height >= 720                     ? AVCOL_SPC_BT709
-                                                                 : AVCOL_SPC_SMPTE170M;
-    SwsContext* const scaler = state_->prepared({frame.width, frame.height, format, size.width, size.height, matrix,
+    const Size size = fit({picture.width, picture.height}, stream, {maximumWidth, maximumHeight});
+    SwsContext* const scaler = state_->prepared({frame.width, frame.height, format, size.width, size.height, matrixOf(frame),
                                          frame.color_range == AVCOL_RANGE_JPEG});
     if (!scaler) return Error::UnsupportedMedia;
     Frame& target = state_->target;
