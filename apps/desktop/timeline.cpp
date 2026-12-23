@@ -62,6 +62,7 @@ void Timeline::refresh() {
         selectedLink_ = {};
         grabbed_.reset();
         drag_ = 0;
+        snapped_.reset();
         dragTrack_.reset();
     }
     Q_EMIT tracksChanged();
@@ -181,6 +182,38 @@ std::int64_t Timeline::trimmable(const Hit& target, std::int64_t delta) const {
     } catch (const std::overflow_error&) {
         return 0;
     }
+}
+
+std::int64_t Timeline::snap(std::int64_t delta) {
+    const auto sequence = editor_->sequence();
+    std::vector<std::int64_t> moving; // edges, where the drag puts them
+    for (const auto& track : sequence->tracks)
+        for (const auto& clip : track->clips)
+            if (follows(clip)) {
+                if (edge_ != Edge::Tail) moving.push_back(clip.frames.start + delta);
+                if (edge_ != Edge::Head) moving.push_back(clip.frames.end + delta);
+            }
+    std::optional<std::int64_t> best;
+    snapped_.reset();
+    const auto offer = [&](std::int64_t frame) {
+        for (const std::int64_t edge : moving) {
+            const std::int64_t step = frame - edge;
+            if (static_cast<qreal>(std::abs(step)) * zoom_ > pull || (best && std::abs(step) >= std::abs(*best))) continue;
+            best = step;
+            snapped_ = frame;
+        }
+    };
+    offer(0);
+    offer(playhead_);
+    for (const std::int64_t mark : {markIn_, markOut_})
+        if (mark >= 0) offer(mark);
+    for (const auto& track : sequence->tracks)
+        for (const auto& clip : track->clips)
+            if (!follows(clip)) {
+                offer(clip.frames.start);
+                offer(clip.frames.end);
+            }
+    return delta + best.value_or(0);
 }
 
 std::optional<Timeline::Hit> Timeline::chosen() const {
@@ -356,6 +389,7 @@ void Timeline::mousePressEvent(QMouseEvent* event) {
     dragTrack_.reset();
     grabbed_.reset();
     if (target) grabbed_ = event->position();
+    beforeGrab_ = playhead_;
     Q_EMIT selectionChanged();
     setPlayhead(frameAt(event->position().x()));
 }
@@ -370,6 +404,9 @@ void Timeline::mouseMoveEvent(QMouseEvent* event) {
     const qreal distance = x - grabbed_->x(), y = event->position().y();
     const int shake = QGuiApplication::styleHints()->startDragDistance();
     dragTrack_ = edge_ != Edge::None || std::abs(y - grabbed_->y()) < shake ? std::nullopt : dropTrack(y);
+    snapped_.reset();
+    // A click moves the playhead. A drag leaves it, so that clips can be brought to it.
+    if ((dragTrack_ || std::abs(distance) >= shake) && beforeGrab_) setPlayhead(*std::exchange(beforeGrab_, std::nullopt));
     if (drag_ == 0 && std::abs(distance) < shake) {
         update();
         return;
@@ -378,12 +415,17 @@ void Timeline::mouseMoveEvent(QMouseEvent* event) {
     if (edge_ == Edge::FadeIn || edge_ == Edge::FadeOut) {
         const auto target = chosen();
         drag_ = target ? fadable(target->clip, drag_) : 0;
-    } else if (edge_ != Edge::None) {
+    } else if (!(event->modifiers() & Qt::ShiftModifier)) {
+        drag_ = snap(drag_);
+    }
+    if (edge_ == Edge::Head || edge_ == Edge::Tail) {
+        const std::int64_t wanted = drag_;
         // Linked clips are trimmed together, so the tightest limit counts.
         const auto sequence = editor_->sequence();
         for (std::size_t t = 0; t < sequence->tracks.size(); ++t)
             for (const auto& clip : sequence->tracks[t]->clips)
-                if (clip.id == selected_ || (selectedLink_ && clip.link == selectedLink_)) drag_ = trimmable({t, clip}, drag_);
+                if (follows(clip)) drag_ = trimmable({t, clip}, drag_);
+        if (drag_ != wanted) snapped_.reset();
     }
     update();
 }
@@ -393,6 +435,7 @@ void Timeline::mouseReleaseEvent(QMouseEvent*) {
     const auto line = std::exchange(dragTrack_, std::nullopt);
     const bool moved = grabbed_ && (delta || line);
     grabbed_.reset();
+    snapped_.reset();
     // One drag is one edit, so one undo takes it back.
     const Edge edge = std::exchange(edge_, Edge::None);
     if (!moved || !editor_) return update();
@@ -410,6 +453,7 @@ void Timeline::mouseReleaseEvent(QMouseEvent*) {
 
 void Timeline::mouseUngrabEvent() {
     grabbed_.reset();
+    snapped_.reset();
     drag_ = 0;
     edge_ = Edge::None;
     dragTrack_.reset();
@@ -465,7 +509,7 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
                                          [&](const Clip& c) { return c.frames.end <= first; });
         for (; clip != clips.end() && clip->frames.start < last; ++clip) {
             if (dragTrack_ && clip->id == selected_) continue; // drawn on its new track below
-            const bool chosen = clip->id == selected_ || (selectedLink_ && clip->link == selectedLink_);
+            const bool chosen = follows(*clip);
             const auto shift = static_cast<qreal>(chosen ? drag_ : 0);
             const qreal head = edge_ == Edge::None || edge_ == Edge::Head ? shift : 0, tail = edge_ == Edge::None || edge_ == Edge::Tail ? shift : 0;
             const qreal left = std::max(-2., (static_cast<qreal>(clip->frames.start) + head - origin_) * zoom_);
@@ -506,6 +550,8 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
     }
     const qreal x = (static_cast<qreal>(playhead_) - origin_) * zoom_;
     if (!order.empty()) boxes.push_back({{x, 0, 2, static_cast<qreal>(order.size()) * row}, QColor(0xf1, 0xf4, 0xf7)});
+
+    if (snapped_) boxes.push_back({{(static_cast<qreal>(*snapped_) - origin_) * zoom_, 0, 2, static_cast<qreal>(order.size()) * row}, QColor(0x65, 0xc7, 0xff)});
 
     // Plain rectangles, because the software renderer ignores custom geometry.
     // That renderer also loses the position of children under a plain QSGNode.
