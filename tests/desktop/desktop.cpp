@@ -176,6 +176,37 @@ int main(int argc, char** argv) {
     trim(dragged.frames.start, 2, -300); // the clip before it leaves no room
     CHECK(digest(*editor.sequence()) == start && !editor.canUndo());
 
+    // Drag the handles of the fades. They exist on the selected clip only, and belong to one clip.
+    const auto fade = [&](std::int64_t frame, int inside, std::int64_t frames, bool release = true) {
+        const QPoint knob = at(frame, 0) + QPoint(inside, -13), end = knob + QPoint(static_cast<int>(static_cast<double>(frames) * timeline->zoom()), 0);
+        QTest::mousePress(window, Qt::LeftButton, {}, knob);
+        QTest::mouseMove(window, (knob + end) / 2);
+        QTest::mouseMove(window, end);
+        if (release) QTest::mouseRelease(window, Qt::LeftButton, {}, end);
+    };
+    const auto faded = [&](std::int64_t in, std::int64_t out) { return clips(editor, 0)[4].levels == Levels{Rational{1}, in, out}; };
+    const std::int64_t whole = dragged.frames.end - dragged.frames.start;
+    QTest::mouseClick(window, Qt::LeftButton, {}, at(30, 0)); // another clip
+    fade(dragged.frames.start, 4, 25);
+    CHECK(faded(0, 0) && clips(editor, 0)[4].frames.start == dragged.frames.start + 25 && editor.undo());
+    fade(dragged.frames.start, 4, 25);
+    CHECK(faded(25, 0) && clips(editor, 0)[4].frames == dragged.frames && clips(editor, 2)[4].levels == Levels{});
+    fade(dragged.frames.end, -4, -30, false);
+    CHECK(faded(25, 0)); // nothing changes before the release
+    save("window-fade-drag.png");
+    QTest::mouseRelease(window, Qt::LeftButton, {}, at(dragged.frames.end - 30, 0) + QPoint(-4, -13));
+    CHECK(faded(25, 30));
+    fade(dragged.frames.start + 25, 4, 400); // up to the other fade
+    CHECK(faded(whole - 30, 30));
+    fade(dragged.frames.end - 30, 4, -400); // the handle of the fade in lies here
+    CHECK(faded(0, 30));
+    fade(dragged.frames.end - 30, -4, -400);
+    CHECK(faded(0, whole) && editor.message().isEmpty());
+    fade(dragged.frames.start, 4, 400); // both handles lie here, and only this fade can shrink
+    CHECK(faded(0, 0));
+    for (int i = 0; i < 6; ++i) CHECK(editor.undo());
+    CHECK(digest(*editor.sequence()) == start && !editor.canUndo());
+
     // A drag onto a neighbor is refused and explained.
     QTest::mousePress(window, Qt::LeftButton, {}, at(70, 0));
     QTest::mouseMove(window, at(100, 0));
