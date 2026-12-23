@@ -593,6 +593,17 @@ Result<std::uint64_t> Session::setState(TrackId id, TrackState state) {
     return Error::UnknownTrack;
 }
 
+Result<std::uint64_t> Session::setSource(AssetId id, std::string file, int stream) {
+    if (stream < 0) return Error::InvalidArgument;
+    Sequence next = *current_;
+    const auto asset = next.assets.find(id);
+    if (asset == next.assets.end()) return Error::UnknownAsset;
+    asset->second.file = std::move(file);
+    asset->second.stream = stream;
+    current_ = std::make_shared<const Sequence>(std::move(next));
+    return ++revision_;
+}
+
 Result<ChangeSet> Session::commit(Changes changes, std::uint64_t nextId) {
     try {
         auto next = std::make_shared<const Sequence>(changed(*current_, changes));

@@ -359,7 +359,9 @@ int main(int argc, char** argv) {
     };
     const auto goTo = [&](std::int64_t frame) {
         timeline->goTo(frame);
-        return onScreen();
+        const int shownNumber = onScreen();
+        if (shownNumber != frame) std::fprintf(stderr, "frame %lld shows %d, %s\n", static_cast<long long>(frame), shownNumber, qPrintable(preview->message()));
+        return shownNumber;
     };
     const QDir place(fifth.path());
     CHECK(place.mkdir(QStringLiteral("project")) && place.mkdir(QStringLiteral("project/media")));
@@ -750,6 +752,59 @@ int main(int argc, char** argv) {
         CHECK(editor.sequence()->tracks.size() == 4 && editor.message().contains(QStringLiteral("no subtitles")));
         load({url("missing.srt")});
         CHECK(editor.sequence()->tracks.size() == 4 && editor.message().contains(QStringLiteral("missing.srt")));
+
+        // Media that moved, with another name and with the same one.
+        {
+            const auto wait4 = [&] { wait([&] { return !editor.importing(); }); };
+            const auto rename = [&](const char* old, const char* now) { wait([&] { return QFile::rename(place.filePath(QLatin1String(old)), place.filePath(QLatin1String(now))); }); };
+            auto* bar = named(window->contentItem(), QStringLiteral("missing"));
+            CHECK(place.mkdir(QStringLiteral("lost")) && place.mkdir(QStringLiteral("drive")) && place.mkdir(QStringLiteral("drive/a")) && place.mkdir(QStringLiteral("drive/b")));
+            mux(file("lost/film.mkv"), file("picture.mkv"), file("sound.wav"));
+            CHECK(QFile::copy(place.filePath(QStringLiteral("sound.wav")), place.filePath(QStringLiteral("lost/voice.wav"))));
+            CHECK(editor.createProject(url("lost")));
+            load({url("lost/film.mkv"), url("lost/voice.wav")});
+            CHECK(bar && editor.missing().isEmpty() && !bar->isVisible() && !editor.findMedia(url("drive")) && goTo(7) == 7);
+            const auto original = editor.sequence();
+            CHECK(editor.openProject(folder) && editor.missing().isEmpty()); // closes the files, a moment later
+            rename("lost/film.mkv", "drive/b/FILM.mkv");
+            rename("lost/voice.wav", "drive/other.wav");
+            put("drive/a/film.mkv", "damaged"); // the first one of that name
+            CHECK(editor.openProject(url("lost")));
+            CHECK(editor.missing() == QStringList({"film.mkv", "voice.wav"}) && bar->isVisible());
+            goTo(7);
+            save("window-missing.png");
+            CHECK(preview->message().contains(QStringLiteral("film.mkv")));
+            CHECK(editor.findMedia(url("lost")) && !editor.findMedia(url("drive")));
+            wait4();
+            CHECK(editor.missing().size() == 2 && editor.message().contains(QStringLiteral("No missing file")) && digest(*editor.sequence()) == digest(*original));
+            CHECK(editor.findMedia(url("drive")));
+            wait4();
+            CHECK(editor.missing() == QStringList({"voice.wav"}) && editor.message().contains(QStringLiteral("1 media")) && editor.saved());
+            CHECK(goTo(7) == 7 && clips(editor, 0) == original->tracks[0]->clips);
+            // A file without the sound, and one that is too short.
+            for (const char* wrong : {"picture.mkv", "short.wav"}) {
+                if (wrong[0] == 's') {
+                    AudioFixture brief = sound;
+                    brief.samples.resize(brief.samples.size() / 4 * 2);
+                    write(file(wrong), brief);
+                }
+                CHECK(editor.replaceMedia(url(wrong)));
+                wait4();
+                CHECK(editor.missing().size() == 1 && editor.message().contains(QStringLiteral("does not fit")));
+            }
+            CHECK(!editor.replaceMedia(QUrl(QStringLiteral("file://server/share/a.wav"))) && editor.replaceMedia(url("drive/other.wav")));
+            wait4();
+            CHECK(editor.missing().isEmpty() && !bar->isVisible());
+            const auto after = editor.sequence();
+            CHECK(editor.openProject(folder) && editor.openProject(url("lost")) && digest(*editor.sequence()) == digest(*after) && editor.missing().isEmpty());
+            // Gone and back again while the project is open. Nothing plays it, so it is not held.
+            rename("drive/other.wav", "drive/gone.wav");
+            editor.checkMedia();
+            CHECK(editor.missing() == QStringList({"other.wav"}));
+            rename("drive/gone.wav", "drive/other.wav");
+            editor.checkMedia();
+            CHECK(editor.missing().isEmpty());
+        }
 
         // A picture that gives way to text does not hide the track below.
         Session mix = *Session::restore(empty, 1, 1);

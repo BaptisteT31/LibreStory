@@ -154,6 +154,21 @@ ApplicationWindow {
         }
     }
     FolderDialog {
+        id: mediaFolder
+        title: qsTr("Search a folder for the missing media")
+        onAccepted: window.editor.findMedia(selectedFolder)
+    }
+    FileDialog {
+        id: mediaFile
+        title: qsTr("Choose the file that replaces %1").arg(window.editor.missing[0] ?? "")
+        onAccepted: window.editor.replaceMedia(selectedFile)
+    }
+    // Someone may have plugged in a disk or moved a file back.
+    Connections {
+        target: Application
+        function onStateChanged() { if (Application.state === Qt.ApplicationActive) window.editor.checkMedia(); }
+    }
+    FolderDialog {
         id: newFolder
         title: qsTr("Choose an empty folder for the new project")
         onAccepted: window.editor.createProject(selectedFolder)
@@ -236,9 +251,35 @@ ApplicationWindow {
         anchors { left: parent.left; right: placing.left; top: parent.top; bottom: editing.top }
         visible: window.editor.open
         color: "#000000"
+        Rectangle {
+            id: missingBar
+            objectName: "missing"
+            anchors { left: parent.left; right: meter.left; top: parent.top }
+            height: visible ? lost.implicitHeight + 12 : 0
+            visible: window.editor.missing.length > 0
+            color: "#4a3a20"
+            RowLayout {
+                id: lost
+                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 8 }
+                Label {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    text: window.editor.missing.length === 1 ? qsTr("Missing: %1").arg(window.editor.missing[0])
+                                                             : qsTr("%1 missing files: %2").arg(window.editor.missing.length).arg(window.editor.missing.join(", "))
+                }
+                Tool { text: qsTr("Search a folder…"); enabled: !window.editor.importing && !window.editor.readOnly; onClicked: mediaFolder.open() }
+                Tool {
+                    text: qsTr("Replace…")
+                    enabled: !window.editor.importing && !window.editor.readOnly
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Choose the file that replaces %1").arg(window.editor.missing[0] ?? "")
+                    onClicked: mediaFile.open()
+                }
+            }
+        }
         Preview {
             id: preview
-            anchors { left: parent.left; right: meter.left; top: parent.top; bottom: parent.bottom }
+            anchors { left: parent.left; right: meter.left; top: missingBar.bottom; bottom: parent.bottom }
             editor: window.editor
             frame: timeline.playhead
             playing: player.playing
