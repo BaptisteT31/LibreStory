@@ -51,10 +51,13 @@ struct PlaceClip {
 };
 // Of a clip that already shows text, and only of that one.
 struct WriteText { ClipId clip; Text text; };
+// Gives every other text on the track the look and the place of this one. Their
+// words, times and fades stay.
+struct StyleTexts { ClipId like; };
 // Moves or changes a clip that already is a cover.
 struct CoverClip { ClipId clip; Placement placement; Cover cover; };
 using Command = std::variant<std::vector<InsertClip>, RemoveClip, CutParts, CloseGap, MoveClip, SplitClip,
-                             TrimHead, TrimTail, RollTail, SlipClip, SpeedClip, PlaceClip, WriteText, CoverClip>;
+                             TrimHead, TrimTail, RollTail, SlipClip, SpeedClip, PlaceClip, WriteText, StyleTexts, CoverClip>;
 
 // The empty part of a track around a frame, if a clip follows it.
 std::optional<Range> gapAt(const Track&, std::int64_t frame);

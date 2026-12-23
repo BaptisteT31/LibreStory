@@ -930,6 +930,17 @@ int main(int argc, char** argv) {
         CHECK(lines.size() == 2 && lines[0].frames == (Range{30, 60}) && lines[1].frames == (Range{60, 75}) && lines[0].text.content == "\xc3\xa9t\xc3\xa9" && lines[1].text.content == "two\nlines");
         goTo(40);
         save("window-subtitles.png");
+        // One look for all of them, in one edit.
+        const auto subtitles = digest(*editor.sequence());
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(40, 1));
+        timeline->setText(QStringLiteral("size"), 12);
+        timeline->place(QStringLiteral("y"), 30);
+        auto* look = named(window->contentItem(), QStringLiteral("styleTrack"));
+        CHECK(look && look->isVisible() && QMetaObject::invokeMethod(look, "click"));
+        CHECK(clips(editor, 1)[1].text == (Text{"two\nlines", Rational(3, 25), lines[0].text.color, lines[0].text.box}) && clips(editor, 1)[1].placement.y == Rational(3, 10));
+        CHECK(editor.message().contains(QStringLiteral("1 text")) && clips(editor, 1)[1].frames == lines[1].frames);
+        CHECK(QMetaObject::invokeMethod(look, "click") && editor.message().contains(QStringLiteral("already")));
+        CHECK(editor.undo() && clips(editor, 1)[1] == lines[1] && editor.undo() && editor.undo() && digest(*editor.sequence()) == subtitles);
         CHECK(editor.exportSubtitles(url("b.srt")) && !editor.exportSubtitles(url("b.txt")) && !editor.exportSubtitles(QUrl(QStringLiteral("file://server/share/a.srt"))));
         const auto content = files->read(file("b.srt"), 10'000);
         CHECK(content == "1\r\n00:00:01,001 --> 00:00:02,002\r\n\xc3\xa9t\xc3\xa9\r\n\r\n2\r\n00:00:02,002 --> 00:00:02,503\r\ntwo\r\nlines\r\n\r\n");

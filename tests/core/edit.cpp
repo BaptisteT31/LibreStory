@@ -133,6 +133,38 @@ void textBelongsToOneClip() {
     CHECK(f.apply(WriteText{film, other}).error() == Error::InvalidArgument); // it shows a file
 }
 
+void textsShareAStyle() {
+    Fixture f;
+    const auto insert = [&](std::int64_t start, Text text) {
+        Clip clip{{}, {}, f.asset, {start, start + 10}, Rational{0}, Rational{1}, false};
+        clip.text = std::move(text);
+        clip.levels.fadeIn = start / 10;
+        const auto added = f.apply(std::vector<InsertClip>{{f.video, clip}});
+        CHECK(added);
+        return added->clips[0].after->id;
+    };
+    const ClipId first = insert(0, {"one"}), second = insert(20, {"two", Rational(1, 5), 0xff8000, true});
+    insert(40, {"three\n3", Rational(1, 10)});
+    const ClipId film = f.pair({60, 70}, Rational{0});
+    CHECK(f.apply(StyleTexts{film}).error() == Error::InvalidArgument && f.apply(StyleTexts{{999}}).error() == Error::UnknownClip);
+    Placement low;
+    low.y = Rational(1, 3);
+    CHECK(f.apply(PlaceClip{second, low}));
+    const auto before = f.session.snapshot();
+    const auto changed = f.apply(StyleTexts{second});
+    CHECK(changed && changed->clips.size() == 2);
+    const char* words[] = {"one", "two", "three\n3"};
+    for (std::size_t i = 0; i < 3; ++i) {
+        Clip expected = before->tracks[0]->clips[i];
+        expected.text = {words[i], Rational(1, 5), 0xff8000, true};
+        expected.placement = low;
+        CHECK(f.clips(0)[i] == expected);
+    }
+    CHECK(f.clips(0)[3] == before->tracks[0]->clips[3]); // the film
+    CHECK(f.apply(StyleTexts{first}).error() == Error::InvalidArgument); // nothing left to change
+    CHECK(f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *before));
+}
+
 void coversHide() {
     Fixture f;
     const Cover box{Rational(1, 3), Rational(1, 5), Rational(1, 20)};
@@ -592,6 +624,7 @@ int main() {
     mediaCanMove();
     markersStay();
     cutsParts();
+    textsShareAStyle();
     coversHide();
     rejectionsChangeNothing();
     rollKeepsBothSidesLinked();
