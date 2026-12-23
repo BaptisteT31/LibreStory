@@ -241,6 +241,70 @@ int main(int argc, char** argv) {
     QTest::mouseRelease(window, Qt::LeftButton, {}, at(100, 0));
     CHECK(digest(*editor.sequence()) == start && !editor.message().isEmpty());
 
+    // Dragged edges hold on to what is near, and one drag is still one undo. At this
+    // zoom, eight frames are in reach.
+    CHECK(timeline->zoom() == 1);
+    const auto pullTo = [&](std::int64_t frame, int inside, int frames, Qt::KeyboardModifiers keys = {}, std::int64_t held = -1) {
+        const QPoint begin = at(frame, 0) + QPoint(inside, 0), end = begin + QPoint(frames, 0);
+        QTest::mousePress(window, Qt::LeftButton, keys, begin);
+        for (const QPoint& point : {(begin + end) / 2, end}) {
+            QMouseEvent move(QEvent::MouseMove, point, window->mapToGlobal(point), Qt::NoButton, Qt::LeftButton, keys);
+            QCoreApplication::sendEvent(window, &move);
+        }
+        CHECK(timeline->snapped() == held && digest(*editor.sequence()) == start);
+        if (held >= 0) { // a line shows it on all tracks
+            const QImage shown = save("window-snap.png");
+            CHECK(shown.pixelColor((at(held, 1) + QPoint(1, 18)) * shown.devicePixelRatio()) == QColor(0x65, 0xc7, 0xff));
+        }
+        QTest::mouseRelease(window, Qt::LeftButton, keys, end);
+        CHECK(timeline->snapped() == -1);
+    };
+    const auto shifted = [&](std::int64_t head, std::int64_t tail) {
+        const bool right = spans({dragged.frames.start + head, dragged.frames.end + tail});
+        return right && editor.undo() && digest(*editor.sequence()) == start && !editor.canUndo();
+    };
+    const std::int64_t begins = dragged.frames.start, ends = dragged.frames.end;
+    timeline->goTo(ends + 16); // in the gap of 30 frames
+    pullTo(begins + 60, 0, 12, {}, ends + 16); // the end of the clip, to the playhead
+    CHECK(timeline->playhead() == ends + 16 && shifted(16, 16)); // the drag left it there
+    pullTo(begins + 60, 0, 21, {}, ends + 16); // from the other side
+    CHECK(shifted(16, 16));
+    pullTo(begins + 60, 0, 12, Qt::ShiftModifier);
+    CHECK(shifted(12, 12));
+    pullTo(ends, -2, 12, {}, ends + 16); // the edge alone
+    CHECK(shifted(0, 16));
+    timeline->goTo(begins + 40);
+    pullTo(begins, 2, 45, {}, begins + 40);
+    CHECK(shifted(40, 0));
+    timeline->goTo(begins + 20);
+    timeline->setMarkIn();
+    timeline->goTo(0);
+    pullTo(begins, 2, 17, {}, begins + 20);
+    CHECK(shifted(20, 0));
+    timeline->clearMarks();
+    // A neighbor. The clips that move along are not in the way.
+    const auto next = clips(editor, 0)[5].frames;
+    pullTo(begins + 60, 0, static_cast<int>(next.start - ends) - 5, {}, next.start);
+    CHECK(shifted(next.start - ends, next.start - ends));
+    pullTo(begins + 60, 0, 12); // nothing is near
+    CHECK(shifted(12, 12));
+    timeline->goTo(ends + 26); // four frames before the neighbor, and the nearest wins
+    pullTo(begins + 60, 0, 25, {}, ends + 26);
+    CHECK(shifted(26, 26));
+    timeline->goTo(begins + 14); // near where the start would be, but only the end moves
+    pullTo(ends, -2, 12);
+    CHECK(shifted(0, 12));
+    timeline->goTo(begins - 5); // the neighbor is in the way, so nothing holds
+    pullTo(begins, 2, -12);
+    CHECK(digest(*editor.sequence()) == start && !editor.canUndo());
+    // An edge does not hold on to where it was.
+    const QPoint tailEdge = at(ends, 0) - QPoint(2, 0);
+    QTest::mousePress(window, Qt::LeftButton, {}, tailEdge);
+    for (const int x : {8, 15, 5}) QTest::mouseMove(window, tailEdge + QPoint(x, 0));
+    CHECK(timeline->snapped() == -1);
+    QTest::mouseRelease(window, Qt::LeftButton, {}, tailEdge + QPoint(5, 0));
+    CHECK(shifted(0, 5));
+
     // Zoom keeps the frame under the pointer in place.
     const QPointF pointer = at(200, 0);
     QWheelEvent wheel(pointer, window->mapToGlobal(pointer), {}, {0, 120}, Qt::NoButton, Qt::ControlModifier,
@@ -250,7 +314,7 @@ int main(int argc, char** argv) {
 
     // A full disk keeps the edit and says so. The next save catches up.
     files->full = true;
-    QTest::mouseClick(window, Qt::LeftButton, {}, at(30, 0));
+    QTest::mouseClick(window, Qt::LeftButton, {}, at(70, 0)); // the zoom moved frame 30 out of view
     QTest::keyClick(window, Qt::Key_Delete);
     CHECK(clips(editor, 0).size() == 39 && !editor.saved() && !editor.message().isEmpty());
     files->full = false;
@@ -611,7 +675,7 @@ int main(int argc, char** argv) {
         const QPoint low = at(20, 0), up = at(20, 2);
         drag(low, up);
         CHECK(clips(editor, 0).empty() && clips(editor, 2).size() == 1 && clips(editor, 2)[0].frames == base.frames);
-        CHECK(onScreen() == 20); // the lower clip now hides the other one
+        CHECK(timeline->playhead() == 0 && goTo(20) == 20); // the lower clip now hides the other one
         CHECK(editor.undo() && digest(*editor.sequence()) == state);
         drag(low, at(20, 1)); // taken by the other clip
         CHECK(digest(*editor.sequence()) == state && !editor.message().isEmpty());

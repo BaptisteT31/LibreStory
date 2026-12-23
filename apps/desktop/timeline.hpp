@@ -43,6 +43,8 @@ public:
     qint64 markIn() const { return markIn_; }
     qint64 markOut() const { return markOut_; }
     ClipId selected() const { return selected_; }
+    // Where the drag holds on to something, or -1.
+    qint64 snapped() const { return snapped_.value_or(-1); }
     bool gapSelected() const { return chosenGap().has_value(); }
     QVariantMap placement() const;
     QVariantMap levels() const;
@@ -86,6 +88,7 @@ protected:
 private:
     static constexpr qreal row = 44;
     static constexpr qreal grip = 6; // pixels at the edge of a clip that trim it
+    static constexpr qreal pull = 8; // pixels from which a dragged edge jumps to another one
     static constexpr qreal knob = 8; // side of the handles that change the fades
     enum class Edge { None, Head, Tail, FadeIn, FadeOut };
     struct Hit {
@@ -111,6 +114,11 @@ private:
     std::int64_t fadable(const Clip&, std::int64_t delta) const;
     // The drag of an edge, as far as the neighbors and the file of the clip allow.
     std::int64_t trimmable(const Hit&, std::int64_t delta) const;
+    // Whether the drag of the selected clip takes this one along.
+    bool follows(const Clip& clip) const { return clip.id == selected_ || (selectedLink_ && clip.link == selectedLink_); }
+    // The drag that brings an edge to the nearest one of another clip, the playhead,
+    // a mark or the start. Without one in reach, the same drag.
+    std::int64_t snap(std::int64_t delta);
     void setPlayhead(std::int64_t);
     std::int64_t shownCrossfade(std::size_t track, const Clip&) const;
     void setView(qreal origin, qreal zoom);
@@ -128,6 +136,8 @@ private:
     std::int64_t gapFrame_ = 0;
     std::optional<QPointF> grabbed_; // where the drag of the selected clip began
     std::int64_t drag_ = 0;
+    std::optional<std::int64_t> snapped_;   // frame that the drag holds on to
+    std::optional<std::int64_t> beforeGrab_; // playhead, which a drag puts back
     Edge edge_ = Edge::None; // or fade that the drag changes, or the whole clip
     std::optional<std::size_t> dragTrack_; // where the selected clip would go, if not its own track
 };

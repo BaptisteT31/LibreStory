@@ -23,6 +23,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - A sound level meter. Sound that would exceed full scale is lowered smoothly instead of being cut off.
 - Volume for each sound, and fades for sounds and pictures.
 - Fix a few columns too many at the left of cropped videos that the CPU decodes.
+- Clips and their edges jump to nearby cuts, the playhead and the marks when they are dragged. Hold Shift to move freely.
 - Click an empty part of a track and press Delete to close it.
 - Export 4K faster, by using the memory of pictures again.
 - Mix pictures on several processor cores. Transparency and crossfades are about two to four times faster.
