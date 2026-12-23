@@ -128,27 +128,29 @@ public:
         std::wstring command = L"\"" + program.wstring() + L"\" --pipes";
         for (const HANDLE handle : handles) command += L" " + std::to_wstring(reinterpret_cast<std::uintptr_t>(handle));
         SIZE_T size = 0;
-        InitializeProcThreadAttributeList(nullptr, 2, 0, &size);
+        InitializeProcThreadAttributeList(nullptr, 3, 0, &size);
         std::vector<char> memory(size);
         auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(memory.data());
         SECURITY_CAPABILITIES none{container(), nullptr, 0, 0};
-        if (!none.AppContainerSid || !InitializeProcThreadAttributeList(attributes, 2, 0, &size)) return false;
+        if (!none.AppContainerSid || !InitializeProcThreadAttributeList(attributes, 3, 0, &size)) return false;
         STARTUPINFOEXW startup{};
         startup.StartupInfo.cb = sizeof startup;
         startup.lpAttributeList = attributes;
         PROCESS_INFORMATION made{};
-        // Suspended until the limits apply.
+        // In the job from the start, so that it cannot outlive this program.
+        HANDLE job = job_.get();
         const bool started =
             UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles.data(), sizeof handles, nullptr, nullptr) &&
             UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &none, sizeof none, nullptr, nullptr) &&
+            UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof job, nullptr, nullptr) &&
             CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE,
-                           CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr,
+                           CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr,
                            &startup.StartupInfo, &made);
         DeleteProcThreadAttributeList(attributes);
         if (!started) return false;
         process_ = own(made.hProcess);
-        const Handle thread = own(made.hThread);
-        return AssignProcessToJobObject(job_.get(), process_.get()) && ResumeThread(thread.get()) != static_cast<DWORD>(-1);
+        own(made.hThread);
+        return true;
     }
 
     bool send(const void* data, std::size_t size) override { return writeAll(requests_.get(), data, size); }

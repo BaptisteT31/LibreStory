@@ -666,8 +666,15 @@ int main(int argc, char** argv) {
         CHECK(count(part(window->grabWindow()), QColor(255, 0, 255)) > 2 * thin);
         CHECK(goTo(9) == 9 && count(part(window->grabWindow()), QColor(255, 0, 255)) == 0); // before the text
         goTo(10);
+        const auto grays = [&] { // between the two words, and in the corner
+            onScreen();
+            const QImage now = part(save("window-box.png"));
+            return std::pair{now.pixelColor(now.width() * 51 / 100, now.height() / 2).lightness(), now.pixelColor(now.width() / 50, now.height() / 30).lightness()};
+        };
+        const auto bare = grays();
         timeline->setText(QStringLiteral("box"), true);
-        CHECK(onScreen() != 10);
+        const auto boxed = grays();
+        CHECK(bare.first > 120 && boxed.first < 90 && boxed.first > 40 && bare.second == boxed.second);
         // Words that are not stored yet belong to their clip, also after another one is selected.
         words->forceActiveFocus();
         QTest::keyClick(window, 'x');
@@ -707,6 +714,43 @@ int main(int argc, char** argv) {
         goTo(2);
         const QImage written = part(window->grabWindow());
         CHECK(written.size() == seen.size() && std::abs(count(written, QColor(255, 0, 255)) - count(seen, QColor(255, 0, 255))) * 20 < count(seen, QColor(255, 0, 255)));
+        // Subtitles, read after the picture that sets the frame rate.
+        const auto put = [&](const char* name, const QByteArray& content) {
+            QFile target(place.filePath(QLatin1String(name)));
+            CHECK(target.open(QIODevice::WriteOnly) && target.write(content) == content.size());
+        };
+        const auto load = [&](const QList<QUrl>& urls) {
+            CHECK(editor.importMedia(urls));
+            wait([&] { return !editor.importing(); });
+        };
+        put("a.SRT", "1\r\n00:00:01,001 --> 00:00:02,002\r\n\xc3\xa9t\xc3\xa9\r\n\r\n2\r\n00:00:02,002 --> 00:00:02,503\r\n<i>two</i>\r\nlines\r\n");
+        CHECK(place.mkdir(QStringLiteral("subtitles")) && editor.createProject(url("subtitles")));
+        load({url("a.SRT"), url("picture.mkv")});
+        CHECK(editor.sequence()->rate == Rational(30000, 1001) && editor.sequence()->tracks.size() == 2 && timeline->playhead() == 30);
+        CHECK(editor.message().contains(QStringLiteral("2 subtitle")));
+        const auto lines = clips(editor, 1);
+        CHECK(lines.size() == 2 && lines[0].frames == (Range{30, 60}) && lines[1].frames == (Range{60, 75}) && lines[0].text.content == "\xc3\xa9t\xc3\xa9" && lines[1].text.content == "two\nlines");
+        goTo(40);
+        save("window-subtitles.png");
+        CHECK(editor.exportSubtitles(url("b.srt")) && !editor.exportSubtitles(url("b.txt")) && !editor.exportSubtitles(QUrl(QStringLiteral("file://server/share/a.srt"))));
+        const auto content = files->read(file("b.srt"), 10'000);
+        CHECK(content == "1\r\n00:00:01,001 --> 00:00:02,002\r\n\xc3\xa9t\xc3\xa9\r\n\r\n2\r\n00:00:02,002 --> 00:00:02,503\r\ntwo\r\nlines\r\n\r\n");
+        CHECK(!QFile::exists(place.filePath(QStringLiteral("b.srt.librestory-partial"))));
+        CHECK(editor.undo() && clips(editor, 1).empty() && !editor.exportSubtitles(url("b.srt")) && files->read(file("b.srt"), 10'000) == content);
+        // Other encodings, and files that are not subtitles.
+        put("old.srt", "00:01 --> 00:02\n\x80 \xe9 \x93");
+        load({url("old.srt")});
+        CHECK(clips(editor, 2)[0].text.content == "\xe2\x82\xac \xc3\xa9 \xe2\x80\x9c");
+        const QString wide = QStringLiteral("\ufeff00:01 --> 00:02\nwide");
+        put("wide.srt", QByteArray(reinterpret_cast<const char*>(wide.utf16()), wide.size() * 2));
+        load({url("wide.srt")});
+        CHECK(clips(editor, 3)[0].text.content == "wide");
+        put("none.srt", "nothing");
+        load({url("none.srt")});
+        CHECK(editor.sequence()->tracks.size() == 4 && editor.message().contains(QStringLiteral("no subtitles")));
+        load({url("missing.srt")});
+        CHECK(editor.sequence()->tracks.size() == 4 && editor.message().contains(QStringLiteral("missing.srt")));
+
         // A picture that gives way to text does not hide the track below.
         Session mix = *Session::restore(empty, 1, 1);
         const AssetId reel = *mix.addAsset({Rational{0}, Rational(90 * 1001, 30000), file("picture.mkv").generic_string(), 0});

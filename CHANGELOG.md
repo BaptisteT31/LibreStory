@@ -12,7 +12,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - D3D11VA decoding for the preview, with a return to the CPU if the GPU refuses or fails.
 - A first desktop window that imports media, shows the exact picture at the playhead, edits the timeline and plays it.
 - Media files are read in a separate process. A crash or a hang there is an error message, not the end of the editor.
-- That process runs in a sandbox. It can read the media files that the editor gives it, and no other file, no network and no other program.
+- That process runs in a sandbox, and always ends with the editor. It can read the media files that the editor gives it, and no other file, no network and no other program.
 - Playback with sound. The sound device is the clock, and clips of any sample rate and speed are mixed.
 - Position, scale, crop and opacity for each picture, and a canvas size that the first import sets. The window edits them in percent.
 - A button that adds a video track, and clips that can be dragged to another track of the same kind.
@@ -21,6 +21,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Decoded pictures come through memory that both processes share. A 4K export takes about half the time.
 - Export to an MP4 file (H.264 and AAC) or a lossless MKV file (FFV1 and 24-bit FLAC), with a choice of size, quality and part. The keys I and O mark a part. The file gets its name only when it is complete.
 - Text on the picture, with its size, its color and a dark background. It moves, fades and crossfades like any picture.
+- Subtitles: an SRT file becomes texts on a new track, and the texts can be exported as SRT.
 - A sound level meter. Sound that would exceed full scale is lowered smoothly instead of being cut off.
 - Volume for each sound, and fades for sounds and pictures.
 - Fix a few columns too many at the left of cropped videos that the CPU decodes.

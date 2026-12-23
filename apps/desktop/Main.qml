@@ -54,16 +54,17 @@ ApplicationWindow {
         readonly property bool allowed: window.editor.open && !window.editor.readOnly && !window.editor.importing
         title: qsTr("Import media")
         fileMode: FileDialog.OpenFiles
-        nameFilters: [qsTr("Media files") + " (*.mp4 *.mov *.m4v *.mkv *.webm *.avi *.ts *.mts *.m2ts *.wav *.mp3 *.m4a *.aac *.flac *.ogg *.opus)", qsTr("All files") + " (*)"]
+        nameFilters: [qsTr("Media files") + " (*.mp4 *.mov *.m4v *.mkv *.webm *.avi *.ts *.mts *.m2ts *.wav *.mp3 *.m4a *.aac *.flac *.ogg *.opus *.srt)", qsTr("All files") + " (*)"]
         onAccepted: window.editor.importMedia(selectedFiles)
     }
     FileDialog {
         id: exportFile
         title: qsTr("Export the edit")
         fileMode: FileDialog.SaveFile
-        defaultSuffix: format.currentIndex === 0 ? "mp4" : "mkv"
-        nameFilters: format.currentIndex === 0 ? [qsTr("Video for sharing") + " (*.mp4)"] : [qsTr("Lossless video") + " (*.mkv)"]
+        defaultSuffix: ["mp4", "mkv", "srt"][format.currentIndex]
+        nameFilters: [[qsTr("Video for sharing") + " (*.mp4)"], [qsTr("Lossless video") + " (*.mkv)"], [qsTr("Subtitles") + " (*.srt)"]][format.currentIndex]
         onAccepted: {
+            if (exportOptions.words) return window.editor.exportSubtitles(selectedFile);
             player.pause();
             exporter.start(selectedFile, side.currentValue ?? 0, exportOptions.lossless ? 1 : quality.currentValue,
                            exportOptions.first, exportOptions.end);
@@ -73,6 +74,7 @@ ApplicationWindow {
         id: exportOptions
         objectName: "exportOptions"
         readonly property bool lossless: format.currentIndex === 1
+        readonly property bool words: format.currentIndex === 2
         readonly property bool marked: timeline.markIn >= 0 || timeline.markOut >= 0
         readonly property int first: part.currentIndex === 1 ? Math.max(0, timeline.markIn) : 0
         readonly property int end: part.currentIndex === 1 ? timeline.markOut : -1
@@ -99,7 +101,7 @@ ApplicationWindow {
                 id: format
                 objectName: "format"
                 Layout.fillWidth: true
-                model: [qsTr("MP4, for sharing"), qsTr("MKV, lossless and large")]
+                model: [qsTr("MP4, for sharing"), qsTr("MKV, lossless and large"), qsTr("SRT, only the texts")]
                 Accessible.name: qsTr("Format")
             }
             Label { text: qsTr("Size") }
@@ -107,6 +109,7 @@ ApplicationWindow {
                 id: side
                 objectName: "side"
                 Layout.fillWidth: true
+                enabled: !exportOptions.words
                 textRole: "text"
                 valueRole: "value"
                 Accessible.name: qsTr("Size")
@@ -116,7 +119,7 @@ ApplicationWindow {
                 id: quality
                 objectName: "quality"
                 Layout.fillWidth: true
-                enabled: !exportOptions.lossless
+                enabled: !exportOptions.lossless && !exportOptions.words
                 textRole: "text"
                 valueRole: "value"
                 model: [{ text: qsTr("High"), value: 1 }, { text: qsTr("Medium"), value: 0.5 }, { text: qsTr("Small file"), value: 0.2 }]
@@ -127,7 +130,7 @@ ApplicationWindow {
                 id: part
                 objectName: "part"
                 Layout.fillWidth: true
-                enabled: exportOptions.marked
+                enabled: exportOptions.marked && !exportOptions.words
                 model: [qsTr("Whole edit"), qsTr("Between the marks")]
                 Accessible.name: qsTr("Part")
             }
@@ -137,6 +140,7 @@ ApplicationWindow {
                 wrapMode: Text.Wrap
                 color: "#aebacd"
                 text: {
+                    if (exportOptions.words) return qsTr("Every text that is shown, with its time in the whole edit.");
                     const bytes = exportOptions.visible && !exportOptions.lossless
                         ? exporter.estimate(side.currentValue ?? 0, quality.currentValue ?? 1, exportOptions.first, exportOptions.end) : 0;
                     const size = bytes > 0 ? qsTr("Up to about %1 MB. ").arg(Math.max(1, Math.round(bytes / 1e6)).toLocaleString(Qt.locale(), "f", 0)) : "";

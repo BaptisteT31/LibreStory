@@ -55,12 +55,15 @@ public:
     Q_INVOKABLE bool openProject(const QUrl& folder);
     // Reads the files in the background, then adds each one after the last clip.
     // The first picture of an empty project sets its frame rate and its canvas.
+    // Subtitles (.srt) become texts on a new track, at their own times.
     Q_INVOKABLE bool importMedia(const QList<QUrl>& files);
     Q_INVOKABLE void cancelImport();
     // A new picture track goes above the others. Adding a track cannot be undone.
     Q_INVOKABLE bool addTrack(bool picture);
     // Five seconds of text from a frame on, above everything else.
     std::optional<ClipId> addText(std::int64_t frame, const QString& content);
+    // Every text that is shown, as an .srt file. Replaces the file.
+    Q_INVOKABLE bool exportSubtitles(const QUrl& file);
     // Cannot be undone either.
     bool setState(TrackId, TrackState);
     Q_INVOKABLE bool undo();
@@ -74,6 +77,7 @@ Q_SIGNALS:
 private:
     void adopt(ProjectStore, Session, const std::filesystem::path& folder);
     bool insert(const std::filesystem::path& file, const MediaSource&);
+    bool insertSubtitles(const std::filesystem::path& file, const std::string& content);
     bool finish(const Result<ChangeSet>&);
     bool say(const QString& message, bool success);
 
