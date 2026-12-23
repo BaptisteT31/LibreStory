@@ -101,13 +101,8 @@ struct Builder {
     // Moves clips and all that is linked to them, by the wanted length or as far as
     // there is room. Returns the distance.
     std::int64_t moveBack(const std::set<std::uint64_t>& follow, const std::set<std::uint64_t>& gone, std::int64_t room) {
-        std::set<std::uint64_t> links;
-        for (const auto& shared : sequence.tracks)
-            for (const auto& clip : shared->clips)
-                if (clip.link && !gone.contains(clip.id.value) && follow.contains(clip.id.value)) links.insert(clip.link.value);
-        const auto moves = [&](const Clip& clip) {
-            return !gone.contains(clip.id.value) && (follow.contains(clip.id.value) || (clip.link && links.contains(clip.link.value)));
-        };
+        const auto ids = withLinks(follow, gone);
+        const auto moves = [&](const Clip& clip) { return ids.contains(clip.id.value); };
         // A clip that stays stops the ones after it, and so does the start.
         for (const auto& shared : sequence.tracks) {
             std::optional<std::int64_t> end = 0; // of the clip before, if that one stays
@@ -118,15 +113,32 @@ struct Builder {
                 end = moving ? std::nullopt : std::optional{clip.frames.end};
             }
         }
-        if (room == 0) return 0;
+        shift(ids, -room);
+        return room;
+    }
+
+    // The clips to follow and all that is linked to them, without those that are gone.
+    std::set<std::uint64_t> withLinks(const std::set<std::uint64_t>& follow, const std::set<std::uint64_t>& gone) const {
+        std::set<std::uint64_t> links, ids;
         for (const auto& shared : sequence.tracks)
             for (const auto& clip : shared->clips)
-                if (moves(clip)) {
-                    Clip back = clip;
-                    back.frames = {clip.frames.start - room, clip.frames.end - room};
-                    change({shared->id, &clip}, back);
+                if (clip.link && !gone.contains(clip.id.value) && follow.contains(clip.id.value)) links.insert(clip.link.value);
+        for (const auto& shared : sequence.tracks)
+            for (const auto& clip : shared->clips)
+                if (!gone.contains(clip.id.value) && (follow.contains(clip.id.value) || (clip.link && links.contains(clip.link.value))))
+                    ids.insert(clip.id.value);
+        return ids;
+    }
+
+    void shift(const std::set<std::uint64_t>& ids, std::int64_t delta) {
+        if (delta == 0) return;
+        for (const auto& shared : sequence.tracks)
+            for (const auto& clip : shared->clips)
+                if (ids.contains(clip.id.value)) {
+                    Clip moved = clip;
+                    moved.frames = {checkedAdd(clip.frames.start, delta), checkedAdd(clip.frames.end, delta)};
+                    change({shared->id, &clip}, moved);
                 }
-        return room;
     }
 
     void operator()(const MoveClip& command) {
@@ -209,6 +221,39 @@ struct Builder {
             clip.sourceIn = clip.sourceIn + command.delta;
             change(member, clip);
         }
+    }
+
+    void operator()(const SpeedClip& command) {
+        if (command.speed <= Rational{0}) throw Rejected{Error::InvalidArgument};
+        const auto members = group(sequence, command.clip);
+        const Clip& named = *std::find_if(members.begin(), members.end(), [&](const Member& m) { return m.clip->id == command.clip; })->clip;
+        const Rational factor = command.speed / named.speed, origin{named.frames.start};
+        const bool turn = command.reversed != named.reversed;
+        std::set<std::uint64_t> own, follow;
+        for (const auto& member : members) own.insert(member.clip->id.value);
+        std::int64_t push = 0;
+        for (const auto& member : members) {
+            Clip clip = *member.clip;
+            if (turn) { // mirrored inside the named clip, which keeps the group in sync
+                clip.reversed = !clip.reversed;
+                clip.frames = {checkedSub(checkedAdd(named.frames.start, named.frames.end), member.clip->frames.end),
+                               checkedSub(checkedAdd(named.frames.start, named.frames.end), member.clip->frames.start)};
+            }
+            // Whole frames inside the exact new range, so the source never runs out.
+            const Rational start = origin + (Rational{clip.frames.start} - origin) / factor;
+            const Rational end = origin + (Rational{clip.frames.end} - origin) / factor;
+            clip.speed = clip.speed * factor;
+            clip.frames = {-floor(Rational{0} - start), floor(end)};
+            const Rational lost = clip.reversed ? end - Rational{clip.frames.end} : Rational{clip.frames.start} - start;
+            clip.sourceIn = clip.sourceIn + lost / sequence.rate * clip.speed;
+            change(member, fitted(clip));
+            for (const auto& other : track(member.track).clips)
+                if (other.frames.start >= member.clip->frames.end && !own.contains(other.id.value)) {
+                    follow.insert(other.id.value);
+                    push = std::max(push, checkedSub(clip.frames.end, other.frames.start));
+                }
+        }
+        shift(withLinks(follow, own), push);
     }
 
     void operator()(const PlaceClip& command) {

@@ -662,6 +662,23 @@ int main(int argc, char** argv) {
         QTest::qWait(50); // the lines move
         press("locked0");
         CHECK(editor.sequence()->tracks[1]->state == TrackState{} && goTo(12) == 52);
+        // Speed and direction. A slower clip gets longer.
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(5, 0));
+        auto* speed = named(window->contentItem(), QStringLiteral("speed"));
+        auto* backwards = named(window->contentItem(), QStringLiteral("reversed"));
+        CHECK(speed && speed->property("value") == 1000 && backwards && !backwards->property("checked").toBool());
+        timeline->setLevel(QStringLiteral("speed"), 200);
+        CHECK(clips(editor, 0)[0].frames == (Range{0, 20}) && speed->property("value") == 2000 && goTo(5) == 10);
+        for (int frame = 0; frame < 10; ++frame) CHECK(goTo(frame) == 2 * frame); // evenly, although the file rounds its times
+        timeline->setLevel(QStringLiteral("speed"), 50);
+        CHECK(clips(editor, 0)[0].frames == (Range{0, 80}) && goTo(6) == 3 && goTo(7) == 3);
+        CHECK(editor.undo() && editor.undo() && speed->property("value") == 1000);
+        CHECK(QMetaObject::invokeMethod(backwards, "click") && clips(editor, 0)[0].reversed && backwards->property("checked").toBool());
+        CHECK(goTo(5) == 34 && goTo(0) == 39);
+        timeline->setLevel(QStringLiteral("speed"), 200);
+        CHECK(clips(editor, 0)[0].reversed && goTo(0) == 39 && goTo(5) == 29 && editor.undo());
+        CHECK(QMetaObject::invokeMethod(backwards, "click") && !clips(editor, 0)[0].reversed && !backwards->property("checked").toBool());
+        CHECK(goTo(5) == 5 && editor.undo() && backwards->property("checked").toBool() && editor.undo() && !editor.canUndo());
         // A picture that is alone and as large as the canvas is still placed.
         Placement half;
         half.top = Rational(1, 2); // where the number is drawn

@@ -23,6 +23,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - A sound level meter. Sound that would exceed full scale is lowered smoothly instead of being cut off.
 - Volume for each sound, and fades for sounds and pictures.
 - Fix a few columns too many at the left of cropped videos that the CPU decodes.
+- Speed from 10 to 1000 percent and playing backwards, for a clip with its linked clips. A longer clip pushes what follows.
 - Mute, solo and lock each track. Muted pictures are hidden, also in the export.
 - Sound clips show how loud they are over time.
 - Clips and their edges jump to nearby cuts, the playhead and the marks when they are dragged. Hold Shift to move freely.

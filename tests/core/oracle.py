@@ -133,6 +133,35 @@ class Model:
         for clip in self.group(wanted):
             clip["in"] += delta
 
+    def speed(self, wanted, speed, direction):
+        members = self.group(wanted)
+        named = next(c for c in members if c["id"] == wanted)
+        old = {c["id"]: dict(c) for c in members}
+        first, last, was = named["start"], named["end"], named["speed"]
+        turn = named["reverse"] != (direction == "reverse")
+
+        def place(frame):  # where an old position goes
+            if turn:
+                frame = first + last - frame
+            return first + F(frame - first) * was / speed
+
+        for clip in members:
+            a, b = sorted((place(clip["start"]), place(clip["end"])))
+            clip["start"], clip["end"] = -(-a // 1), b // 1
+            clip["reverse"] ^= turn
+            clip["speed"] *= speed / was
+            # The source moment at the lowest used position, from the exact one.
+            skipped = b - clip["end"] if clip["reverse"] else clip["start"] - a
+            clip["in"] += skipped / self.rate * clip["speed"]
+        pairs = [(c, m) for c in self.clips if c["id"] not in old for m in members
+                 if c["track"] == m["track"] and c["start"] >= old[m["id"]]["end"]]
+        links = {c["link"] for c, _ in pairs if c["link"]}
+        moved = [c for c in self.clips if c["id"] not in old and (any(c is p for p, _ in pairs) or c["link"] in links)]
+        while any(c["start"] < m["end"] for c, m in pairs):  # one frame at a time
+            for clip in moved:
+                clip["start"] += 1
+                clip["end"] += 1
+
     def split(self, wanted, at):
         members = self.group(wanted)
         if not any(c["id"] == wanted and c["start"] < at < c["end"] for c in members):
@@ -203,7 +232,7 @@ def scenario(seed):
     for step in range(120):
         ids = [c["id"] for c in model.clips]
         verb = rng.choice(["insert"] * 3 + ["move", "split", "split", "trim_head", "trim_tail", "roll", "roll", "slip",
-                                            "remove", "close", "gap", "undo", "undo", "redo"])
+                                            "remove", "close", "gap", "speed", "speed", "undo", "undo", "redo"])
         if verb == "insert" or not ids:
             verb = "insert"
             link = model.new()
@@ -227,7 +256,8 @@ def scenario(seed):
             target = rng.choice(ids)
             clip = next(c for c in model.clips if c["id"] == target)
             args = {"remove": (), "close": (), "slip": (F(rng.randrange(-9, 10), 7),),
-                    "split": (rng.randrange(clip["start"], clip["end"] + 1),)}.get(verb, (rng.randrange(-12, 13),))
+                    "split": (rng.randrange(clip["start"], clip["end"] + 1),),
+                    "speed": (rng.choice([F(1), F(1, 2), F(3, 2), F(2), F(7, 3)]), rng.choice(["forward", "forward", "reverse"]))}.get(verb, (rng.randrange(-12, 13),))
             args = (target, *args)
             name = {"trim_head": "head", "trim_tail": "tail"}.get(verb, verb)
             line = " ".join([name, str(target), *(text(a) if isinstance(a, F) else str(a) for a in args[1:])])

@@ -143,6 +143,7 @@ void execute(Session& session, const std::string& verb, std::istream& in) {
     else if (verb == "tail") { const auto id = clipId(in); apply(TrimTail{id, read<std::int64_t>(in)}); }
     else if (verb == "roll") { const auto id = clipId(in); apply(RollTail{id, read<std::int64_t>(in)}); }
     else if (verb == "slip") { const auto id = clipId(in); apply(SlipClip{id, rational(in)}); }
+    else if (verb == "speed") { const auto id = clipId(in); const Rational speed = rational(in); apply(SpeedClip{id, speed, read<std::string>(in) == "reverse"}); }
     else if (verb == "lock" || verb == "mute" || verb == "solo") {
         const TrackId id{read<std::uint64_t>(in)};
         TrackState state;

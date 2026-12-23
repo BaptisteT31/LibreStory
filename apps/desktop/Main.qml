@@ -379,6 +379,7 @@ ApplicationWindow {
             Repeater {
                 model: [
                     { field: "volume", label: qsTr("Volume (%)"), from: 0, to: 1000 },
+                    { field: "speed", label: qsTr("Speed (%)"), from: 10, to: 1000 },
                     { field: "fadeIn", label: qsTr("Fade in (s)"), from: 0, to: 3600, step: 1 },
                     { field: "fadeOut", label: qsTr("Fade out (s)"), from: 0, to: 3600, step: 1 },
                     { field: "crossfade", label: qsTr("Crossfade (s)"), from: 0, to: 3600, step: 1 },
@@ -423,6 +424,17 @@ ApplicationWindow {
                         }
                     }
                 }
+            }
+            CheckBox {
+                objectName: "reversed"
+                Layout.columnSpan: 2
+                Layout.leftMargin: 4
+                text: qsTr("Play backwards")
+                enabled: placing.enabled
+                checked: placing.values.reversed ?? false
+                focusPolicy: Qt.TabFocus
+                nextCheckState: () => checkState // stays as stored until the edit is done
+                onClicked: timeline.setReversed(!placing.values.reversed)
             }
             Tool {
                 Layout.columnSpan: 2
