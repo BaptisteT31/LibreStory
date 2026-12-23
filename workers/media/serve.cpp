@@ -75,23 +75,22 @@ public:
             in.finish();
             auto reader = take(VideoReader::open(file, stream, stop, limits, {.hardware = hardware}));
             out.put(++last_).put(static_cast<std::uint64_t>(reader.size()));
-            videos_.emplace(last_, Video{std::move(reader), {}});
+            videos_.emplace(last_, std::move(reader));
             break;
         }
         case Request::FindPicture: {
-            auto& reader = find(videos_, in.get<std::uint64_t>()).reader;
+            auto& reader = find(videos_, in.get<std::uint64_t>());
             const auto index = reader.indexAt(in.rational());
             in.finish();
             out.put<std::uint8_t>(index.has_value()).put(static_cast<std::uint64_t>(index.value_or(0)));
             break;
         }
         case Request::ReadImage: {
-            auto& [reader, convert] = find(videos_, in.get<std::uint64_t>());
+            auto& reader = find(videos_, in.get<std::uint64_t>());
             const auto index = in.get<std::uint64_t>();
             const int width = in.get<std::int32_t>(), height = in.get<std::int32_t>();
             in.finish();
-            const auto picture = take(reader.read(static_cast<std::size_t>(index), stop));
-            const auto image = take(convert.view(picture, reader.info(), width, height));
+            const auto image = take(reader.show(static_cast<std::size_t>(index), width, height, stop));
             out.put(image.width).put(image.height);
             // Never larger than asked, so the owner made enough of it ready.
             std::memcpy(shared_, image.pixels, std::size_t{4} * static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height));
@@ -149,11 +148,7 @@ private:
     void* shared_;
     std::function<void(const std::string&)> hook_;
     std::uint64_t last_ = 0;
-    struct Video {
-        VideoReader reader;
-        ImageConverter convert;
-    };
-    std::map<std::uint64_t, Video> videos_;
+    std::map<std::uint64_t, VideoReader> videos_;
     std::map<std::uint64_t, AudioReader> audios_;
 };
 

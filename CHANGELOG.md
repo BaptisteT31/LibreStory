@@ -22,6 +22,8 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Export to an MP4 file (H.264 and AAC) or a lossless MKV file (FFV1 and 24-bit FLAC), with a choice of size, quality and part. The keys I and O mark a part. The file gets its name only when it is complete.
 - A sound level meter. Sound that would exceed full scale is lowered smoothly instead of being cut off.
 - Volume for each sound, and fades for sounds and pictures.
+- Fix a few columns too many at the left of cropped videos that the CPU decodes.
+- Pictures that the GPU decodes are also converted on the GPU. A 4K picture is ready several times faster.
 - Delete a clip and close its gap with Shift and Delete, or the **Ripple delete** button. What follows on the same tracks moves back with its linked clips.
 - Set the fades of the selected clip by dragging the two handles at its top.
 - Shorten and extend clips by dragging their edges in the timeline.

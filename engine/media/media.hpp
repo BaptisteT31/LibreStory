@@ -160,6 +160,12 @@ public:
     // Picture shown at a moment, or nothing outside the range.
     std::optional<std::size_t> indexAt(const Rational& seconds) const;
     Result<Picture> read(std::size_t index, std::stop_token = {});
+    // The same picture, ready to be drawn: read() and ImageConverter in one step.
+    // If the GPU decoded it, the GPU also converts it, which saves the copy of the
+    // whole picture. The pixels are valid until the next call.
+    Result<ImageConverter::View> show(std::size_t index, int maximumWidth, int maximumHeight, std::stop_token = {});
+    // True if the GPU converted the last picture of show().
+    bool converted() const;
     // True if the last picture was decoded by the GPU.
     bool accelerated() const;
     // Makes the next hardware decode fail, for tests.
