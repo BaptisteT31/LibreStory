@@ -2,6 +2,7 @@
 #include "engine/media/media.hpp"
 
 #include <algorithm>
+#include <tuple>
 #include <cmath>
 #include <optional>
 #include <thread>
@@ -68,6 +69,13 @@ Result<MediaInfo> probe(const MediaFile& media, std::stop_token stop, const Read
     });
 }
 
+std::pair<int, int> displaySize(const StreamInfo& stream) {
+    const double aspect = static_cast<double>(stream.pixelAspect.num()) / static_cast<double>(stream.pixelAspect.den());
+    std::pair size{static_cast<int>(std::clamp(stream.width * aspect + 0.5, 1.0, 1e6)), stream.height};
+    if (stream.rotation % 180) std::swap(size.first, size.second);
+    return size;
+}
+
 Result<MediaSource> inspect(const MediaFile& media, std::stop_token stop, const ReadLimits& limits) {
     const auto info = probe(media, stop, limits);
     if (!info) return info.error();
@@ -84,10 +92,7 @@ Result<MediaSource> inspect(const MediaFile& media, std::stop_token stop, const 
             if (!reader) return reader.error();
             source.video = {stream.index, reader->start(), reader->end()};
             source.frameRate = stream.frameRate;
-            const double aspect = static_cast<double>(stream.pixelAspect.num()) / static_cast<double>(stream.pixelAspect.den());
-            source.width = static_cast<int>(std::clamp(stream.width * aspect + 0.5, 1.0, 1e6));
-            source.height = stream.height;
-            if (stream.rotation % 180) std::swap(source.width, source.height);
+            std::tie(source.width, source.height) = displaySize(stream);
         } else {
             const auto reader = AudioReader::open(media, stream.index, stop, limits);
             if (!reader) return reader.error();

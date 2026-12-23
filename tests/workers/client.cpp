@@ -58,6 +58,8 @@ int main(int argc, char** argv) {
             CHECK(index && *index == i);
             const auto image = remote.read(i, 4000, 4000);
             CHECK(image && image->width == fixtureWidth && image->height == fixtureHeight && shown(*image) == static_cast<int>(i));
+            const auto small = remote.read(i, 50, 50); // knows what it was made from
+            CHECK(small && small->width == 50 && small->fullWidth == fixtureWidth && small->fullHeight == fixtureHeight);
         }
         { // The GPU also works in there. Its pixels are recognized by their rounding.
             Fixture film;

@@ -699,6 +699,26 @@ ApplicationWindow {
                 nextCheckState: () => checkState // stays as stored until the edit is done
                 onClicked: timeline.setReversed(!placing.values.reversed)
             }
+            RowLayout {
+                Layout.columnSpan: 2
+                Layout.leftMargin: 8
+                visible: placing.file && placing.values.x !== undefined
+                enabled: preview.fitted.width > 0 // the playhead is on the clip
+                Tool {
+                    objectName: "fit"
+                    text: qsTr("Fit")
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Show all of the picture that is left after its crop")
+                    onClicked: preview.fit(false)
+                }
+                Tool {
+                    objectName: "fill"
+                    text: qsTr("Fill")
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Enlarge the picture until it covers the whole canvas")
+                    onClicked: preview.fit(true)
+                }
+            }
             Tool {
                 objectName: "silences"
                 Layout.columnSpan: 2

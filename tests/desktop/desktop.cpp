@@ -856,6 +856,62 @@ int main(int argc, char** argv) {
             wait([&] { return !editor.importing(); });
             CHECK(goTo(1) == 9 && goTo(2) == 0);
         }
+        // A wide picture on a high canvas: whole, or without a gap. Its edge is gray, and the canvas is black.
+        {
+            Sequence high = empty;
+            high.width = 160;
+            high.height = 320;
+            Session upright = *Session::restore(high, 1, 1);
+            const AssetId wide = *upright.addAsset({Rational{0}, Rational(90 * 1001, 30000), file("picture.mkv").generic_string(), 0});
+            CHECK(upright.apply(upright.revision(), std::vector<InsertClip>{{upright.addTrack(TrackKind::Video), {{}, {}, wide, {0, 60}, Rational{0}, Rational{1}, false}}}));
+            CHECK(place.mkdir(QStringLiteral("upright")));
+            CHECK(ProjectStore::create(files, file("upright"), upright));
+            CHECK(editor.openProject(url("upright")));
+            timeline->goTo(0);
+            wait([&] { return preview->settled(); });
+            QTest::mouseClick(window, Qt::LeftButton, {}, at(5, 0));
+            // Whether the picture reaches the left, right, top and bottom edge of the canvas.
+            const auto reaches = [&] {
+                wait([&] { return preview->settled(); });
+                const QImage grabbed = window->grabWindow();
+                const QRectF canvas = preview->mapRectToScene(preview->canvas()).adjusted(1, 1, -2, -2);
+                std::string edgesHit;
+                for (const QPointF& spot : {QPointF(canvas.left(), canvas.center().y()), QPointF(canvas.right(), canvas.center().y()),
+                                            QPointF(canvas.center().x(), canvas.top()), QPointF(canvas.center().x(), canvas.bottom())})
+                    edgesHit += grabbed.pixelColor((spot * grabbed.devicePixelRatio()).toPoint()).lightness() > 60 ? '1' : '0';
+                return edgesHit;
+            };
+            const auto press = [&](const char* name) {
+                auto* tool = named(window->contentItem(), QLatin1String(name));
+                CHECK(tool && tool->isVisible() && tool->isEnabled() && QMetaObject::invokeMethod(tool, "click"));
+                return clips(editor, 0)[0].placement;
+            };
+            CHECK(reaches() == "1100");
+            const Placement filled = press("fill");
+            const double needed = 2. * fixtureWidth / fixtureHeight, got = static_cast<double>(filled.scale.num()) / static_cast<double>(filled.scale.den());
+            CHECK(filled.x == Rational{0} && filled.y == Rational{0} && got >= needed && got < needed * 1.002);
+            CHECK(editor.undo() && !editor.canUndo() && press("fit") == Placement{} && !editor.canUndo()); // it already fits
+            // With a crop on one side, the rest is centred.
+            timeline->place(QStringLiteral("left"), 50);
+            CHECK(reaches() == "0100");
+            const Placement fitted = press("fit");
+            CHECK(fitted.scale > Rational(199, 100) && fitted.scale <= Rational{2} && std::abs(static_cast<double>(fitted.x.num()) / static_cast<double>(fitted.x.den()) + .5) < .002);
+            CHECK(reaches() == "1100");
+            const Placement all = press("fill");
+            CHECK(all.left == Rational(1, 2) && all.scale > fitted.scale && all.y == Rational{0});
+            save("window-fill.png");
+            // The export has no gap at the top and the bottom either. The sides go beyond the canvas.
+            CHECK(exporter->start(url("filled.mkv"), 0, 1, 0, 2));
+            wait([&] { return !exporter->running(); });
+            auto result = std::move(VideoReader::open(file("filled.mkv"), 0)).value();
+            const auto covered = toImage(*result.read(0), result.info(), 160, 320);
+            CHECK(covered && covered->width == 160 && covered->height == 320);
+            for (int x = 0; x < 160; ++x)
+                for (const int y : {0, 319}) CHECK((covered->pixels[static_cast<std::size_t>(y * 160 + x)] & 255) > 60);
+            timeline->goTo(70); // not on the clip
+            wait([&] { return preview->settled(); });
+            CHECK(!named(window->contentItem(), QStringLiteral("fill"))->isEnabled());
+        }
         // Subtitles, read after the picture that sets the frame rate.
         const auto put = [&](const char* name, const QByteArray& content) {
             QFile target(place.filePath(QLatin1String(name)));

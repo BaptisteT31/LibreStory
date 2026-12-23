@@ -74,6 +74,25 @@ QSizeF Preview::fitted() const {
     return found == sizes_.end() ? QSizeF() : QSizeF(found->second).scaled(canvas().size(), Qt::KeepAspectRatio);
 }
 
+void Preview::fit(bool fill) {
+    if (!timeline_ || !editor_ || !editor_->sequence()) return;
+    const auto found = std::ranges::find_if(sizes_, [&](const auto& entry) { return entry.first == timeline_->selected(); });
+    const QVariantMap place = timeline_->placement();
+    if (found == sizes_.end() || !place.contains(QStringLiteral("scale"))) return;
+    // Shares of the canvas that the picture takes at a scale of 1.
+    const double across = static_cast<double>(found->second.width()) / editor_->sequence()->width;
+    const double down = static_cast<double>(found->second.height()) / editor_->sequence()->height;
+    const double width = across / std::max(across, down), height = down / std::max(across, down);
+    const auto part = [&](const char* name) { return place[QLatin1String(name)].toDouble() / 100; };
+    const double left = part("left"), right = part("right"), top = part("top"), bottom = part("bottom");
+    const double wide = 1 / (width * (1 - left - right)), tall = 1 / (height * (1 - top - bottom));
+    double scale = fill ? std::max(wide, tall) : std::min(wide, tall);
+    // Places are stored in thousandths and pictures have whole pixels. Never leave a gap.
+    if (fill && scale > 1) scale *= 1.001;
+    scale = std::min(100., (fill ? std::ceil(scale * 1000 - 1e-6) : std::floor(scale * 1000 + 1e-6)) / 1000);
+    timeline_->placeAt(-50 * scale * width * (left - right), -50 * scale * height * (top - bottom), 100 * scale);
+}
+
 void Preview::geometryChange(const QRectF& now, const QRectF& before) {
     QQuickItem::geometryChange(now, before);
     if (now.size() != before.size()) request();
@@ -163,7 +182,8 @@ void Preview::work(std::stop_token stop) {
         {
             const auto layers = renderer_.visible(job.layers, job.size, job.stop);
             message = layers.problem;
-            for (const auto& picture : layers.pictures) sizes.emplace_back(picture.clip, picture.cover ? job.size : QSize(picture.image->width, picture.image->height));
+            for (const auto& picture : layers.pictures) sizes.emplace_back(picture.clip, picture.cover ? job.size : picture.image->fullWidth ? QSize(picture.image->fullWidth, picture.image->fullHeight)
+                                                                                                                : QSize(picture.image->width, picture.image->height));
             if (auto drawn = Renderer::draw(layers, job.size)) image = wrapped(std::move(drawn));
         }
         if (job.stop.stop_requested()) continue;
