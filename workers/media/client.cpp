@@ -12,11 +12,11 @@ namespace {
 
 using namespace protocol;
 
-std::string describe(const std::filesystem::path& path, const ReadLimits& limits) {
+std::string describe(const std::filesystem::path& path, std::uint64_t lent, const ReadLimits& limits) {
     const auto text = path.u8string();
     Writer out;
     out.put(std::string(text.begin(), text.end()));
-    out.put(static_cast<std::int64_t>(limits.open.count())).put(static_cast<std::int64_t>(limits.request.count()));
+    out.put(lent).put(static_cast<std::int64_t>(limits.open.count())).put(static_cast<std::int64_t>(limits.request.count()));
     return std::move(out.body);
 }
 
@@ -33,17 +33,30 @@ Error MediaProcess::stopped(const std::filesystem::path& file) {
     return Error::WorkerStopped;
 }
 
+std::optional<Error> MediaProcess::start(const std::filesystem::path& file) {
+    if (strikes(file) >= refusedAfter) return Error::WorkerStopped;
+    if (service_) return std::nullopt;
+    service_ = start_();
+    if (!service_) return Error::WorkerStopped; // not the fault of the file
+    ++generation_;
+    return std::nullopt;
+}
+
+Result<std::uint64_t> MediaProcess::lend(const std::filesystem::path& file, std::stop_token stop) {
+    if (stop.stop_requested()) return Error::Cancelled;
+    if (const auto error = start(file)) return *error;
+    const auto lent = service_->lend(file);
+    if (!lent) return stopped(file);
+    if (!*lent) return Error::NotFound;
+    return *lent;
+}
+
 Result<std::string> MediaProcess::ask(std::uint32_t kind, const std::string& body, const std::filesystem::path& file,
                                       std::chrono::milliseconds limit, std::stop_token stop) {
     using Clock = std::chrono::steady_clock;
     if (stop.stop_requested()) return Error::Cancelled;
-    if (strikes(file) >= refusedAfter) return Error::WorkerStopped;
     if (body.size() > largestRequest) return Error::InvalidArgument;
-    if (!service_) {
-        service_ = start_();
-        if (!service_) return Error::WorkerStopped; // not the fault of the file
-        ++generation_;
-    }
+    if (const auto error = start(file)) return *error;
     const Header header{++number_, kind, static_cast<std::uint32_t>(body.size())};
     std::string message(reinterpret_cast<const char*>(&header), sizeof header);
     message += body;
@@ -86,7 +99,9 @@ Result<std::string> MediaProcess::ask(std::uint32_t kind, const std::string& bod
 }
 
 Result<MediaSource> MediaProcess::inspect(const std::filesystem::path& file, std::stop_token stop, const ReadLimits& limits) {
-    const auto answer = ask(code(Request::Inspect), describe(file, limits), file, limits.open * 3, stop);
+    const auto lent = lend(file, stop);
+    if (!lent) return lent.error();
+    const auto answer = ask(code(Request::Inspect), describe(file, *lent, limits), file, limits.open * 3, stop);
     if (!answer) return answer.error();
     try {
         Reader in(*answer);
@@ -130,8 +145,10 @@ RemoteVideo::~RemoteVideo() {
 std::optional<Error> RemoteVideo::connect(std::stop_token stop) {
     if (process_->service_ && generation_ == process_->generation_) return std::nullopt;
     generation_ = 0;
+    const auto lent = process_->lend(file_, stop);
+    if (!lent) return lent.error();
     Writer out;
-    out.body = describe(file_, limits_);
+    out.body = describe(file_, *lent, limits_);
     // The graphics driver is the first suspect.
     out.put(static_cast<std::int32_t>(stream_)).put<std::uint8_t>(hardware_ && process_->strikes(file_) == 0);
     const auto answer = process_->ask(code(Request::OpenVideo), out.body, file_, limits_.open, stop);
@@ -210,7 +227,9 @@ RemoteAudio::~RemoteAudio() {
 std::optional<Error> RemoteAudio::connect(std::stop_token stop) {
     if (process_->service_ && generation_ == process_->generation_) return std::nullopt;
     const bool again = std::exchange(generation_, 0) != 0;
-    const auto body = describe(file_, limits_) + Writer().put(static_cast<std::int32_t>(stream_)).body;
+    const auto lent = process_->lend(file_, stop);
+    if (!lent) return lent.error();
+    const auto body = describe(file_, *lent, limits_) + Writer().put(static_cast<std::int32_t>(stream_)).body;
     const auto answer = process_->ask(code(Request::OpenAudio), body, file_, limits_.open * 2, stop);
     if (!answer) return answer.error();
     try {

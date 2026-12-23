@@ -2,6 +2,7 @@
 #include "platform/windows/service.hpp"
 
 #include <windows.h>
+#include <userenv.h>
 
 #include <algorithm>
 #include <array>
@@ -41,6 +42,39 @@ bool readAll(HANDLE file, void* data, std::size_t size) {
     }
     return true;
 }
+
+// The identity of the media process. Windows keeps one small registration for
+// each user, and refuses to start the process without it. Null after an error.
+PSID container() {
+    static const PSID identity = [] {
+        const wchar_t* name = L"LibreStory.Media";
+        PSID made = nullptr;
+        const HRESULT result = CreateAppContainerProfile(name, L"LibreStory media", L"Reads media files for LibreStory", nullptr, 0, &made);
+        if (result == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS) && FAILED(DeriveAppContainerSidFromAppContainerName(name, &made))) return PSID{};
+        return made;
+    }();
+    return identity;
+}
+
+class Borrowed : public ByteSource {
+public:
+    explicit Borrowed(Handle file) : file_(std::move(file)) {}
+    std::int64_t size() override {
+        LARGE_INTEGER size{};
+        return GetFileSizeEx(file_.get(), &size) ? size.QuadPart : -1;
+    }
+    int read(std::int64_t position, void* data, int size) override {
+        OVERLAPPED at{};
+        at.Offset = static_cast<DWORD>(position & 0xffffffff);
+        at.OffsetHigh = static_cast<DWORD>(position >> 32);
+        DWORD done = 0;
+        if (ReadFile(file_.get(), data, static_cast<DWORD>(size), &done, &at)) return static_cast<int>(done);
+        return GetLastError() == ERROR_HANDLE_EOF ? 0 : -1;
+    }
+
+private:
+    Handle file_;
+};
 
 class Process : public Service {
 public:
@@ -94,10 +128,11 @@ public:
         std::wstring command = L"\"" + program.wstring() + L"\" --pipes";
         for (const HANDLE handle : handles) command += L" " + std::to_wstring(reinterpret_cast<std::uintptr_t>(handle));
         SIZE_T size = 0;
-        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        InitializeProcThreadAttributeList(nullptr, 2, 0, &size);
         std::vector<char> memory(size);
         auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(memory.data());
-        if (!InitializeProcThreadAttributeList(attributes, 1, 0, &size)) return false;
+        SECURITY_CAPABILITIES none{container(), nullptr, 0, 0};
+        if (!none.AppContainerSid || !InitializeProcThreadAttributeList(attributes, 2, 0, &size)) return false;
         STARTUPINFOEXW startup{};
         startup.StartupInfo.cb = sizeof startup;
         startup.lpAttributeList = attributes;
@@ -105,6 +140,7 @@ public:
         // Suspended until the limits apply.
         const bool started =
             UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles.data(), sizeof handles, nullptr, nullptr) &&
+            UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &none, sizeof none, nullptr, nullptr) &&
             CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE,
                            CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr,
                            &startup.StartupInfo, &made);
@@ -116,6 +152,13 @@ public:
     }
 
     bool send(const void* data, std::size_t size) override { return writeAll(requests_.get(), data, size); }
+    std::optional<std::uint64_t> lend(const std::filesystem::path& path) override {
+        const Handle file = own(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr));
+        if (!file || GetFileType(file.get()) != FILE_TYPE_DISK) return 0;
+        HANDLE there = nullptr;
+        if (!DuplicateHandle(GetCurrentProcess(), file.get(), process_.get(), &there, 0, FALSE, DUPLICATE_SAME_ACCESS)) return std::nullopt;
+        return reinterpret_cast<std::uintptr_t>(there);
+    }
     void cancel(std::uint64_t request) override { writeAll(cancels_.get(), &request, sizeof request); }
 
     const void* shared(std::size_t size) override {
@@ -191,6 +234,9 @@ ServiceEnd::~ServiceEnd() {
 }
 bool ServiceEnd::receive(void* data, std::size_t size) { return readAll(in_, data, size); }
 bool ServiceEnd::send(const void* data, std::size_t size) { return writeAll(out_, data, size); }
+std::shared_ptr<ByteSource> ServiceEnd::borrowed(std::uint64_t number) {
+    return std::make_shared<Borrowed>(Handle(reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(number))));
+}
 std::uint64_t ServiceEnd::cancelled() {
     std::uint64_t request = 0;
     return readAll(cancels_, &request, sizeof request) ? request : 0;

@@ -6,4 +6,5 @@ target_link_libraries(librestory_media_server PUBLIC librestory_media librestory
 # Next to the editor, which starts it.
 add_executable(librestory-media main.cpp)
 target_link_libraries(librestory-media PRIVATE librestory_media_server)
-set_target_properties(librestory-media PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/apps/desktop")
+target_link_options(librestory-media PRIVATE -static)
+set_target_properties(librestory-media PROPERTIES LIBRESTORY_STATIC ON RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/apps/desktop")

@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <string>
 
+#include "core/runtime/byte_source.hpp"
 #include "core/runtime/service.hpp"
 
 namespace librestory {
@@ -12,9 +13,10 @@ struct ServiceLimits {
 };
 
 // Starts a program that inherits three pipes, one block of memory and nothing else. It ends with this
-// process, also after a crash, and cannot start other programs.
-// ponytail: it runs with the rights of the user and can read their files. An
-// AppContainer needs the files to be opened on this side first.
+// process, also after a crash, and cannot start other programs. It runs in an
+// AppContainer without any capability: Windows refuses it the files of the user,
+// the network and other processes. It only reads files that this side lends.
+// The program must not need DLLs from a folder that AppContainers cannot read.
 std::unique_ptr<Service> startService(const std::filesystem::path& program, const ServiceLimits& = {});
 
 // The other side, inside the program that was started.
@@ -29,6 +31,8 @@ public:
     // The memory that the owner reads, sharedBytes long. Only the part that the
     // owner made ready can be used.
     void* shared() const { return shared_; }
+    // The file that the owner lent under this number. Call it once for each.
+    static std::shared_ptr<ByteSource> borrowed(std::uint64_t);
     // Number of the next request to give up. Zero when the owner is gone.
     std::uint64_t cancelled();
 

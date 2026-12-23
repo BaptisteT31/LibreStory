@@ -8,7 +8,8 @@
 namespace librestory {
 
 // Reads media in another process, so that a decoder that crashes, hangs or uses
-// too much memory cannot take the editor with it. The process starts when it is
+// too much memory cannot take the editor with it. The process has no access to
+// files, so this side opens each one for it. The process starts when it is
 // needed, and again after it stopped. Used by one thread at a time.
 //
 // A file that stopped the process is tried once more without the GPU, and then
@@ -30,6 +31,8 @@ private:
     static constexpr std::chrono::milliseconds grace{3000}; // to react before it is stopped
     Result<std::string> ask(std::uint32_t kind, const std::string& body, const std::filesystem::path& file,
                             std::chrono::milliseconds limit, std::stop_token);
+    std::optional<Error> start(const std::filesystem::path& file);
+    Result<std::uint64_t> lend(const std::filesystem::path& file, std::stop_token);
     Error stopped(const std::filesystem::path& file);
     int strikes(const std::filesystem::path& file) const {
         const auto found = strikes_.find(file);

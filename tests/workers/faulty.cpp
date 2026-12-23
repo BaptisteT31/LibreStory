@@ -1,12 +1,58 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The media process with faults on request. The name of a file chooses the fault.
+#include <winsock2.h>
+#include <windows.h>
+
 #include <chrono>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "workers/media/protocol.hpp"
 #include "workers/media/serve.hpp"
+
+namespace {
+
+std::filesystem::path decoded(const std::string& path) { return std::u8string(path.begin(), path.end()); }
+
+// True if Windows lets this process do anything that it must not.
+bool escapes(const std::string& path) {
+    const auto file = decoded(path);
+    const auto opens = [&](const std::filesystem::path& name, DWORD access, DWORD how) {
+        const HANDLE made = CreateFileW(name.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, how, 0, nullptr);
+        if (made != INVALID_HANDLE_VALUE) CloseHandle(made);
+        return made != INVALID_HANDLE_VALUE || GetLastError() != ERROR_ACCESS_DENIED;
+    };
+    if (opens(file, GENERIC_READ, OPEN_EXISTING) || opens(file, GENERIC_WRITE, OPEN_EXISTING)) return true;
+    if (opens(file.parent_path() / "made.txt", GENERIC_WRITE, CREATE_ALWAYS)) return true;
+    if (const HANDLE parent = OpenProcess(PROCESS_VM_READ, FALSE, static_cast<DWORD>(std::strtoul(std::getenv("LIBRESTORY_TEST_OWNER"), nullptr, 10)))) {
+        CloseHandle(parent);
+        return true;
+    }
+    // An address for documentation, which nobody answers. Without a sandbox this
+    // times out, and Windows does not refuse it.
+    WSADATA data;
+    if (WSAStartup(MAKEWORD(2, 2), &data)) return false;
+    const SOCKET out = socket(AF_INET, SOCK_STREAM, 0);
+    u_long later = 1;
+    ioctlsocket(out, FIONBIO, &later);
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(80);
+    to.sin_addr.s_addr = htonl(0xC0000201);
+    connect(out, reinterpret_cast<const sockaddr*>(&to), sizeof to);
+    fd_set failed{1, {out}};
+    const timeval wait{2, 0};
+    int error = 0, size = sizeof error;
+    select(0, nullptr, nullptr, &failed, &wait);
+    getsockopt(out, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &size);
+    return error != WSAEACCES;
+}
+
+} // namespace
 
 int main() {
     using namespace librestory;
@@ -17,12 +63,11 @@ int main() {
         const auto crash = [] { *static_cast<volatile int*>(nullptr) = 1; };
         if (named("crash")) crash();
         if (named("once")) {
-            const std::filesystem::path mark(path + ".mark");
-            if (!std::filesystem::exists(mark)) {
-                std::ofstream(mark) << 1;
-                crash();
-            }
+            // The test lets this program write here, and into no other file.
+            const std::filesystem::path mark = decoded(path + ".mark");
+            if (std::ifstream(mark).peek() == std::ifstream::traits_type::eof() && std::ofstream(mark) << 1 << std::flush) crash();
         }
+        if (named("escape") && escapes(path)) crash();
         if (named("slow")) std::this_thread::sleep_for(std::chrono::milliseconds{500});
         if (named("hang")) std::this_thread::sleep_for(std::chrono::hours{1});
         if (named("memory")) {

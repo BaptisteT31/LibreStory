@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
-# Build the reduced, shared, LGPL FFmpeg that LibreStory uses, with the compiler
-# that Qt uses. Run it from Git Bash:
+# Build the reduced LGPL FFmpeg that LibreStory uses, with the compiler that Qt
+# uses. The editor loads the DLLs. The media process contains the static
+# libraries, because its sandbox cannot load DLLs. Run it from Git Bash:
 #   scripts/build_ffmpeg.sh [--download]
 # Without --download, both archives must already be in build/vendor/download.
 set -euo pipefail
@@ -52,7 +53,7 @@ cd "$work/$ffmpeg"
 # No GPL or nonfree part, no network, no external codec library, local files only.
 # shellcheck disable=SC2086
 ./configure --prefix="$work/install" --target-os=mingw32 --arch=x86_64 --cc=gcc \
-    --enable-shared --disable-static --disable-programs --disable-doc --disable-debug \
+    --enable-shared --enable-static --disable-programs --disable-doc --disable-debug \
     --disable-autodetect --disable-network --disable-everything --disable-avdevice --disable-avfilter \
     --enable-w32threads --enable-d3d11va --enable-mediafoundation \
     --enable-protocol=file $components --extra-ldflags=-static-libgcc
@@ -63,6 +64,8 @@ mingw32-make -j"$(nproc)" >make.log 2>&1 || { tail -40 make.log; exit 1; }
 # headers are copied here. Every other target must succeed.
 mingw32-make install-libs >>make.log 2>&1 || { tail -40 make.log; exit 1; }
 for library in libavutil libavcodec libavformat libswscale libswresample; do
+    [[ -f "$library/$library.a" ]] || mingw32-make "$library/$library.a" >>make.log 2>&1 || { tail -40 make.log; exit 1; }
+    cp "$library/$library.a" "$work/install/lib/"
     mkdir -p "$work/install/include/$library"
     # HEADERS is a backslash-continued list at the top of each Makefile.
     awk '/^HEADERS[ =]/ {on = 1} on {print} on && !/\\$/ {exit}' "$library/Makefile" |

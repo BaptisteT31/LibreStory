@@ -56,11 +56,11 @@ StreamInfo describe(AVFormatContext& file, int index) {
 
 } // namespace
 
-Result<MediaInfo> probe(const std::filesystem::path& path, std::stop_token stop, const ReadLimits& limits) {
+Result<MediaInfo> probe(const MediaFile& media, std::stop_token stop, const ReadLimits& limits) {
     return guarded([&] {
         Guard guard;
         guard.begin(std::move(stop), limits.open);
-        const Format file = openFile(path, guard);
+        const Format file = openFile(media, guard);
         MediaInfo info;
         info.container = text(file->iformat->name);
         for (unsigned i = 0; i < file->nb_streams; ++i) info.streams.push_back(describe(*file, static_cast<int>(i)));
@@ -68,8 +68,8 @@ Result<MediaInfo> probe(const std::filesystem::path& path, std::stop_token stop,
     });
 }
 
-Result<MediaSource> inspect(const std::filesystem::path& path, std::stop_token stop, const ReadLimits& limits) {
-    const auto info = probe(path, stop, limits);
+Result<MediaSource> inspect(const MediaFile& media, std::stop_token stop, const ReadLimits& limits) {
+    const auto info = probe(media, stop, limits);
     if (!info) return info.error();
     MediaSource source;
     for (const auto& stream : info->streams) {
@@ -80,7 +80,7 @@ Result<MediaSource> inspect(const std::filesystem::path& path, std::stop_token s
             continue;
         }
         if (picture) {
-            const auto reader = VideoReader::open(path, stream.index, stop, limits);
+            const auto reader = VideoReader::open(media, stream.index, stop, limits);
             if (!reader) return reader.error();
             source.video = {stream.index, reader->start(), reader->end()};
             source.frameRate = stream.frameRate;
@@ -89,7 +89,7 @@ Result<MediaSource> inspect(const std::filesystem::path& path, std::stop_token s
             source.height = stream.height;
             if (stream.rotation % 180) std::swap(source.width, source.height);
         } else {
-            const auto reader = AudioReader::open(path, stream.index, stop, limits);
+            const auto reader = AudioReader::open(media, stream.index, stop, limits);
             if (!reader) return reader.error();
             source.audio = {stream.index, Rational{reader->start(), reader->rate()}, Rational{reader->end(), reader->rate()}};
         }
@@ -318,14 +318,14 @@ VideoReader::VideoReader(VideoReader&&) noexcept = default;
 VideoReader& VideoReader::operator=(VideoReader&&) noexcept = default;
 VideoReader::~VideoReader() = default;
 
-Result<VideoReader> VideoReader::open(const std::filesystem::path& path, int stream, std::stop_token stop,
+Result<VideoReader> VideoReader::open(const MediaFile& media, int stream, std::stop_token stop,
                                       const ReadLimits& limits, const Decoding& decoding) {
     return guarded([&] {
         auto state = std::make_unique<State>();
         if (!state->packet || !state->frame) throw std::bad_alloc();
         state->limits = limits;
         state->guard.begin(std::move(stop), limits.open);
-        state->file = openFile(path, state->guard);
+        state->file = openFile(media, state->guard);
         if (stream < 0 || static_cast<unsigned>(stream) >= state->file->nb_streams) throw Failed{Error::InvalidArgument};
         for (unsigned i = 0; i < state->file->nb_streams; ++i)
             if (static_cast<int>(i) != stream) state->file->streams[i]->discard = AVDISCARD_ALL;

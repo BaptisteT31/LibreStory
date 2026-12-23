@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include <windows.h>
+
 #include <algorithm>
 #include <chrono>
 #include <thread>
@@ -6,6 +8,7 @@
 #include "platform/windows/service.hpp"
 #include "tests/check.hpp"
 #include "tests/media/fixture.hpp"
+#include "tests/workers/mark.hpp"
 #include "workers/media/client.hpp"
 
 using namespace librestory;
@@ -68,6 +71,21 @@ int main(int argc, char** argv) {
         CHECK(RemoteVideo::open(media, sound, 0).error() == Error::InvalidArgument);
         CHECK(media.failures() == 0);
 
+        // Each request gives its file back, also after an error. An open file cannot be renamed.
+        const fs::path brief = folder / "brief.mkv", other = folder / "other.mkv";
+        fs::copy_file(both, brief);
+        CHECK(media.inspect(brief) && RemoteVideo::open(media, brief, 0) && RemoteAudio::open(media, brief, 1));
+        CHECK(RemoteVideo::open(media, brief, 1).error() == Error::InvalidArgument);
+        std::error_code busy;
+        {
+            const auto open = RemoteVideo::open(media, brief, 0);
+            fs::rename(brief, other, busy);
+            CHECK(open && busy);
+        }
+        fs::rename(brief, other);
+        fs::resize_file(other, 0);
+        CHECK(media.inspect(other).error() == Error::UnsupportedMedia && fs::remove(other) && media.failures() == 0);
+
         // A closed process releases the files, and readers come back by themselves.
         media.close();
         fs::rename(video, folder / "moved.mkv");
@@ -107,8 +125,14 @@ int main(int argc, char** argv) {
         alive();
     }
     const auto once = named("once.mkv");
+    CHECK(openMark(folder / "once.mkv.mark"));
     CHECK(RemoteVideo::open(media, once, 0).error() == Error::WorkerStopped && media.failures() == ++failures);
     CHECK(RemoteVideo::open(media, once, 0));
+
+    // It can only read what it is given: no other file, no network, not this process.
+    CHECK(_wputenv_s(L"LIBRESTORY_TEST_OWNER", std::to_wstring(GetCurrentProcessId()).c_str()) == 0);
+    media.close();
+    CHECK(media.inspect(named("escape.mkv")) && media.failures() == failures && !fs::exists(folder / "made.txt"));
 
     CHECK(media.inspect(named("memory.mkv")).error() == Error::LimitReached && media.failures() == failures);
     alive();
