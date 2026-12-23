@@ -382,8 +382,9 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
             throw Rejected{Error::InvalidArgument};
     }
     const Levels& levels = clip.levels;
-    if (kind == TrackKind::Video && levels.volume != Rational{1}) throw Rejected{Error::InvalidArgument};
+    if (kind == TrackKind::Video && (levels.volume != Rational{1} || levels.balance != Rational{0})) throw Rejected{Error::InvalidArgument};
     if (levels.volume < Rational{0} || levels.volume > Rational{10}) throw Rejected{Error::InvalidArgument};
+    if (levels.balance < Rational{-1} || levels.balance > Rational{1}) throw Rejected{Error::InvalidArgument};
     if (clip.frames.start < 0) throw Rejected{Error::BeforeStart};
     if (clip.frames.empty()) throw Rejected{Error::EmptyClip};
     const std::int64_t length = clip.frames.end - clip.frames.start;
@@ -576,6 +577,7 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(clip.levels.fadeIn);
             hash.add(clip.levels.fadeOut);
             hash.add(clip.levels.crossfade);
+            hash.add(clip.levels.balance);
             hash.add(std::uint64_t{clip.text.content.size()});
             for (const char c : clip.text.content) hash.add(std::uint64_t{static_cast<unsigned char>(c)});
             hash.add(clip.text.size);

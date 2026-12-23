@@ -486,6 +486,8 @@ void levelsBelongToOneClip() {
     CHECK(equal(*f.session.snapshot(), *before));
 
     rejected(f, PlaceClip{id, {}, Levels{Rational(1, 2), 0, 0}}, Error::InvalidArgument); // a picture has no volume
+    rejected(f, PlaceClip{id, {}, Levels{Rational{1}, 0, 0, 0, Rational(1, 2)}}, Error::InvalidArgument); // and no balance
+    for (const Rational& bad : {Rational(-11, 10), Rational(11, 10)}) rejected(f, PlaceClip{sound, {}, Levels{Rational{1}, 0, 0, 0, bad}}, Error::InvalidArgument);
     for (const Levels& bad : {Levels{Rational{-1}, 0, 0}, {Rational{11}, 0, 0}, {Rational{1}, -1, 0}, {Rational{1}, 0, -1}, {Rational{1}, 51, 0},
                               {Rational{1}, 0, 51}, {Rational{1}, 25, 26}, {Rational{1}, INT64_MAX, INT64_MAX},
                               {Rational{1}, 0, 0, -1}, {Rational{1}, 0, 0, 51}, {Rational{1}, 0, 26, 25}, {Rational{1}, 1, 0, 1}})

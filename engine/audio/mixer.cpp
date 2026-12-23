@@ -208,6 +208,9 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
     std::int64_t at = floor(start), fraction = floor(offset * Rational{denominator});
     const double frame = static_cast<double>(sequence_->rate.num()) / static_cast<double>(sequence_->rate.den()) / sequence_->sampleRate;
     const double volume = static_cast<double>(clip.levels.volume.num()) / static_cast<double>(clip.levels.volume.den());
+    // A balance only takes away, so it cannot make a sound too loud.
+    const double balance = static_cast<double>(clip.levels.balance.num()) / static_cast<double>(clip.levels.balance.den());
+    const double toLeft = std::min(1., 1 - balance), toRight = std::min(1., 1 + balance);
     float* output = out.data() + (samples.start - first) * 2;
     for (std::int64_t n = 0; n < length; ++n, output += 2) {
         // From the position in the sequence, so that it does not depend on the request.
@@ -217,9 +220,10 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
             const double turn = layer.entered(moment + static_cast<double>(clip.frames.start)) * std::numbers::pi / 2;
             gain *= layer.leaving ? std::cos(turn) : std::sin(turn);
         }
+        const double leftGain = gain * toLeft, rightGain = gain * toRight;
         if (fraction == 0 && cutoff == 1) {
-            output[0] += static_cast<float>(gain * static_cast<double>(input[(at - low) * 2]));
-            output[1] += static_cast<float>(gain * static_cast<double>(input[(at - low) * 2 + 1]));
+            output[0] += static_cast<float>(leftGain * static_cast<double>(input[(at - low) * 2]));
+            output[1] += static_cast<float>(rightGain * static_cast<double>(input[(at - low) * 2 + 1]));
         } else {
             const double shift = static_cast<double>(fraction) / static_cast<double>(denominator);
             double left = 0, right = 0;
@@ -231,8 +235,8 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
                 left += weight * static_cast<double>(input[(at - low + k) * 2]);
                 right += weight * static_cast<double>(input[(at - low + k) * 2 + 1]);
             }
-            output[0] += static_cast<float>(left * cutoff * gain);
-            output[1] += static_cast<float>(right * cutoff * gain);
+            output[0] += static_cast<float>(left * cutoff * leftGain);
+            output[1] += static_cast<float>(right * cutoff * rightGain);
         }
         if (clip.reversed) {
             at -= whole;

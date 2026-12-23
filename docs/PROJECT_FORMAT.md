@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 9 · Not stable yet.** Schema 1 to 8 projects still open. The first edit or save writes them as schema 9. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 10 · Not stable yet.** Schema 1 to 9 projects still open. The first edit or save writes them as schema 10. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -28,13 +28,14 @@ A picture clip that does not simply fill the canvas also has a `placement`. All 
 | `left`, `top`, `right`, `bottom` | Hidden part on each side, as a share of the picture. The rest stays in place |
 | `opacity` | From 0 to 1 |
 
-A clip with another volume or with fades has `levels`, which schema 1 to 3 did not have:
+A clip with another volume or balance, or with fades, has `levels`, which schema 1 to 3 did not have:
 
 | Field | Meaning |
 |---|---|
 | `volume` | Factor from 0 to 10, 1 for a picture |
 | `fadeIn`, `fadeOut` | Length in frames at the start and at the end of the clip. Together they fit into it |
 | `crossfade` | Length in frames at the start, during which the clip before it goes on and gives way. Schema 4 did not have it. Not together with `fadeIn` |
+| `balance` | From -1, the left side only, to 1, the right side only. 0 for a picture. Schema 1 to 9 did not have it |
 
 A crossfade is shorter, or a plain cut, if the clip before it does not end there, has a fade out or has too little left in its file.
 

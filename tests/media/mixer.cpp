@@ -119,6 +119,23 @@ int main() {
         CHECK(pieces == *all);
     }
 
+    { // A balance lowers one side and leaves the other as it is, also between two samples.
+        for (const Rational& speed : {Rational{1}, Rational(9, 10)}) {
+            Edit e = edit(Rational{25}, 48000);
+            CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {0, 25}, Rational{0}, speed, false}}));
+            const ClipId id = e.session.snapshot()->tracks[0]->clips[0].id;
+            const auto middle = mixer(e, file).read(0, 48000);
+            CHECK(middle);
+            for (const auto& [balance, left, right] : {std::tuple{Rational{-1}, 1., 0.}, {Rational(-1, 4), 1., .75}, {Rational(1, 2), .5, 1.}, {Rational{1}, 0., 1.}}) {
+                CHECK(e.apply(PlaceClip{id, {}, Levels{Rational{1}, 0, 0, 0, balance}}));
+                const auto got = mixer(e, file).read(0, 48000);
+                CHECK(got);
+                for (std::size_t i = 0; i < got->size(); ++i)
+                    CHECK(std::abs(static_cast<double>((*got)[i]) - (i % 2 ? right : left) * static_cast<double>((*middle)[i])) < 1e-6);
+            }
+        }
+    }
+
     { // A crossfade between two places of one file, forward and backward, however it is read.
         for (const bool reversed : {false, true}) {
             Edit e = edit(Rational{25}, 48000);

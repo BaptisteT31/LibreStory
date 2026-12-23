@@ -620,6 +620,7 @@ ApplicationWindow {
             Repeater {
                 model: [
                     { field: "volume", label: qsTr("Volume (%)"), from: 0, to: 1000 },
+                    { field: "balance", label: qsTr("Balance (%)"), from: -100, to: 100, hint: qsTr("-100 is the left side only, 100 the right side only") },
                     { field: "speed", label: qsTr("Speed (%)"), from: 10, to: 1000 },
                     { field: "fadeIn", label: qsTr("Fade in (s)"), from: 0, to: 3600, step: 1 },
                     { field: "fadeOut", label: qsTr("Fade out (s)"), from: 0, to: 3600, step: 1 },
@@ -643,7 +644,7 @@ ApplicationWindow {
                     Layout.leftMargin: 8
                     // Only what the selected clip has.
                     visible: (placing.file || modelData.field !== "speed") && placing.values[modelData.field] !== undefined && !(modelData.field === "blur" && placing.values.blur === 0)
-                             || (placing.values.fadeIn === undefined && !["volume", "blur", "width", "height"].includes(modelData.field))
+                             || (placing.values.fadeIn === undefined && !["volume", "balance", "blur", "width", "height"].includes(modelData.field))
                     Label { text: line.modelData.label; Layout.preferredWidth: 92; opacity: placing.enabled ? 1 : 0.4 }
                     SpinBox {
                         id: box
@@ -651,6 +652,8 @@ ApplicationWindow {
                         Layout.preferredWidth: 122
                         Layout.preferredHeight: 28
                         editable: true
+                        ToolTip.visible: hovered && line.modelData.hint !== undefined
+                        ToolTip.text: line.modelData.hint ?? ""
                         // Tenths, because a SpinBox only holds integers.
                         from: Math.round(line.modelData.from * 10)
                         to: Math.round(line.modelData.to * 10)
