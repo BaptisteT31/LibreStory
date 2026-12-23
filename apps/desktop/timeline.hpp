@@ -20,6 +20,8 @@ class Timeline : public QQuickItem {
     // The part to export: the first frame and the one after the last. -1 if not set.
     Q_PROPERTY(qint64 markIn READ markIn NOTIFY viewChanged)
     Q_PROPERTY(qint64 markOut READ markOut NOTIFY viewChanged)
+    // The frame and the name of each marker.
+    Q_PROPERTY(QVariantList markers READ markers NOTIFY tracksChanged)
     Q_PROPERTY(QStringList trackNames READ trackNames NOTIFY tracksChanged)
     // For each name: picture, locked, muted and solo.
     Q_PROPERTY(QVariantList trackStates READ trackStates NOTIFY tracksChanged)
@@ -50,6 +52,7 @@ public:
     QVariantList trackStates() const;
     qint64 markIn() const { return markIn_; }
     qint64 markOut() const { return markOut_; }
+    QVariantList markers() const;
     ClipId selected() const { return selected_; }
     // Where the drag holds on to something, or -1.
     qint64 snapped() const { return snapped_.value_or(-1); }
@@ -68,6 +71,11 @@ public:
     Q_INVOKABLE void setMarkIn();
     Q_INVOKABLE void setMarkOut();
     Q_INVOKABLE void clearMarks();
+    // Adds a marker at the playhead or removes the one that is there.
+    Q_INVOKABLE void toggleMarker();
+    Q_INVOKABLE void nameMarker(qint64 frame, const QString& name);
+    // The next marker or, with a negative direction, the one before the playhead.
+    Q_INVOKABLE void goToMarker(int direction);
     // Leaves a gap, or closes it by moving back what follows on the same tracks. A
     // selected gap is always closed.
     Q_INVOKABLE void removeSelected(bool close = false);

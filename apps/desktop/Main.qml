@@ -226,6 +226,13 @@ ApplicationWindow {
                 onClicked: { timeline.addText(); content.forceActiveFocus(); content.selectAll(); }
             }
             Tool {
+                text: qsTr("Marker")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Add or remove a marker at the playhead (M). Ctrl+Left and Ctrl+Right go from one to the next")
+                enabled: window.editor.open && !window.editor.readOnly
+                onClicked: timeline.toggleMarker()
+            }
+            Tool {
                 text: qsTr("Add track")
                 ToolTip.visible: hovered
                 ToolTip.text: qsTr("Add a video track above the others")
@@ -239,11 +246,6 @@ ApplicationWindow {
                 onClicked: player.toggle()
             }
             Item { Layout.fillWidth: true }
-            Label {
-                visible: window.editor.open
-                text: timeline.seconds.toFixed(3) + " s   " + qsTr("frame %1").arg(timeline.playhead)
-                font.family: "Consolas"
-            }
         }
     }
 
@@ -599,7 +601,19 @@ ApplicationWindow {
         Column {
             Layout.preferredWidth: 108
             Layout.alignment: Qt.AlignTop
-            Layout.topMargin: 28
+            Label {
+                objectName: "time"
+                width: 108
+                height: 28
+                leftPadding: 8
+                verticalAlignment: Text.AlignVCenter
+                text: Math.floor(timeline.seconds / 60) + ":" + (timeline.seconds % 60).toFixed(3).padStart(6, "0")
+                font.family: "Consolas"
+                Accessible.name: qsTr("Playhead at %1, frame %2").arg(text).arg(timeline.playhead)
+                HoverHandler { id: overTime }
+                ToolTip.visible: overTime.hovered
+                ToolTip.text: qsTr("frame %1").arg(timeline.playhead)
+            }
             Repeater {
                 // A number, so that an edit does not create the buttons again.
                 model: timeline.trackNames.length
@@ -689,6 +703,72 @@ ApplicationWindow {
                         color: "#aebacd"
                     }
                 }
+                // Markers. A click goes there, and a double click names them.
+                Repeater {
+                    model: timeline.markers
+                    Rectangle {
+                        id: marker
+                        required property int index
+                        required property var modelData
+                        objectName: "marker" + index
+                        x: (modelData.frame - timeline.origin) * timeline.zoom
+                        y: 12
+                        visible: x > -width && x < ruler.width
+                        width: Math.max(10, flag.width + 6)
+                        height: 16
+                        color: over.containsMouse ? "#8fd4b0" : "#65b98d"
+                        Label {
+                            id: flag
+                            anchors { left: parent.left; leftMargin: 3; verticalCenter: parent.verticalCenter }
+                            width: Math.min(implicitWidth, 120)
+                            elide: Text.ElideRight
+                            text: marker.modelData.name
+                            textFormat: Text.PlainText
+                            font.pixelSize: 11
+                            color: "#17191d"
+                        }
+                        MouseArea {
+                            id: over
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: timeline.goTo(marker.modelData.frame)
+                            onDoubleClicked: if (!window.editor.readOnly) markerName.edit(marker.modelData, marker.x)
+                        }
+                        ToolTip.visible: over.containsMouse
+                        ToolTip.delay: 600
+                        ToolTip.text: qsTr("Marker. Double-click to name it. M at its place removes it")
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Marker %1").arg(modelData.name)
+                        Accessible.onPressAction: timeline.goTo(modelData.frame)
+                    }
+                }
+                TextField {
+                    id: markerName
+                    objectName: "markerName"
+                    property var frame
+                    function edit(marker, at) {
+                        frame = marker.frame;
+                        x = Math.max(0, Math.min(at, ruler.width - width));
+                        text = marker.name;
+                        visible = true;
+                        forceActiveFocus();
+                        selectAll();
+                    }
+                    function finish(keep) {
+                        if (!visible) return;
+                        visible = false;
+                        if (keep) timeline.nameMarker(frame, text);
+                        timeline.forceActiveFocus();
+                    }
+                    visible: false
+                    width: 160
+                    height: parent.height
+                    maximumLength: 200
+                    Accessible.name: qsTr("Name of the marker")
+                    onAccepted: finish(true)
+                    onActiveFocusChanged: if (!activeFocus) finish(true)
+                    Keys.onEscapePressed: finish(false)
+                }
             }
             Timeline {
                 id: timeline
@@ -704,6 +784,9 @@ ApplicationWindow {
                     else if (event.key === Qt.Key_I && event.modifiers === Qt.NoModifier) setMarkIn();
                     else if (event.key === Qt.Key_O && event.modifiers === Qt.NoModifier) setMarkOut();
                     else if (event.key === Qt.Key_Escape) clearMarks();
+                    else if (event.key === Qt.Key_M && event.modifiers === Qt.NoModifier) toggleMarker();
+                    else if (event.key === Qt.Key_Left && event.modifiers & Qt.ControlModifier) goToMarker(-1);
+                    else if (event.key === Qt.Key_Right && event.modifiers & Qt.ControlModifier) goToMarker(1);
                     else if (event.key === Qt.Key_Left) step(event.modifiers & Qt.ShiftModifier ? -10 : -1);
                     else if (event.key === Qt.Key_Right) step(event.modifiers & Qt.ShiftModifier ? 10 : 1);
                     else return;

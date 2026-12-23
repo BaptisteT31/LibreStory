@@ -294,6 +294,12 @@ std::string manifest(const Session& session) {
         separator = ",\n";
     }
     out += "]";
+    separator = ",\n\"markers\":[";
+    for (const auto& [frame, name] : sequence->markers) {
+        out += separator + ("[" + std::to_string(frame)) + "," + quoted(name) + "]";
+        separator = ",";
+    }
+    if (!sequence->markers.empty()) out += "]";
     const std::string sum = hex(checksum(out));
     return out.append(seal).append(sum).append(closing);
 }
@@ -339,6 +345,11 @@ Result<Session> readManifest(std::string_view data) {
             for (const auto& entry : item["clips"].as<Json::Array>()) track.clips.push_back(clip(entry));
             sequence.tracks.push_back(std::make_shared<const Track>(std::move(track)));
         }
+        if (json.has("markers"))
+            for (const auto& item : json["markers"].as<Json::Array>()) {
+                const auto& parts = item.as<Json::Array>();
+                if (parts.size() != 2 || !sequence.markers.emplace(parts[0].as<std::int64_t>(), parts[1].as<std::string>()).second) return Error::Damaged;
+            }
         return Session::restore(std::move(sequence), json["revision"].id(), json["nextId"].id());
     } catch (const Malformed&) {
         return Error::Damaged;

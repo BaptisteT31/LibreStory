@@ -103,6 +103,7 @@ struct Sequence {
     std::int32_t height = 1080;
     std::map<AssetId, Asset> assets;
     std::vector<std::shared_ptr<const Track>> tracks; // bottom to top
+    std::map<std::int64_t, std::string> markers = {}; // names by frame, which may be empty
 };
 
 // Whether a track is heard or seen. A muted track is not, even with solo.

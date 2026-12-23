@@ -259,6 +259,7 @@ std::int64_t Timeline::snap(std::int64_t delta) {
     offer(playhead_);
     for (const std::int64_t mark : {markIn_, markOut_})
         if (mark >= 0) offer(mark);
+    for (const auto& [frame, name] : sequence->markers) offer(frame);
     for (const auto& track : sequence->tracks)
         for (const auto& clip : track->clips)
             if (!follows(clip)) {
@@ -473,6 +474,37 @@ void Timeline::setMarkOut() {
     if (markIn_ >= markOut_) markIn_ = -1;
     Q_EMIT viewChanged();
     update();
+}
+
+QVariantList Timeline::markers() const {
+    QVariantList result;
+    if (const auto sequence = editor_ ? editor_->sequence() : nullptr)
+        for (const auto& [frame, name] : sequence->markers)
+            result.push_back(QVariantMap{{QStringLiteral("frame"), static_cast<qlonglong>(frame)}, {QStringLiteral("name"), QString::fromStdString(name)}});
+    return result;
+}
+
+void Timeline::toggleMarker() {
+    const auto sequence = editor_ ? editor_->sequence() : nullptr;
+    if (sequence) editor_->setMarker(playhead_, sequence->markers.contains(playhead_) ? std::nullopt : std::optional(QString()));
+}
+
+void Timeline::nameMarker(qint64 frame, const QString& name) {
+    const auto sequence = editor_ ? editor_->sequence() : nullptr;
+    if (!sequence) return;
+    const auto marker = sequence->markers.find(frame);
+    if (marker != sequence->markers.end() && marker->second != name.toStdString()) editor_->setMarker(frame, name);
+}
+
+void Timeline::goToMarker(int direction) {
+    const auto sequence = editor_ ? editor_->sequence() : nullptr;
+    if (!sequence) return;
+    const auto& markers = sequence->markers;
+    if (const auto next = direction > 0 ? markers.upper_bound(playhead_) : markers.lower_bound(playhead_); direction > 0) {
+        if (next != markers.end()) goTo(next->first);
+    } else if (next != markers.begin()) {
+        goTo(std::prev(next)->first);
+    }
 }
 
 void Timeline::clearMarks() {
