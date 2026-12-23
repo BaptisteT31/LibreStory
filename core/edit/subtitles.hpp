@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "core/edit/model.hpp"
+
+// SubRip files (.srt), as UTF-8.
+namespace librestory {
+
+struct Cue {
+    std::int64_t start = 0, end = 0; // milliseconds
+    std::string text = {};           // lines separated by \n, without formatting tags
+    friend bool operator==(const Cue&, const Cue&) = default;
+};
+
+// Every cue that has words and a duration, by start time. Damaged parts are
+// skipped, because many files have some.
+std::vector<Cue> readSubtitles(std::string_view);
+std::string writeSubtitles(std::span<const Cue>);
+
+// The texts of the tracks that are shown, by start time.
+std::vector<Cue> cues(const Sequence&);
+
+struct Caption {
+    Range frames;
+    std::string text;
+};
+// On the frames of a sequence. One track cannot show two at once, so a cue ends
+// where the next one starts, and cues that start together become one.
+std::vector<Caption> captions(std::span<const Cue>, const Rational& rate);
+
+} // namespace librestory

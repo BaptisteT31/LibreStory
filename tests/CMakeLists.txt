@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-foreach(name time edit plan runtime)
+foreach(name time edit plan runtime subtitles)
     add_executable(test_${name} core/${name}.cpp)
     target_link_libraries(test_${name} PRIVATE librestory_core)
     add_test(NAME core.${name} COMMAND test_${name})

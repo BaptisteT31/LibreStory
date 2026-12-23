@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "apps/desktop/editor.hpp"
 
-#include "apps/desktop/media_service.hpp"
-
+#include <QStringDecoder>
 #include <algorithm>
+
+#include "apps/desktop/media_service.hpp"
+#include "core/edit/subtitles.hpp"
 
 namespace librestory {
 namespace {
@@ -34,6 +36,29 @@ QString explain(Error error) {
 std::filesystem::path path(const QUrl& url) { return url.toLocalFile().toStdWString(); }
 
 std::int64_t ceiling(const Rational& value) { return -floor(Rational{0} - value); }
+
+bool isSubtitles(const std::filesystem::path& file) {
+    return QString::fromStdWString(file.extension().wstring()).compare(QStringLiteral(".srt"), Qt::CaseInsensitive) == 0;
+}
+
+// All texts share one asset. It is long enough to extend them on both sides.
+AssetId textAsset(Session& session) {
+    const Asset endless{Rational{-100'000}, Rational{100'000}};
+    const auto sequence = session.snapshot();
+    for (const auto& [id, known] : sequence->assets)
+        if (known == endless) return id;
+    return *session.addAsset(endless);
+}
+
+QString windows1252(QByteArrayView bytes) {
+    // Latin-1 has control codes where this one has quotes, dashes and the euro sign.
+    static constexpr char16_t special[] = {0x20ac, 0x81, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8d, 0x017d, 0x8f,
+                                           0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x9d, 0x017e, 0x0178};
+    QString text = QString::fromLatin1(bytes);
+    for (QChar& c : text)
+        if (c.unicode() >= 0x80 && c.unicode() < 0xa0) c = QChar(special[c.unicode() - 0x80]);
+    return text;
+}
 
 // ponytail: opening reads every packet, so a huge recording can take minutes.
 constexpr ReadLimits importLimits{.open = std::chrono::minutes{30}};
@@ -117,16 +142,22 @@ bool Editor::importMedia(const QList<QUrl>& files) {
         if (!url.isLocalFile() || !isLocal(paths.back()))
             return say(tr("Only files on this computer can be imported, not network paths"), false);
     }
+    // Subtitles last: a picture sets the frame rate only in an empty edit.
+    std::ranges::stable_partition(paths, [](const auto& file) { return !isSubtitles(file); });
     importing_ = true;
     importer_ = std::jthread([this, paths, project = project_](std::stop_token stop) {
         MediaProcess media(mediaServices());
         for (std::size_t i = 0; i < paths.size() && !stop.stop_requested(); ++i) {
-            auto source = media.inspect(paths[i], stop, importLimits);
+            std::optional<std::string> words;
+            Result<MediaSource> source = Error::DecodeFailed;
+            if (isSubtitles(paths[i])) words = files_->read(paths[i], 20u << 20);
+            else source = media.inspect(paths[i], stop, importLimits);
             // Runs on the interface thread, or never if the editor is gone.
-            QMetaObject::invokeMethod(this, [this, source, project, stop, file = paths[i], last = i + 1 == paths.size()] {
+            QMetaObject::invokeMethod(this, [this, words, source, project, stop, file = paths[i], last = i + 1 == paths.size()] {
                 if (project != project_ || stop.stop_requested()) return;
                 if (last) importing_ = false;
-                if (source) insert(file, *source);
+                if (words) insertSubtitles(file, *words);
+                else if (source) insert(file, *source);
                 else say(tr("%1: %2").arg(QString::fromStdWString(file.filename().wstring()), explain(source.error())), false);
             }, Qt::QueuedConnection);
         }
@@ -256,6 +287,61 @@ bool Editor::addTrack(bool picture) {
     return say({}, true);
 }
 
+bool Editor::insertSubtitles(const std::filesystem::path& file, const std::string& content) {
+    const QString name = QString::fromStdWString(file.filename().wstring());
+    // UTF-8 or UTF-16 with a mark, or else what older Windows programs write.
+    const QByteArrayView bytes(content.data(), static_cast<qsizetype>(content.size()));
+    QStringDecoder decoder(QStringConverter::encodingForData(bytes).value_or(QStringConverter::Utf8));
+    QString words = decoder(bytes);
+    if (decoder.hasError()) words = windows1252(bytes);
+
+    // On a copy, so that a refusal leaves no empty track behind.
+    Session next = *session_;
+    const Rational rate = next.snapshot()->rate;
+    const TrackId track = next.addTrack(TrackKind::Video);
+    const AssetId asset = textAsset(next);
+    std::vector<InsertClip> inserts;
+    int skipped = 0;
+    for (Caption& caption : captions(readSubtitles(words.toStdString()), rate)) {
+        if (caption.text.size() > 10'000) {
+            ++skipped;
+            continue;
+        }
+        Clip clip{{}, {}, asset, caption.frames, Rational{0}, Rational{1}, false};
+        clip.text = {std::move(caption.text), Rational(11, 200), 0xffffff, true};
+        clip.placement.y = Rational(19, 50); // near the lower edge
+        inserts.push_back({track, std::move(clip)});
+    }
+    if (inserts.empty()) return say(tr("%1 has no subtitles").arg(name), false);
+    const std::int64_t first = inserts.front().clip.frames.start;
+    const auto change = next.apply(next.revision(), inserts);
+    if (!change) return say(tr("%1: %2").arg(name, explain(change.error())), false);
+    session_ = std::move(next);
+    if (!finish(change)) return false;
+    if (saved())
+        say(skipped ? tr("%n subtitle(s) imported from %1. The ones that were too long were left out", nullptr, static_cast<int>(inserts.size())).arg(name)
+                    : tr("%n subtitle(s) imported from %1", nullptr, static_cast<int>(inserts.size())).arg(name), true);
+    Q_EMIT imported(first);
+    return true;
+}
+
+bool Editor::exportSubtitles(const QUrl& url) {
+    if (!session_) return false;
+    const std::filesystem::path file = path(url);
+    if (!url.isLocalFile() || !isLocal(file) || !file.is_absolute() || !isSubtitles(file))
+        return say(tr("Choose a file on this computer that ends in .srt"), false);
+    const auto written = cues(*session_->snapshot());
+    if (written.empty()) return say(tr("This edit shows no text"), false);
+    std::filesystem::path partial = file;
+    partial += ".librestory-partial";
+    const QString name = QString::fromStdWString(file.filename().wstring());
+    if (!files_->write(partial, writeSubtitles(written)) || !files_->replace(partial, file)) {
+        files_->remove(partial);
+        return say(tr("%1 could not be written. It may be open in another program, or the disk may be full").arg(name), false);
+    }
+    return say(tr("%n subtitle(s) exported to %1", nullptr, static_cast<int>(written.size())).arg(name), true);
+}
+
 std::optional<ClipId> Editor::addText(std::int64_t frame, const QString& content) {
     if (!session_) return std::nullopt;
     if (readOnly()) {
@@ -274,13 +360,7 @@ std::optional<ClipId> Editor::addText(std::int64_t frame, const QString& content
                 return clip.frames.start < frames.end && clip.frames.end > frames.start;
             }) ? candidate->id : TrackId{};
     if (!track) track = next.addTrack(TrackKind::Video);
-    // All texts share one asset. It is long enough to extend them on both sides.
-    const Asset endless{Rational{-100'000}, Rational{100'000}};
-    AssetId asset;
-    for (const auto& [id, known] : before->assets)
-        if (known == endless) asset = id;
-    if (!asset) asset = *next.addAsset(endless);
-    Clip clip{{}, {}, asset, frames, Rational{0}, Rational{1}, false};
+    Clip clip{{}, {}, textAsset(next), frames, Rational{0}, Rational{1}, false};
     clip.text.content = content.toStdString();
     const auto change = next.apply(next.revision(), std::vector<InsertClip>{{track, clip}});
     if (!change) {
