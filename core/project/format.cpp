@@ -189,12 +189,17 @@ std::string text(const Text& words) {
            ",\"color\":" + std::to_string(words.color) + ",\"box\":" + (words.box ? "true" : "false") + "}";
 }
 
+std::string text(const Cover& cover) {
+    if (cover == Cover{}) return {};
+    return ",\"cover\":{\"width\":" + text(cover.width) + ",\"height\":" + text(cover.height) + ",\"blur\":" + text(cover.blur) + "}";
+}
+
 std::string text(const Clip& clip) {
     return "{\"id\":" + std::to_string(clip.id.value) + ",\"link\":" + std::to_string(clip.link.value) +
            ",\"asset\":" + std::to_string(clip.asset.value) + ",\"start\":" + std::to_string(clip.frames.start) +
            ",\"end\":" + std::to_string(clip.frames.end) + ",\"in\":" + text(clip.sourceIn) +
            ",\"speed\":" + text(clip.speed) + ",\"reversed\":" + (clip.reversed ? "true" : "false") +
-           text(clip.placement) + text(clip.levels) + text(clip.text) + "}";
+           text(clip.placement) + text(clip.levels) + text(clip.text) + text(clip.cover) + "}";
 }
 
 std::string text(const std::optional<Clip>& clip) { return clip ? text(*clip) : "null"; }
@@ -221,6 +226,12 @@ Text words(const Json& json) {
     return {found["content"].as<std::string>(), found["size"].rational(), static_cast<std::uint32_t>(color), found["box"].as<bool>()};
 }
 
+Cover cover(const Json& json) {
+    if (!json.has("cover")) return {};
+    const Json& found = json["cover"];
+    return {found["width"].rational(), found["height"].rational(), found["blur"].rational()};
+}
+
 Clip clip(const Json& json) {
     return {{json["id"].id()},
             {json["link"].id()},
@@ -231,7 +242,8 @@ Clip clip(const Json& json) {
             json["reversed"].as<bool>(),
             placement(json),
             levels(json),
-            words(json)};
+            words(json),
+            cover(json)};
 }
 
 std::optional<Clip> optionalClip(const Json& json) {

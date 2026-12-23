@@ -294,6 +294,7 @@ QVariantMap Timeline::placement() const {
     const auto current = chosen();
     if (!current || editor_->sequence()->tracks[current->track]->kind != TrackKind::Video) return values;
     for (const auto& [name, field] : fields) {
+        if (current->clip.cover && field != &Placement::x && field != &Placement::y && field != &Placement::opacity) continue;
         const Rational& value = current->clip.placement.*field;
         values.insert(QLatin1String(name), 100. * static_cast<double>(value.num()) / static_cast<double>(value.den()));
     }
@@ -444,15 +445,52 @@ void Timeline::forgetSilences() {
     update();
 }
 
+void Timeline::select(ClipId clip) {
+    selected_ = clip;
+    selectedLink_ = {};
+    gapTrack_ = {};
+    Q_EMIT selectionChanged();
+    update();
+}
+
 void Timeline::addText() {
     if (!editor_) return;
-    if (const auto added = editor_->addText(playhead_, tr("Text"))) {
-        selected_ = *added;
-        selectedLink_ = {};
-        gapTrack_ = {};
-        Q_EMIT selectionChanged();
-        update();
-    }
+    if (const auto added = editor_->addText(playhead_, tr("Text"))) select(*added);
+}
+
+void Timeline::addCover() {
+    if (!editor_) return;
+    if (const auto added = editor_->addCover(playhead_)) select(*added);
+}
+
+QVariantMap Timeline::cover() const {
+    const auto current = chosen();
+    if (!current || !current->clip.cover) return {};
+    const Cover& cover = current->clip.cover;
+    const auto percent = [](const Rational& value) { return 100. * static_cast<double>(value.num()) / static_cast<double>(value.den()); };
+    return {{QStringLiteral("width"), percent(cover.width)}, {QStringLiteral("height"), percent(cover.height)}, {QStringLiteral("blur"), percent(cover.blur)}};
+}
+
+void Timeline::setCover(const QString& field, double percent) {
+    const auto current = chosen();
+    if (!current || !current->clip.cover) return;
+    Cover cover = current->clip.cover;
+    const auto part = [&](double most) { return Rational(std::llround(std::clamp(percent, .1, most) * 10), 1000); };
+    if (field == QStringLiteral("width")) cover.width = part(200);
+    else if (field == QStringLiteral("height")) cover.height = part(200);
+    else if (field == QStringLiteral("blur")) cover.blur = percent <= 0 ? Rational{0} : part(50);
+    if (cover == current->clip.cover || !editor_->apply(CoverClip{selected_, current->clip.placement, cover})) Q_EMIT selectionChanged();
+}
+
+void Timeline::coverAt(double x, double y, double width, double height) {
+    const auto current = chosen();
+    if (!current || !current->clip.cover || !(std::abs(x) <= 1e4 && std::abs(y) <= 1e4 && std::abs(width) <= 1e6 && std::abs(height) <= 1e6)) return;
+    const auto part = [](double percent) { return Rational(std::llround(percent * 10), 1000); };
+    Placement placement = current->clip.placement;
+    placement.x = part(x);
+    placement.y = part(y);
+    const Cover cover{part(std::clamp(width, .1, 200.)), part(std::clamp(height, .1, 200.)), current->clip.cover.blur};
+    if (placement != current->clip.placement || cover != current->clip.cover) editor_->apply(CoverClip{selected_, placement, cover});
 }
 
 void Timeline::setText(const QString& field, const QVariant& value) {
@@ -713,7 +751,7 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
             if (right <= left || (!chosen && right < drawn + 1)) continue;
             drawn = std::max(drawn, right);
             const QRectF frame(left, top + 3, std::max(1., right - left - (right - left > 4 ? 1 : 0)), row - 6);
-            const QColor color = !heard ? QColor(0x3a, 0x40, 0x48) : !clip->text.content.empty() ? QColor(0x6b, 0x4f, 0x86) : track.kind == TrackKind::Video ? QColor(0x30, 0x59, 0x81) : QColor(0x19, 0x66, 0x5f);
+            const QColor color = !heard ? QColor(0x3a, 0x40, 0x48) : !clip->text.content.empty() ? QColor(0x6b, 0x4f, 0x86) : clip->cover ? QColor(0x77, 0x5c, 0x33) : track.kind == TrackKind::Video ? QColor(0x30, 0x59, 0x81) : QColor(0x19, 0x66, 0x5f);
             boxes.push_back({frame, chosen ? QColor(0xff, 0xb3, 0x63) : color});
             if (chosen && frame.width() > 5) boxes.push_back({frame.adjusted(2, 2, -2, -2), color});
             if (track.kind == TrackKind::Audio) {

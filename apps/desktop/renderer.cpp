@@ -49,11 +49,11 @@ void Renderer::clear() {
 Renderer::Shared Renderer::draw(const Layers& layers, QSize size) {
     if (layers.pictures.empty()) return nullptr;
     // One picture that fills the canvas needs no copy.
-    const auto& [only, placement, share, clip] = layers.pictures.front();
-    if (layers.pictures.size() == 1 && !only->transparent && placement == Placement{} && share == Rational{1} && QSize(only->width, only->height) == size) return only;
+    const auto& [only, placement, share, clip, cover] = layers.pictures.front();
+    if (layers.pictures.size() == 1 && !cover && !only->transparent && placement == Placement{} && share == Rational{1} && QSize(only->width, only->height) == size) return only;
     std::vector<Drawing> drawings;
     for (auto layer = layers.pictures.rbegin(); layer != layers.pictures.rend(); ++layer)
-        drawings.push_back({layer->image.get(), layer->placement, layer->share});
+        drawings.push_back({layer->image.get(), layer->placement, layer->share, layer->cover});
     return std::make_shared<const Image>(compose(drawings, size.width(), size.height()));
 }
 
@@ -71,6 +71,7 @@ Renderer::Targets Renderer::targets(const Sequence& sequence, const Plan& plan, 
         Target target{layer->track, mediaPath(asset), {}, asset.stream, {}, placement, {}, clip.id};
         target.side = layer->side;
         target.text = clip.text;
+        target.cover = clip.cover;
         if (layer->partner) {
             target.partner = layer->partner;
             target.entering = !layer->leaving;
@@ -122,7 +123,7 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
     };
     // A crossfade hides what is below if both of its pictures do.
     const auto hides = [&](std::size_t i, const auto& filled) {
-        const auto full = [&](const Target& t) { return t.text.content.empty() && filled(t); };
+        const auto full = [&](const Target& t) { return !t.drawn() && filled(t); };
         if (!targets[i].partner) return full(targets[i]);
         return i > 0 && paired(i - 1) && full(targets[i - 1]) && full(targets[i]);
     };
@@ -133,6 +134,11 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
         std::vector<std::future<std::pair<Shared, QString>>> results;
         for (bool last = false; end < targets.size() && !last; ++end) {
             const Target& target = targets[end];
+            if (target.cover) {
+                static const auto nothing = std::make_shared<const Image>(Image{1, 1, Pixels(1), true});
+                results.push_back(std::async(std::launch::deferred, [] { return std::pair{nothing, QString()}; }));
+                continue;
+            }
             if (!target.text.content.empty()) {
                 results.push_back(std::async(std::launch::deferred, [&] { return std::pair{write(target), QString()}; }));
                 continue;
@@ -159,7 +165,7 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
         for (std::size_t i = next; i < end; ++i) {
             if (!there(i)) continue;
             const Target& target = targets[i];
-            Layers::Picture picture{.image = pictures[i - next], .placement = target.placement, .clip = target.clip};
+            Layers::Picture picture{.image = pictures[i - next], .placement = target.placement, .clip = target.clip, .cover = target.cover};
             const bool above = paired(i) && there(i + 1), below = i > 0 && paired(i - 1) && there(i - 1);
             if (above) picture.share = fine(target.share);
             else if (!below) fade(picture.placement, target.share); // the other one is missing

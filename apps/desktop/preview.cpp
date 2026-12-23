@@ -163,7 +163,7 @@ void Preview::work(std::stop_token stop) {
         {
             const auto layers = renderer_.visible(job.layers, job.size, job.stop);
             message = layers.problem;
-            for (const auto& picture : layers.pictures) sizes.emplace_back(picture.clip, QSize(picture.image->width, picture.image->height));
+            for (const auto& picture : layers.pictures) sizes.emplace_back(picture.clip, picture.cover ? job.size : QSize(picture.image->width, picture.image->height));
             if (auto drawn = Renderer::draw(layers, job.size)) image = wrapped(std::move(drawn));
         }
         if (job.stop.stop_requested()) continue;

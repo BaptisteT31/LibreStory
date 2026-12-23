@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 8 · Not stable yet.** Schema 1 to 7 projects still open. The first edit or save writes them as schema 8. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 9 · Not stable yet.** Schema 1 to 8 projects still open. The first edit or save writes them as schema 9. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -50,6 +50,13 @@ A picture clip that shows words instead of a file has a `text`, which schema 1 t
 | `box` | Whether there is a dark area behind the words |
 
 The font is Segoe UI. The lines break inside a margin of 5 percent on each side.
+
+A picture clip that hides what lies below it has a `cover`, which schema 1 to 8 did not have. It has no `text`, and its `placement` keeps a `scale` of 1 and no crop:
+
+| Field | Meaning |
+|---|---|
+| `width`, `height` | Of the rectangle, as a share of the canvas. More than 0 and up to 2 |
+| `blur` | How far colors spread, as a share of the canvas height, up to one half. 0 is plain black |
 
 An asset is one stream of one media file: its extent in seconds, `file` and `stream`, the position in that file. `file` uses forward slashes. It is relative to the project folder if the file is inside it, so the folder can move as a whole, and absolute otherwise. It is empty for a clip without media. Schema 1 had neither field.
 

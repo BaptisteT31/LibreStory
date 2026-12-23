@@ -23,7 +23,8 @@ class Preview : public QQuickItem {
     // Whose selected clip can be placed with the mouse.
     Q_PROPERTY(librestory::Timeline* timeline READ timeline WRITE setTimeline NOTIFY timelineChanged)
     // The canvas in this item, and the size that the whole picture of the selected
-    // clip has on it at scale 1. Empty if that clip is not on screen.
+    // clip has on it at scale 1. Empty if that clip is not on screen, and the
+    // whole canvas for a cover.
     Q_PROPERTY(QRectF canvas READ canvas NOTIFY outlineChanged)
     Q_PROPERTY(QSizeF fitted READ fitted NOTIFY outlineChanged)
 

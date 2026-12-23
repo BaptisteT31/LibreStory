@@ -64,6 +64,15 @@ struct Text {
     friend bool operator==(const Text&, const Text&) = default;
 };
 
+// A rectangle that hides what lies below it, instead of a picture. Its placement has
+// no scale and no crop.
+struct Cover {
+    Rational width, height; // of the canvas. Zero for a clip that is no cover
+    Rational blur; // how far colors spread, in canvas heights. Zero is plain black
+    explicit operator bool() const { return width != Rational{0}; }
+    friend bool operator==(const Cover&, const Cover&) = default;
+};
+
 struct Clip {
     ClipId id;
     LinkId link;
@@ -75,6 +84,7 @@ struct Clip {
     Placement placement = {}; // pictures only
     Levels levels = {};
     Text text = {}; // pictures only. The asset of such a clip only limits its length
+    Cover cover = {}; // the same. Not together with text
     friend bool operator==(const Clip&, const Clip&) = default;
 };
 

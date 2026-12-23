@@ -147,6 +147,60 @@ int main() {
     zoom.opacity = Rational(99, 100);
     CHECK(!covers({&picture, zoom}, 64, 36));
 
+    // A cover changes only its rectangle, and nothing from outside gets in.
+    {
+        const auto hide = [](const Image& below, Cover cover, Placement place = {}) {
+            return compose(std::array{Drawing{&below, {}}, Drawing{nullptr, place, Rational{1}, cover}}, below.width, below.height);
+        };
+        const auto inside = [](int x, int y) { return x >= 100 && x < 260 && y >= 20 && y < 100; }; // 160 x 80 of 400 x 200
+        Placement aside;
+        aside.x = Rational(-1, 20);
+        aside.y = Rational(-1, 5);
+        const Cover box{Rational(2, 5), Rational(2, 5), Rational{0}};
+        Image text = noise(400, 200, random);
+        const Image solid = hide(text, box, aside);
+        for (int y = 0; y < 200; ++y)
+            for (int x = 0; x < 400; ++x) CHECK(at(solid, x, y) == (inside(x, y) ? black : at(text, x, y)));
+        for (const int blur : {1, 20, 50}) { // in 200ths of the height, so in pixels
+            const Cover soft{box.width, box.height, Rational(blur, 200)};
+            Image other = text;
+            for (int y = 0; y < 200; ++y)
+                for (int x = 0; x < 400; ++x)
+                    if (!inside(x, y)) other.pixels[static_cast<std::size_t>(y * 400 + x)] = white;
+            const Image a = hide(text, soft, aside), b = hide(other, soft, aside);
+            double light = 0, before = 0;
+            int least = 255, most = 0;
+            for (int y = 0; y < 200; ++y)
+                for (int x = 0; x < 400; ++x) {
+                    CHECK(inside(x, y) ? at(a, x, y) == at(b, x, y) : at(a, x, y) == at(text, x, y));
+                    if (!inside(x, y)) continue;
+                    light += toLight((at(a, x, y) & 255) / 255.);
+                    before += toLight((at(text, x, y) & 255) / 255.);
+                    least = std::min(least, static_cast<int>(at(a, x, y) & 255));
+                    most = std::max(most, static_cast<int>(at(a, x, y) & 255));
+                }
+            std::printf("blur %d: %d to %d, light %.4f of %.4f\n", blur, least, most, light / 12800, before / 12800);
+            CHECK(std::abs(light / before - 1) < .02 && (blur == 1 || most - least < 60) && (blur != 50 || most - least < 30));
+        }
+        // One bright column spreads as far as the strength says, and evenly to both sides.
+        Image line = plain(400, 200, black);
+        for (int y = 0; y < 200; ++y) line.pixels[static_cast<std::size_t>(y * 400 + 200)] = white;
+        const Image spread = hide(line, {Rational{1}, Rational{1}, Rational(1, 5)});
+        CHECK((at(spread, 200, 100) & 255) > 20 && (at(spread, 180, 100) & 255) > 5 && at(spread, 155, 100) == black && at(spread, 245, 100) == black);
+        for (int away = 5; away < 40; away += 5) CHECK(std::abs(static_cast<int>(at(spread, 200 - away, 100) & 255) - static_cast<int>(at(spread, 200 + away, 100) & 255)) <= 6);
+        // What lies above stays sharp, and half an opacity hides half.
+        const Image above = compose(std::array{Drawing{&text, {}}, Drawing{nullptr, {}, Rational{1}, box}, Drawing{&text, {}}}, 400, 200);
+        CHECK(above.pixels == text.pixels);
+        Placement faint;
+        faint.opacity = Rational(1, 2);
+        const Image sheetOf = plain(400, 200, white);
+        CHECK(at(hide(sheetOf, box, faint), 200, 100) == at(one(sheetOf, faint, 400, 200), 200, 100));
+        // In a crossfade, each side is drawn over the same background.
+        const Image mixture = compose(std::array{Drawing{&sheetOf, {}}, Drawing{nullptr, {}, Rational{1}, box}, Drawing{&sheetOf, {}, Rational(1, 2)}}, 400, 200);
+        CHECK(at(mixture, 200, 100) == at(one(sheetOf, faint, 400, 200), 200, 100) && at(mixture, 5, 5) == white);
+        CHECK(!covers({nullptr, {}, Rational{1}, {Rational{1}, Rational{1}, Rational{0}}}, 400, 200));
+    }
+
     // Half of the light of white is code 188, not 128.
     Placement half;
     half.opacity = Rational(1, 2);
