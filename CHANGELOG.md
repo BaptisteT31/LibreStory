@@ -29,6 +29,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - A sound level meter. Sound that would exceed full scale is lowered smoothly instead of being cut off.
 - Volume for each sound, and fades for sounds and pictures.
 - Balance between the left and the right side for each sound.
+- Choice of the sound device for playback. If it is disconnected, the default device goes on.
 - Fix colors that lay half a pixel beside the light, in the preview and in exported files.
 - Exports start slightly sooner.
 - Fix a few columns too many at the left of cropped videos that the CPU decodes.

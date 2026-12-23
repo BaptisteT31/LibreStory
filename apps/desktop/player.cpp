@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "apps/desktop/player.hpp"
 
+#include <QSettings>
+#include <QVariantMap>
 #include <algorithm>
 #include <cmath>
 
@@ -15,6 +17,7 @@ SoundOutputs& outputs() {
 }
 
 std::chrono::milliseconds patience{2000};
+Player::Devices listed = windowsSounds;
 
 // Keeps time when there is no sound device.
 class NoOutput : public SoundOutput {
@@ -41,13 +44,17 @@ private:
 
 } // namespace
 
-void Player::setOutputs(SoundOutputs value, std::chrono::milliseconds limit) {
+void Player::setOutputs(SoundOutputs value, std::chrono::milliseconds limit, Devices devices) {
+    if (devices) listed = std::move(devices);
     outputs() = std::move(value);
     patience = limit;
 }
 
 Player::Player(QObject* parent)
     : QObject(parent), media_(mediaServices()), mixer_(soundFrom(media_)) {
+    const QSettings settings;
+    device_ = settings.value(QStringLiteral("sound/device")).toString();
+    deviceName_ = settings.value(QStringLiteral("sound/name")).toString();
     // Phase 1: reading the clock each millisecond instead of every four halves
     // the spread between picture and sound.
     clock_.setInterval(1);
@@ -100,6 +107,35 @@ void Player::say(const QString& message) {
     Q_EMIT messageChanged();
 }
 
+QVariantList Player::devices() const {
+    const auto entry = [](const QString& id, const QString& name) {
+        return QVariantMap{{QStringLiteral("value"), id}, {QStringLiteral("text"), name}};
+    };
+    QVariantList all{entry({}, tr("Default sound device"))};
+    bool connected = device_.isEmpty();
+    for (const auto& [id, name] : listed()) {
+        all.push_back(entry(QString::fromStdString(id), QString::fromStdString(name)));
+        connected = connected || all.back().toMap()[QStringLiteral("value")] == device_;
+    }
+    if (!connected) all.push_back(entry(device_, tr("%1 (not connected)").arg(deviceName_)));
+    return all;
+}
+
+void Player::setDevice(const QString& id) {
+    if (id == device_) return;
+    QString name;
+    for (const auto& device : listed())
+        if (QString::fromStdString(device.id) == id) name = QString::fromStdString(device.name);
+    if (!id.isEmpty() && name.isEmpty()) return; // it has just gone
+    device_ = id;
+    deviceName_ = name;
+    QSettings settings;
+    settings.setValue(QStringLiteral("sound/device"), device_);
+    settings.setValue(QStringLiteral("sound/name"), deviceName_);
+    Q_EMIT deviceChanged();
+    if (playing_) restart();
+}
+
 void Player::toggle() { playing_ ? pause() : play(); }
 
 void Player::play() {
@@ -150,7 +186,7 @@ void Player::start() {
     mixer_.load(sequence_, std::move(paths));
     state_ = std::make_unique<State>();
     state_->sample = *first;
-    worker_ = std::jthread([this, first = *first, last = *last](std::stop_token stop) { work(stop, first, last); });
+    worker_ = std::jthread([this, first = *first, last = *last, device = device_.toStdString()](std::stop_token stop) { work(stop, first, last, device); });
     clock_.start();
 }
 
@@ -192,7 +228,8 @@ void Player::tick() {
         const std::lock_guard lock(state_->mutex);
         if (!state_->failed.empty())
             say(tr("No sound from %1").arg(QString::fromStdWString(state_->failed.begin()->filename().wstring())));
-        else say(state_->silent ? tr("No sound device was found, so this plays without sound") : QString());
+        else if (state_->silent) say(tr("No sound device was found, so this plays without sound"));
+        else say(state_->instead ? tr("%1 is not available, so this plays on the default sound device").arg(deviceName_) : QString());
     }
     if (state_->finished) {
         // The end is after the last picture, so playing again starts over.
@@ -214,17 +251,24 @@ void Player::tick() {
     timeline_->goTo(frame);
 }
 
-void Player::work(std::stop_token stop, std::int64_t first, std::int64_t last) {
+void Player::work(std::stop_token stop, std::int64_t first, std::int64_t last, std::string device) {
     const PlaybackPriority priority;
     ShortWait wait;
     const int rate = sequence_->sampleRate;
     mixer_.prepare(first, stop);
     if (stop.stop_requested()) return;
-    std::unique_ptr<SoundOutput> output = outputs()(rate);
-    if (!output) {
+    std::unique_ptr<SoundOutput> output = outputs()(rate, device);
+    // The chosen device, then the default one, then silence.
+    const auto next = [&] {
+        output.reset();
+        if (!std::exchange(device, {}).empty() && (output = outputs()(rate, {}))) {
+            state_->instead = true;
+            return;
+        }
         output = std::make_unique<NoOutput>(rate);
         state_->silent = true;
-    }
+    };
+    if (!output) next();
     std::vector<std::int16_t> block;
     // Some drivers stop counting shortly before the end, so silence follows it.
     const std::int64_t queued = last + rate / 10;
@@ -269,9 +313,7 @@ void Player::work(std::stop_token stop, std::int64_t first, std::int64_t last) {
         if (dry && !empty) ++state_->interruptions;
         empty = dry;
         if (now - moved > patience) {
-            // The device is gone. Continue on the system clock from here.
-            output = std::make_unique<NoOutput>(rate);
-            state_->silent = true;
+            next(); // the device is gone, so continue from here
             first = written = sample;
             block.clear();
             started = false;

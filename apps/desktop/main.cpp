@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
+#include <QSettings>
 
 #include "apps/desktop/exporter.hpp"
 #include "apps/desktop/player.hpp"
@@ -12,6 +13,8 @@ int main(int argc, char** argv) {
     using namespace librestory;
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationName(QStringLiteral("LibreStory"));
+    QGuiApplication::setOrganizationName(QStringLiteral("LibreStory"));
+    QSettings::setDefaultFormat(QSettings::IniFormat); // a file in the roaming folder of the user
     qmlRegisterType<Timeline>("LibreStory", 1, 0, "Timeline");
     qmlRegisterType<Preview>("LibreStory", 1, 0, "Preview");
     qmlRegisterType<Player>("LibreStory", 1, 0, "Player");

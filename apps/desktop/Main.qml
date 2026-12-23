@@ -938,12 +938,46 @@ ApplicationWindow {
         onDropped: drop => window.editor.importMedia(drop.urls)
     }
 
-    footer: Label {
-        padding: 8
-        text: exporter.message || (player.playing && player.message) || window.editor.message || (window.editor.open ? (window.editor.saved ? qsTr("All changes saved") : qsTr("Changes not saved")) : " ")
-        color: "#aebacd"
+    footer: ToolBar {
+        padding: 0
         background: Rectangle { color: "#1b2027" }
-        Accessible.role: Accessible.StatusBar
-        Accessible.name: text
+        RowLayout {
+            anchors.fill: parent
+            spacing: 0
+            Label {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                padding: 8
+                elide: Text.ElideRight
+                text: exporter.message || (player.playing && player.message) || window.editor.message || (window.editor.open ? (window.editor.saved ? qsTr("All changes saved") : qsTr("Changes not saved")) : " ")
+                color: "#aebacd"
+                Accessible.role: Accessible.StatusBar
+                Accessible.name: text
+            }
+            ComboBox {
+                id: soundDevice
+                objectName: "soundDevice"
+                function refresh() {
+                    model = player.devices();
+                    currentIndex = indexOfValue(player.device);
+                }
+                Layout.preferredWidth: 230
+                Layout.fillHeight: true
+                implicitHeight: 28
+                flat: true
+                focusPolicy: Qt.TabFocus // Space plays
+                textRole: "text"
+                valueRole: "value"
+                Accessible.name: qsTr("Sound device for playback")
+                ToolTip.visible: hovered && !popup.visible
+                ToolTip.text: qsTr("Sound device for playback: %1").arg(displayText)
+                Component.onCompleted: refresh()
+                popup.onAboutToShow: refresh() // devices come and go
+                onActivated: {
+                    player.setDevice(currentValue);
+                    refresh();
+                }
+            }
+        }
     }
 }
