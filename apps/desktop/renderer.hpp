@@ -36,6 +36,8 @@ public:
         double share = 1;    // of this clip in the crossfade
         bool entering = false;
         bool side = false; // see Layer
+        Text text = {};    // instead of a file
+        bool empty() const { return file.empty() && text.content.empty(); }
     };
     using Targets = std::vector<Target>; // top to bottom
     using Shared = std::shared_ptr<const Image>;
@@ -86,11 +88,18 @@ private:
     // Runs on several threads, usually each with its own lane.
     std::pair<Shared, QString> decode(Lane&, const Target&, std::size_t sources, std::stop_token);
     std::size_t sourcesPerLane() const;
+    Shared write(const Target&);
 
     std::map<std::pair<TrackId, bool>, Lane> lanes_;
     std::map<std::tuple<std::filesystem::path, int, int, int>, QSize> sizes_; // of a picture, by file, stream and box
     std::atomic<std::uint64_t> openings_ = 0;
     LeaseCache<Key, Shared> images_{cacheBytes};
+    struct Written {
+        Text text;
+        QSize box;
+        Shared image;
+    };
+    std::list<Written> written_; // most recent first
 };
 
 } // namespace librestory

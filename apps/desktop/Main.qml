@@ -199,6 +199,14 @@ ApplicationWindow {
                 onClicked: timeline.removeSelected(true)
             }
             Tool {
+                objectName: "addText"
+                text: qsTr("Text")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Add five seconds of text at the playhead")
+                enabled: window.editor.open && !window.editor.readOnly
+                onClicked: { timeline.addText(); content.forceActiveFocus(); content.selectAll(); }
+            }
+            Tool {
                 text: qsTr("Add track")
                 ToolTip.visible: hovered
                 ToolTip.text: qsTr("Add a video track above the others")
@@ -363,6 +371,7 @@ ApplicationWindow {
         width: 240
         visible: window.editor.open
         readonly property var values: Object.assign({}, timeline.placement, timeline.levels)
+        readonly property bool text: timeline.text.clip !== undefined
         enabled: values.fadeIn !== undefined && !window.editor.readOnly
         contentWidth: availableWidth
         GridLayout {
@@ -373,8 +382,96 @@ ApplicationWindow {
             Label {
                 Layout.columnSpan: 2
                 Layout.margins: 8
-                text: placing.enabled ? (placing.values.volume === undefined ? qsTr("Selected picture") : qsTr("Selected sound")) : qsTr("Select a clip")
+                text: placing.enabled ? (placing.text ? qsTr("Selected text") : placing.values.volume === undefined ? qsTr("Selected picture") : qsTr("Selected sound")) : qsTr("Select a clip")
                 color: "#aebacd"
+            }
+            TextArea {
+                id: content
+                objectName: "content"
+                property var clip // the one that the words belong to
+                function keep() {
+                    pause.stop();
+                    timeline.write(clip ?? 0, text);
+                }
+                function show() {
+                    if (pause.running && clip === timeline.text.clip) return; // still typing
+                    if (pause.running) keep();
+                    clip = timeline.text.clip;
+                    const stored = timeline.text.content ?? "";
+                    if (text !== stored && (text !== "" || !activeFocus)) text = stored;
+                    pause.stop();
+                }
+                Layout.columnSpan: 2
+                Layout.fillWidth: true
+                Layout.leftMargin: 8
+                Layout.rightMargin: 16
+                visible: placing.text
+                wrapMode: TextArea.Wrap
+                textFormat: TextArea.PlainText
+                selectByMouse: true
+                Accessible.name: qsTr("Words of the text")
+                background: Rectangle { color: "#20262e"; border { color: content.activeFocus ? "#65c7ff" : "#4a5665"; width: 1 } }
+                // A pause in the typing is one edit.
+                onTextChanged: if (activeFocus) pause.restart()
+                onActiveFocusChanged: if (!activeFocus) { keep(); show(); }
+                Keys.onEscapePressed: timeline.forceActiveFocus()
+                Timer { id: pause; interval: 300; onTriggered: content.keep() }
+                Connections {
+                    target: timeline
+                    function onSelectionChanged() { content.show(); }
+                }
+            }
+            RowLayout {
+                visible: placing.text
+                Layout.columnSpan: 2
+                Layout.leftMargin: 8
+                Label { text: qsTr("Letters (%)"); Layout.preferredWidth: 92 }
+                SpinBox {
+                    id: letters
+                    objectName: "letters"
+                    Layout.preferredWidth: 122
+                    Layout.preferredHeight: 28
+                    editable: true
+                    from: 1
+                    to: 1000
+                    stepSize: 5
+                    value: Math.round((timeline.text.size ?? 8) * 10)
+                    textFromValue: (value, locale) => Number(value / 10).toLocaleString(locale, "f", 1)
+                    valueFromText: (text, locale) => Math.round(Number.fromLocaleString(locale, text) * 10)
+                    validator: DoubleValidator { decimals: 1; notation: DoubleValidator.StandardNotation }
+                    onValueModified: timeline.setText("size", value / 10)
+                    Accessible.name: qsTr("Size of the letters, in percent of the height")
+                    Connections {
+                        target: letters.contentItem
+                        function onAccepted() { timeline.forceActiveFocus(); }
+                    }
+                }
+            }
+            RowLayout {
+                visible: placing.text
+                Layout.columnSpan: 2
+                Layout.leftMargin: 8
+                Label { text: qsTr("Color"); Layout.preferredWidth: 92 }
+                Button {
+                    Layout.preferredWidth: 122
+                    Layout.preferredHeight: 28
+                    focusPolicy: Qt.TabFocus
+                    Accessible.name: qsTr("Color of the letters")
+                    background: Rectangle { color: timeline.text.color ?? "white"; border { color: parent.visualFocus ? "#65c7ff" : "#aebacd"; width: parent.visualFocus ? 2 : 1 } }
+                    onClicked: { letterColor.selectedColor = timeline.text.color; letterColor.open(); }
+                    ColorDialog { id: letterColor; title: qsTr("Color of the letters"); onAccepted: timeline.setText("color", selectedColor) }
+                }
+            }
+            CheckBox {
+                objectName: "darkBox"
+                visible: placing.text
+                Layout.columnSpan: 2
+                Layout.leftMargin: 4
+                text: qsTr("Dark background")
+                checked: timeline.text.box ?? false
+                focusPolicy: Qt.TabFocus
+                nextCheckState: () => checkState
+                onClicked: timeline.setText("box", !timeline.text.box)
             }
             Repeater {
                 model: [
@@ -398,7 +495,7 @@ ApplicationWindow {
                     Layout.columnSpan: 2
                     Layout.leftMargin: 8
                     // Only what the selected clip has.
-                    visible: placing.values[modelData.field] !== undefined || (placing.values.fadeIn === undefined && modelData.field !== "volume")
+                    visible: (!placing.text || modelData.field !== "speed") && placing.values[modelData.field] !== undefined || (placing.values.fadeIn === undefined && modelData.field !== "volume")
                     Label { text: line.modelData.label; Layout.preferredWidth: 92; opacity: placing.enabled ? 1 : 0.4 }
                     SpinBox {
                         id: box
@@ -430,6 +527,7 @@ ApplicationWindow {
                 Layout.columnSpan: 2
                 Layout.leftMargin: 4
                 text: qsTr("Play backwards")
+                visible: !placing.text
                 enabled: placing.enabled
                 checked: placing.values.reversed ?? false
                 focusPolicy: Qt.TabFocus

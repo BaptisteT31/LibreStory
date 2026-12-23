@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 6 · Not stable yet.** Schema 1 to 5 projects still open. The first edit or save writes them as schema 6. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 7 · Not stable yet.** Schema 1 to 6 projects still open. The first edit or save writes them as schema 7. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -39,6 +39,17 @@ A clip with another volume or with fades has `levels`, which schema 1 to 3 did n
 A crossfade is shorter, or a plain cut, if the clip before it does not end there, has a fade out or has too little left in its file.
 
 A sound fades in proportion to time. A picture fades through its opacity.
+
+A picture clip that shows words instead of a file has a `text`, which schema 1 to 6 did not have:
+
+| Field | Meaning |
+|---|---|
+| `content` | The words, up to 10,000 bytes. Never empty |
+| `size` | Of the letters, as a share of the canvas height |
+| `color` | Red, green and blue as one integer, `red * 65536 + green * 256 + blue` |
+| `box` | Whether there is a dark area behind the words |
+
+The font is Segoe UI. The lines break inside a margin of 5 percent on each side.
 
 An asset is one stream of one media file: its extent in seconds, `file` and `stream`, the position in that file. `file` uses forward slashes. It is relative to the project folder if the file is inside it, so the folder can move as a whole, and absolute otherwise. It is empty for a clip without media. Schema 1 had neither field.
 

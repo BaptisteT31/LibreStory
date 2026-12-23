@@ -256,6 +256,42 @@ bool Editor::addTrack(bool picture) {
     return say({}, true);
 }
 
+std::optional<ClipId> Editor::addText(std::int64_t frame, const QString& content) {
+    if (!session_) return std::nullopt;
+    if (readOnly()) {
+        say(tr("This project is read-only"), false);
+        return std::nullopt;
+    }
+    // On a copy, so that a refusal leaves no empty track behind.
+    Session next = *session_;
+    const auto before = next.snapshot();
+    const Range frames{frame, frame + std::max<std::int64_t>(1, floor(before->rate * Rational{5}))};
+    // The top track, if there is room.
+    TrackId track;
+    for (const auto& candidate : before->tracks)
+        if (candidate->kind == TrackKind::Video)
+            track = !candidate->state.locked && std::ranges::none_of(candidate->clips, [&](const Clip& clip) {
+                return clip.frames.start < frames.end && clip.frames.end > frames.start;
+            }) ? candidate->id : TrackId{};
+    if (!track) track = next.addTrack(TrackKind::Video);
+    // All texts share one asset. It is long enough to extend them on both sides.
+    const Asset endless{Rational{-100'000}, Rational{100'000}};
+    AssetId asset;
+    for (const auto& [id, known] : before->assets)
+        if (known == endless) asset = id;
+    if (!asset) asset = *next.addAsset(endless);
+    Clip clip{{}, {}, asset, frames, Rational{0}, Rational{1}, false};
+    clip.text.content = content.toStdString();
+    const auto change = next.apply(next.revision(), std::vector<InsertClip>{{track, clip}});
+    if (!change) {
+        say(explain(change.error()), false);
+        return std::nullopt;
+    }
+    session_ = std::move(next);
+    finish(change);
+    return change->clips.front().after->id;
+}
+
 bool Editor::setState(TrackId track, TrackState state) {
     if (!session_) return false;
     if (readOnly()) return say(tr("This project is read-only"), false);

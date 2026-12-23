@@ -381,6 +381,51 @@ void Timeline::setLevel(const QString& name, double value) {
     else Q_EMIT selectionChanged(); // the field shows what is stored
 }
 
+QVariantMap Timeline::text() const {
+    const auto current = chosen();
+    if (!current || current->clip.text.content.empty()) return {};
+    const Text& text = current->clip.text;
+    return {{QStringLiteral("clip"), static_cast<qlonglong>(current->clip.id.value)},
+            {QStringLiteral("content"), QString::fromStdString(text.content)},
+            {QStringLiteral("size"), 100. * static_cast<double>(text.size.num()) / static_cast<double>(text.size.den())},
+            {QStringLiteral("color"), QColor::fromRgb(text.color).name()},
+            {QStringLiteral("box"), text.box}};
+}
+
+void Timeline::addText() {
+    if (!editor_) return;
+    if (const auto added = editor_->addText(playhead_, tr("Text"))) {
+        selected_ = *added;
+        selectedLink_ = {};
+        gapTrack_ = {};
+        Q_EMIT selectionChanged();
+        update();
+    }
+}
+
+void Timeline::setText(const QString& field, const QVariant& value) {
+    const auto current = chosen();
+    if (!current || current->clip.text.content.empty()) return;
+    Text text = current->clip.text;
+    if (field == QStringLiteral("size")) text.size = Rational(std::llround(std::clamp(value.toDouble(), .1, 100.) * 10), 1000);
+    else if (field == QStringLiteral("color")) text.color = QColor(value.toString()).rgb() & 0xffffff;
+    else if (field == QStringLiteral("box")) text.box = value.toBool();
+    if (text == current->clip.text || !editor_->apply(WriteText{selected_, text})) Q_EMIT selectionChanged(); // shows what is stored
+}
+
+void Timeline::write(qlonglong id, const QString& content) {
+    const auto sequence = editor_ ? editor_->sequence() : nullptr;
+    if (!sequence || content.isEmpty()) return;
+    for (const auto& track : sequence->tracks)
+        for (const Clip& clip : track->clips) {
+            if (static_cast<qlonglong>(clip.id.value) != id) continue;
+            Text text = clip.text;
+            text.content = content.toStdString();
+            if (text != clip.text) editor_->apply(WriteText{clip.id, text});
+            return; // the edit replaced the clips
+        }
+}
+
 void Timeline::setReversed(bool reversed) {
     if (const auto current = chosen(); current && current->clip.reversed != reversed) editor_->apply(SpeedClip{selected_, current->clip.speed, reversed});
     Q_EMIT selectionChanged(); // the box shows what is stored
@@ -585,7 +630,7 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
             if (right <= left || (!chosen && right < drawn + 1)) continue;
             drawn = std::max(drawn, right);
             const QRectF frame(left, top + 3, std::max(1., right - left - (right - left > 4 ? 1 : 0)), row - 6);
-            const QColor color = !heard ? QColor(0x3a, 0x40, 0x48) : track.kind == TrackKind::Video ? QColor(0x30, 0x59, 0x81) : QColor(0x19, 0x66, 0x5f);
+            const QColor color = !heard ? QColor(0x3a, 0x40, 0x48) : !clip->text.content.empty() ? QColor(0x6b, 0x4f, 0x86) : track.kind == TrackKind::Video ? QColor(0x30, 0x59, 0x81) : QColor(0x19, 0x66, 0x5f);
             boxes.push_back({frame, chosen ? QColor(0xff, 0xb3, 0x63) : color});
             if (chosen && frame.width() > 5) boxes.push_back({frame.adjusted(2, 2, -2, -2), color});
             if (track.kind == TrackKind::Audio) {

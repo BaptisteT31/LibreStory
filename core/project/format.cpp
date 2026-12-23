@@ -183,12 +183,18 @@ std::string text(const Levels& levels) {
            ",\"fadeOut\":" + std::to_string(levels.fadeOut) + ",\"crossfade\":" + std::to_string(levels.crossfade) + "}";
 }
 
+std::string text(const Text& words) {
+    if (words == Text{}) return {};
+    return ",\"text\":{\"content\":" + quoted(words.content) + ",\"size\":" + text(words.size) +
+           ",\"color\":" + std::to_string(words.color) + ",\"box\":" + (words.box ? "true" : "false") + "}";
+}
+
 std::string text(const Clip& clip) {
     return "{\"id\":" + std::to_string(clip.id.value) + ",\"link\":" + std::to_string(clip.link.value) +
            ",\"asset\":" + std::to_string(clip.asset.value) + ",\"start\":" + std::to_string(clip.frames.start) +
            ",\"end\":" + std::to_string(clip.frames.end) + ",\"in\":" + text(clip.sourceIn) +
            ",\"speed\":" + text(clip.speed) + ",\"reversed\":" + (clip.reversed ? "true" : "false") +
-           text(clip.placement) + text(clip.levels) + "}";
+           text(clip.placement) + text(clip.levels) + text(clip.text) + "}";
 }
 
 std::string text(const std::optional<Clip>& clip) { return clip ? text(*clip) : "null"; }
@@ -207,6 +213,14 @@ Levels levels(const Json& json) {
             found.has("crossfade") ? found["crossfade"].as<std::int64_t>() : 0};
 }
 
+Text words(const Json& json) {
+    if (!json.has("text")) return {};
+    const Json& found = json["text"];
+    const auto color = found["color"].as<std::int64_t>();
+    if (!std::in_range<std::uint32_t>(color)) throw Malformed();
+    return {found["content"].as<std::string>(), found["size"].rational(), static_cast<std::uint32_t>(color), found["box"].as<bool>()};
+}
+
 Clip clip(const Json& json) {
     return {{json["id"].id()},
             {json["link"].id()},
@@ -216,7 +230,8 @@ Clip clip(const Json& json) {
             json["speed"].rational(),
             json["reversed"].as<bool>(),
             placement(json),
-            levels(json)};
+            levels(json),
+            words(json)};
 }
 
 std::optional<Clip> optionalClip(const Json& json) {

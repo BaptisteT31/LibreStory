@@ -59,6 +59,8 @@ public:
     Q_INVOKABLE void cancelImport();
     // A new picture track goes above the others. Adding a track cannot be undone.
     Q_INVOKABLE bool addTrack(bool picture);
+    // Five seconds of text from a frame on, above everything else.
+    std::optional<ClipId> addText(std::int64_t frame, const QString& content);
     // Cannot be undone either.
     bool setState(TrackId, TrackState);
     Q_INVOKABLE bool undo();
