@@ -76,8 +76,12 @@ Renderer::Targets Renderer::targets(const Sequence& sequence, const Plan& plan, 
             target.problem = asset.file.empty() ? tr("This clip has no media file")
                                                 : tr("The media file is on a network path, which is not supported");
         const auto interval = plan.source(clip, frame);
-        // The middle of the frame, because containers round timestamps.
-        target.time = (interval.start + interval.end) / Rational{2};
+        // The middle of the frame, because containers round timestamps. Of a faster
+        // clip, near the edge that comes first: at double speed the middle lies
+        // exactly between two pictures, and the rounding would choose one of them.
+        const Rational length = interval.end - interval.start;
+        const Rational into = clip.speed > Rational{1} ? length / clip.speed * Rational(3, 8) : length / Rational{2};
+        target.time = clip.reversed ? interval.end - into : interval.start + into;
         const double scale = static_cast<double>(clip.placement.scale.num()) / static_cast<double>(clip.placement.scale.den());
         const auto side = [&](int pixels) { return std::clamp(static_cast<int>(pixels * scale + 0.5), 1, largestSide); };
         target.box = {side(size.width()), side(size.height())};

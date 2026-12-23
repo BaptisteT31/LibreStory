@@ -33,13 +33,21 @@ struct TrimHead { ClipId clip; std::int64_t delta = 0; }; // positive shortens
 struct TrimTail { ClipId clip; std::int64_t delta = 0; }; // positive extends
 struct RollTail { ClipId clip; std::int64_t delta = 0; }; // moves the cut after the clip
 struct SlipClip { ClipId clip; Rational delta; };         // moves the source, in seconds
+// Plays the same part of the source faster, slower or backwards, so the length of
+// the clip changes. Its start stays. A longer clip pushes what follows on the same
+// tracks, with its linked clips, as far as needed. Linked clips keep their sync.
+struct SpeedClip {
+    ClipId clip;
+    Rational speed{1}; // of the named clip. Linked clips change by the same factor.
+    bool reversed = false;
+};
 struct PlaceClip {
     ClipId clip;
     Placement placement;
     std::optional<Levels> levels = {}; // unchanged if absent
 };
 using Command = std::variant<std::vector<InsertClip>, RemoveClip, CloseGap, MoveClip, SplitClip,
-                             TrimHead, TrimTail, RollTail, SlipClip, PlaceClip>;
+                             TrimHead, TrimTail, RollTail, SlipClip, SpeedClip, PlaceClip>;
 
 // The empty part of a track around a frame, if a clip follows it.
 std::optional<Range> gapAt(const Track&, std::int64_t frame);

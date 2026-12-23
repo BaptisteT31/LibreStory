@@ -25,7 +25,8 @@ class Timeline : public QQuickItem {
     Q_PROPERTY(QVariantList trackStates READ trackStates NOTIFY tracksChanged)
     // Placement of the selected picture in percent. Empty for sound or no selection.
     Q_PROPERTY(QVariantMap placement READ placement NOTIFY selectionChanged)
-    // Fades of the selected clip in seconds, and the volume of a sound in percent.
+    // Fades of the selected clip in seconds, its speed in percent, whether it is
+    // reversed, and the volume of a sound in percent.
     Q_PROPERTY(QVariantMap levels READ levels NOTIFY selectionChanged)
 
     // True if an empty part of a track is selected.
@@ -72,6 +73,9 @@ public:
     Q_INVOKABLE void placeAt(double x, double y, double scale);
     // One value of levels(). A fade is cut to the room that the other one leaves.
     Q_INVOKABLE void setLevel(const QString& field, double value);
+    // Also of the linked clips, which keep their sync.
+    Q_INVOKABLE void setReversed(bool);
+    // Placement, volume and fades, not the speed.
     Q_INVOKABLE void resetSelected();
     Q_INVOKABLE void step(qint64 frames);
     Q_INVOKABLE void goTo(qint64 frame);

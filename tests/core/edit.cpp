@@ -106,6 +106,62 @@ void closesGaps() {
     rejected(f, RemoveClip{b, true}, Error::LockedTrack);
 }
 
+void changesSpeed() {
+    Fixture f;
+    const ClipId a = f.pair({10, 110}, Rational{2});
+    f.pair({115, 125}, Rational{0});
+    f.pair({140, 150}, Rational{0});
+    const auto start = f.session.snapshot();
+    const auto both = [&](std::size_t i, Range frames) { return f.clips(0)[i].frames == frames && f.clips(1)[i].frames == frames; };
+    const auto undone = [&] { return f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *start); };
+    // Twice as fast: half as long, the same source, and what follows stays.
+    const Rational end = Rational{2} + Rational(100 * 1001, 30000);
+    CHECK(f.apply(SpeedClip{a, Rational{2}}) && both(0, {10, 60}) && both(1, {115, 125}));
+    CHECK(f.clips(1)[0].speed == Rational{2} && f.clips(0)[0].sourceIn == Rational{2} && f.clips(0)[0].sourceIn + sourceSpan(*start, f.clips(0)[0], 50) == end);
+    CHECK(undone());
+    // A little slower fills the gap first, and pushes only by what is missing.
+    CHECK(f.apply(SpeedClip{a, Rational(20, 21)}) && both(0, {10, 115}) && both(1, {115, 125}) && undone());
+    CHECK(f.apply(SpeedClip{a, Rational(1, 2)}) && both(0, {10, 210}) && both(1, {210, 220}) && both(2, {235, 245}) && undone());
+    // Backwards at the same speed changes nothing else.
+    CHECK(f.apply(SpeedClip{a, Rational{1}, true}) && both(0, {10, 110}) && f.clips(0)[0].reversed && f.clips(0)[0].sourceIn == Rational{2} && undone());
+    // A length that is not whole loses less than a frame. Backwards, it is lost where the clip ends.
+    CHECK(f.apply(SpeedClip{a, Rational{3}, true}) && both(0, {10, 43}) && f.clips(0)[0].sourceIn + sourceSpan(*start, f.clips(0)[0], 33) == end && undone());
+    CHECK(f.apply(SpeedClip{a, Rational{3}}) && both(0, {10, 43}) && f.clips(0)[0].sourceIn == Rational{2} && undone());
+    rejected(f, SpeedClip{a, Rational{0}}, Error::InvalidArgument);
+    rejected(f, SpeedClip{a, Rational{101}}, Error::EmptyClip);
+    rejected(f, SpeedClip{{999}, Rational{2}}, Error::UnknownClip);
+    // Fades that no longer fit are shortened.
+    CHECK(f.apply(PlaceClip{a, {}, Levels{Rational{1}, 30, 40}}) && f.apply(SpeedClip{a, Rational{2}}));
+    CHECK(f.clips(0)[0].levels == (Levels{Rational{1}, 30, 20}));
+
+    // The sound starts later and ends later than its picture, and stays in sync.
+    Fixture g;
+    const LinkId link = g.session.newLink();
+    const auto source = [&](std::int64_t frame) { return Rational{5} + Rational(frame * 1001, 30000); };
+    const auto made = g.apply(std::vector<InsertClip>{{g.video, {{}, link, g.asset, {100, 200}, source(0), Rational{1}, false}},
+                                                      {g.audio, {{}, link, g.asset, {111, 231}, source(11), Rational{1}, false}}});
+    for (const bool backwards : {false, true})
+        for (const Rational& speed : {Rational{1}, Rational{2}, Rational(3, 4), Rational(7, 3)}) {
+            CHECK(g.apply(SpeedClip{made->clips[0].after->id, speed, backwards}));
+            const Clip picture = g.clips(0)[0], sound = g.clips(1)[0];
+            CHECK(picture.frames.start == 100 && sound.speed == speed && sound.reversed == backwards && picture.link == sound.link);
+            const auto moment = [&](const Clip& clip, std::int64_t frame) {
+                return clip.sourceIn + sourceSpan(*g.session.snapshot(), clip, clip.reversed ? clip.frames.end - frame : frame - clip.frames.start);
+            };
+            CHECK(moment(picture, 120) == moment(sound, 120));
+            CHECK(g.session.undo(g.session.revision()));
+        }
+
+    // Linked clips with different speeds change by the same factor.
+    Fixture h;
+    const LinkId uneven = h.session.newLink();
+    const auto two = h.apply(std::vector<InsertClip>{{h.video, {{}, uneven, h.asset, {0, 60}, Rational{0}, Rational{2}, false}},
+                                                     {h.audio, {{}, uneven, h.asset, {0, 60}, Rational{0}, Rational{1}, true}}});
+    CHECK(h.apply(SpeedClip{two->clips[0].after->id, Rational{6}, true}));
+    CHECK(h.clips(0)[0].speed == Rational{6} && h.clips(1)[0].speed == Rational{3} && h.clips(0)[0].reversed && !h.clips(1)[0].reversed);
+    CHECK(h.clips(0)[0].frames == (Range{0, 20}) && h.clips(1)[0].frames == (Range{0, 20}));
+}
+
 void rejectionsChangeNothing() {
     Fixture f;
     const ClipId a = f.pair({0, 50}, Rational{0});
@@ -372,6 +428,7 @@ int main() {
     splitMakesIndependentHalves(false);
     splitMakesIndependentHalves(true);
     closesGaps();
+    changesSpeed();
     rejectionsChangeNothing();
     rollKeepsBothSidesLinked();
     clipsChangeTracks();

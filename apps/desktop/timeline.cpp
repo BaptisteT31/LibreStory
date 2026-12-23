@@ -331,6 +331,9 @@ QVariantMap Timeline::levels() const {
     const Levels& levels = current->clip.levels;
     if (editor_->sequence()->tracks[current->track]->kind == TrackKind::Audio)
         values.insert(QStringLiteral("volume"), 100. * static_cast<double>(levels.volume.num()) / static_cast<double>(levels.volume.den()));
+    const Rational& speed = current->clip.speed;
+    values.insert(QStringLiteral("speed"), 100. * static_cast<double>(speed.num()) / static_cast<double>(speed.den()));
+    values.insert(QStringLiteral("reversed"), current->clip.reversed);
     values.insert(QStringLiteral("fadeIn"), static_cast<double>(levels.fadeIn) / framesPerSecond());
     values.insert(QStringLiteral("crossfade"), static_cast<double>(levels.crossfade) / framesPerSecond());
     values.insert(QStringLiteral("fadeOut"), static_cast<double>(levels.fadeOut) / framesPerSecond());
@@ -353,6 +356,11 @@ void Timeline::setLevel(const QString& name, double value) {
     const auto current = chosen();
     if (!current || !(value >= 0 && value <= 1e6)) return;
     const Clip& clip = current->clip;
+    if (name == QStringLiteral("speed")) {
+        const Rational speed(std::llround(value * 10), 1000);
+        if (speed == clip.speed || !editor_->apply(SpeedClip{selected_, speed, clip.reversed})) Q_EMIT selectionChanged();
+        return;
+    }
     Levels levels = clip.levels;
     const std::int64_t length = clip.frames.end - clip.frames.start;
     const auto frames = static_cast<std::int64_t>(std::llround(value * framesPerSecond()));
@@ -371,6 +379,11 @@ void Timeline::setLevel(const QString& name, double value) {
     }
     if (levels != clip.levels) editor_->apply(PlaceClip{selected_, clip.placement, levels});
     else Q_EMIT selectionChanged(); // the field shows what is stored
+}
+
+void Timeline::setReversed(bool reversed) {
+    if (const auto current = chosen(); current && current->clip.reversed != reversed) editor_->apply(SpeedClip{selected_, current->clip.speed, reversed});
+    Q_EMIT selectionChanged(); // the box shows what is stored
 }
 
 void Timeline::resetSelected() {
