@@ -25,6 +25,9 @@ class Timeline : public QQuickItem {
     // Fades of the selected clip in seconds, and the volume of a sound in percent.
     Q_PROPERTY(QVariantMap levels READ levels NOTIFY selectionChanged)
 
+    // True if an empty part of a track is selected.
+    Q_PROPERTY(bool gapSelected READ gapSelected NOTIFY selectionChanged)
+
 public:
     explicit Timeline(QQuickItem* parent = nullptr);
 
@@ -40,6 +43,7 @@ public:
     qint64 markIn() const { return markIn_; }
     qint64 markOut() const { return markOut_; }
     ClipId selected() const { return selected_; }
+    bool gapSelected() const { return chosenGap().has_value(); }
     QVariantMap placement() const;
     QVariantMap levels() const;
     QPointF position(std::int64_t frame, std::size_t track) const;
@@ -50,7 +54,8 @@ public:
     Q_INVOKABLE void setMarkIn();
     Q_INVOKABLE void setMarkOut();
     Q_INVOKABLE void clearMarks();
-    // Leaves a gap, or closes it by moving back what follows on the same tracks.
+    // Leaves a gap, or closes it by moving back what follows on the same tracks. A
+    // selected gap is always closed.
     Q_INVOKABLE void removeSelected(bool close = false);
     // One value of placement(), exact to a tenth of a percent.
     Q_INVOKABLE void place(const QString& field, double percent);
@@ -91,6 +96,12 @@ private:
     static std::vector<std::size_t> lines(const Sequence&);
     std::int64_t frameAt(qreal x) const;
     std::optional<Hit> chosen() const;
+    struct Gap {
+        std::size_t track;
+        Range frames;
+    };
+    std::optional<Gap> chosenGap() const;
+    std::optional<std::size_t> trackAt(qreal y) const;
     std::optional<std::size_t> dropTrack(qreal y) const;
     std::optional<Hit> hit(QPointF) const;
     Edge edgeAt(const Clip&, QPointF) const;
@@ -113,6 +124,8 @@ private:
     std::uint64_t project_ = 0; // that the marks belong to
     ClipId selected_;
     LinkId selectedLink_;
+    TrackId gapTrack_; // of the selected gap, which is the one around gapFrame_
+    std::int64_t gapFrame_ = 0;
     std::optional<QPointF> grabbed_; // where the drag of the selected clip began
     std::int64_t drag_ = 0;
     Edge edge_ = Edge::None; // or fade that the drag changes, or the whole clip

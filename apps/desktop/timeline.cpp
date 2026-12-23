@@ -44,7 +44,10 @@ void Timeline::refresh() {
     if (editor_ && project_ != editor_->project()) {
         project_ = editor_->project();
         markIn_ = markOut_ = -1;
+        gapTrack_ = {};
     }
+    // The closed gap is gone, and a new one at the same place was not chosen.
+    if (!chosenGap()) gapTrack_ = {};
     // An undo or a removal can take the selected clip away.
     bool found = false;
     if (const auto sequence = editor_ ? editor_->sequence() : nullptr)
@@ -105,13 +108,26 @@ QPointF Timeline::position(std::int64_t frame, std::size_t track) const {
 }
 
 std::optional<Timeline::Hit> Timeline::hit(QPointF point) const {
+    const auto track = trackAt(point.y());
+    if (!track) return std::nullopt;
+    for (const auto& clip : editor_->sequence()->tracks[*track]->clips)
+        if (clip.frames.contains(frameAt(point.x()))) return Hit{*track, clip};
+    return std::nullopt;
+}
+
+std::optional<std::size_t> Timeline::trackAt(qreal y) const {
     const auto sequence = editor_ ? editor_->sequence() : nullptr;
-    if (!sequence || point.y() < 0) return std::nullopt;
-    const auto line = static_cast<std::size_t>(point.y() / row);
+    if (!sequence || y < 0) return std::nullopt;
+    const auto line = static_cast<std::size_t>(y / row);
     if (line >= sequence->tracks.size()) return std::nullopt;
-    const std::size_t track = lines(*sequence)[line];
-    for (const auto& clip : sequence->tracks[track]->clips)
-        if (clip.frames.contains(frameAt(point.x()))) return Hit{track, clip};
+    return lines(*sequence)[line];
+}
+
+std::optional<Timeline::Gap> Timeline::chosenGap() const {
+    if (const auto sequence = editor_ ? editor_->sequence() : nullptr; sequence && gapTrack_)
+        for (std::size_t t = 0; t < sequence->tracks.size(); ++t)
+            if (sequence->tracks[t]->id == gapTrack_)
+                if (const auto frames = gapAt(*sequence->tracks[t], gapFrame_)) return Gap{t, *frames};
     return std::nullopt;
 }
 
@@ -324,6 +340,7 @@ void Timeline::clearMarks() {
 
 void Timeline::removeSelected(bool close) {
     if (editor_ && selected_) editor_->apply(RemoveClip{selected_, close});
+    else if (chosenGap()) editor_->apply(CloseGap{gapTrack_, gapFrame_});
 }
 
 void Timeline::mousePressEvent(QMouseEvent* event) {
@@ -332,6 +349,9 @@ void Timeline::mousePressEvent(QMouseEvent* event) {
     edge_ = target ? edgeAt(target->clip, event->position()) : Edge::None; // handles need the selection from before
     selected_ = target ? target->clip.id : ClipId{};
     selectedLink_ = target ? target->clip.link : LinkId{};
+    const auto empty = target ? std::nullopt : trackAt(event->position().y());
+    gapTrack_ = empty ? editor_->sequence()->tracks[*empty]->id : TrackId{};
+    gapFrame_ = frameAt(event->position().x());
     drag_ = 0;
     dragTrack_.reset();
     grabbed_.reset();
@@ -426,11 +446,19 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
     const auto order = sequence ? lines(*sequence) : std::vector<std::size_t>{};
     // A moved group may enter the view from outside, so look further by the drag distance.
     const std::int64_t reach = std::abs(drag_);
+    const auto gap = chosenGap();
     const std::int64_t first = frameAt(0) - reach, last = frameAt(width()) + 1 + reach;
     for (std::size_t line = 0; line < order.size(); ++line) {
         const Track& track = *sequence->tracks[order[line]];
         const qreal top = static_cast<qreal>(line) * row;
         boxes.push_back({{0, top + 1, width(), row - 2}, QColor(0x20, 0x26, 0x2e)});
+        if (gap && gap->track == order[line]) {
+            const qreal left = std::max(-2., (static_cast<qreal>(gap->frames.start) - origin_) * zoom_);
+            const qreal right = std::min(width() + 2, (static_cast<qreal>(gap->frames.end) - origin_) * zoom_);
+            const QRectF frame(left, top + 3, std::max(1., right - left), row - 6);
+            if (right > left) boxes.push_back({frame, QColor(0xff, 0xb3, 0x63)});
+            if (right > left + 5) boxes.push_back({frame.adjusted(2, 2, -2, -2), QColor(0x3a, 0x43, 0x4e)});
+        }
         const auto& clips = track.clips;
         qreal drawn = -2;
         auto clip = std::partition_point(clips.begin(), clips.end(),

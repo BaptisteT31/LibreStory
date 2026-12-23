@@ -38,7 +38,7 @@ $env:PATH = "$PWD\build\vendor\ffmpeg\bin;C:\Qt\6.8.1\mingw_64\bin;C:\Qt\Tools\m
 ./build/release/apps/desktop/librestory.exe
 ```
 
-Create a project with **New**, then use **Import** or drop files on the window. **Sample** creates a project without media to try the timeline. **Space** plays and pauses. On the timeline: click to select, drag to move, **S** to split, **Delete** to remove, **Shift** with **Delete** to also close the gap, arrow keys to step, wheel to scroll and **Ctrl** with the wheel to zoom.
+Create a project with **New**, then use **Import** or drop files on the window. **Sample** creates a project without media to try the timeline. **Space** plays and pauses. On the timeline: click to select, drag to move, **S** to split, **Delete** to remove, **Shift** with **Delete** to also close the gap, click a gap and **Delete** to close it later, arrow keys to step, wheel to scroll and **Ctrl** with the wheel to zoom.
 
 The window test runs without a display or a GPU. It sends events to its own window only.
 

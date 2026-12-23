@@ -75,35 +75,50 @@ struct Builder {
     void operator()(const RemoveClip& command) {
         const auto members = group(sequence, command.clip);
         for (const auto& member : members) change(member, std::nullopt);
-        if (command.close) closeGap(members, command.clip);
+        if (!command.close) return;
+        std::set<std::uint64_t> gone, follow;
+        std::int64_t length = 0;
+        for (const auto& member : members) {
+            gone.insert(member.clip->id.value);
+            if (member.clip->id == command.clip) length = member.clip->frames.end - member.clip->frames.start;
+        }
+        for (const auto& member : members)
+            for (const auto& clip : track(member.track).clips)
+                if (clip.frames.start >= member.clip->frames.end) follow.insert(clip.id.value);
+        moveBack(follow, gone, length);
     }
 
-    void closeGap(const std::vector<Member>& removed, ClipId named) {
-        const auto gone = [&](const Clip& clip) {
-            return std::any_of(removed.begin(), removed.end(), [&](const Member& m) { return m.clip->id == clip.id; });
+    void operator()(const CloseGap& command) {
+        const Track& edited = track(command.track);
+        const auto gap = gapAt(edited, command.at);
+        if (!gap) throw Rejected{Error::NoEditPoint};
+        std::set<std::uint64_t> follow;
+        for (const auto& clip : edited.clips)
+            if (clip.frames.start >= gap->end) follow.insert(clip.id.value);
+        if (moveBack(follow, {}, gap->end - gap->start) == 0) throw Rejected{Error::Overlap};
+    }
+
+    // Moves clips and all that is linked to them, by the wanted length or as far as
+    // there is room. Returns the distance.
+    std::int64_t moveBack(const std::set<std::uint64_t>& follow, const std::set<std::uint64_t>& gone, std::int64_t room) {
+        std::set<std::uint64_t> links;
+        for (const auto& shared : sequence.tracks)
+            for (const auto& clip : shared->clips)
+                if (clip.link && !gone.contains(clip.id.value) && follow.contains(clip.id.value)) links.insert(clip.link.value);
+        const auto moves = [&](const Clip& clip) {
+            return !gone.contains(clip.id.value) && (follow.contains(clip.id.value) || (clip.link && links.contains(clip.link.value)));
         };
-        std::set<std::uint64_t> moved, links;
-        for (const auto& member : removed)
-            for (const auto& clip : track(member.track).clips)
-                if (clip.frames.start >= member.clip->frames.end && !gone(clip)) {
-                    moved.insert(clip.id.value);
-                    if (clip.link) links.insert(clip.link.value);
-                }
-        const auto moves = [&](const Clip& clip) { return !gone(clip) && (moved.contains(clip.id.value) || (clip.link && links.contains(clip.link.value))); };
-        std::int64_t room = 0;
-        for (const auto& member : removed)
-            if (member.clip->id == named) room = member.clip->frames.end - member.clip->frames.start;
         // A clip that stays stops the ones after it, and so does the start.
         for (const auto& shared : sequence.tracks) {
             std::optional<std::int64_t> end = 0; // of the clip before, if that one stays
             for (const auto& clip : shared->clips) {
-                if (gone(clip)) continue;
+                if (gone.contains(clip.id.value)) continue;
                 const bool moving = moves(clip);
                 if (moving && end) room = std::min(room, clip.frames.start - *end);
                 end = moving ? std::nullopt : std::optional{clip.frames.end};
             }
         }
-        if (room == 0) return;
+        if (room == 0) return 0;
         for (const auto& shared : sequence.tracks)
             for (const auto& clip : shared->clips)
                 if (moves(clip)) {
@@ -111,6 +126,7 @@ struct Builder {
                     back.frames = {clip.frames.start - room, clip.frames.end - room};
                     change({shared->id, &clip}, back);
                 }
+        return room;
     }
 
     void operator()(const MoveClip& command) {
@@ -342,6 +358,12 @@ private:
 };
 
 } // namespace
+
+std::optional<Range> gapAt(const Track& track, std::int64_t frame) {
+    const auto next = std::partition_point(track.clips.begin(), track.clips.end(), [&](const Clip& clip) { return clip.frames.end <= frame; });
+    if (frame < 0 || next == track.clips.end() || next->frames.start <= frame) return std::nullopt;
+    return Range{next == track.clips.begin() ? 0 : std::prev(next)->frames.end, next->frames.start};
+}
 
 Rational sourceSpan(const Sequence& sequence, const Clip& clip, std::int64_t frames) {
     return Rational{frames} / sequence.rate * clip.speed;
