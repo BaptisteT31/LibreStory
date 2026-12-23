@@ -8,8 +8,11 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
+#include "core/runtime/byte_source.hpp"
 #include "core/time/time.hpp"
 
 // Reads local media files. Every call is bounded and returns a typed error.
@@ -60,6 +63,16 @@ struct StreamExtent {
     Rational end;
 };
 
+// A file by its path. If its bytes are given, they are used instead and the path
+// is only a name.
+struct MediaFile {
+    template <class T>
+        requires std::is_convertible_v<T, std::filesystem::path>
+    MediaFile(T&& name, std::shared_ptr<ByteSource> open = nullptr) : path(std::forward<T>(name)), bytes(std::move(open)) {}
+    std::filesystem::path path;
+    std::shared_ptr<ByteSource> bytes;
+};
+
 // What an import needs: the first picture stream and the first sound stream.
 struct MediaSource {
     std::optional<StreamExtent> video;
@@ -70,8 +83,8 @@ struct MediaSource {
     int skippedStreams = 0; // other picture and sound streams
 };
 
-Result<MediaSource> inspect(const std::filesystem::path&, std::stop_token = {}, const ReadLimits& = {});
-Result<MediaInfo> probe(const std::filesystem::path&, std::stop_token = {}, const ReadLimits& = {});
+Result<MediaSource> inspect(const MediaFile&, std::stop_token = {}, const ReadLimits& = {});
+Result<MediaInfo> probe(const MediaFile&, std::stop_token = {}, const ReadLimits& = {});
 
 // Immutable decoded picture. The planes stay valid as long as the picture.
 struct Picture {
@@ -133,7 +146,7 @@ struct Decoding {
 class VideoReader {
 public:
     // Reads the timestamps of the whole stream once, without decoding.
-    static Result<VideoReader> open(const std::filesystem::path&, int stream, std::stop_token = {},
+    static Result<VideoReader> open(const MediaFile&, int stream, std::stop_token = {},
                                     const ReadLimits& = {}, const Decoding& = {});
     VideoReader(VideoReader&&) noexcept;
     VideoReader& operator=(VideoReader&&) noexcept;
@@ -175,7 +188,7 @@ class AudioReader {
 public:
     // Reads every packet once. Codecs with packets of unknown length, such as
     // Vorbis, are also decoded once to count their samples.
-    static Result<AudioReader> open(const std::filesystem::path&, int stream, std::stop_token = {},
+    static Result<AudioReader> open(const MediaFile&, int stream, std::stop_token = {},
                                     const ReadLimits& = {});
     AudioReader(AudioReader&&) noexcept;
     AudioReader& operator=(AudioReader&&) noexcept;

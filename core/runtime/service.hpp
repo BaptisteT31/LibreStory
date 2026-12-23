@@ -3,8 +3,10 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace librestory {
 
@@ -16,6 +18,10 @@ public:
     virtual ~Service() = default;
     // Small messages only. False if the process is gone.
     virtual bool send(const void* data, std::size_t size) = 0;
+    // Opens a file for reading on this side, because the process cannot open any,
+    // and gives it to the process. Returns its number there, zero if the file
+    // cannot be opened, and nothing if the process is gone.
+    virtual std::optional<std::uint64_t> lend(const std::filesystem::path&) = 0;
     // Asks the process to give up one request. The answer still comes.
     virtual void cancel(std::uint64_t request) = 0;
     // Memory that the process also sees, for large answers. The first bytes are

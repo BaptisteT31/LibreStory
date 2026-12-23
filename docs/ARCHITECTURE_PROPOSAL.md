@@ -69,7 +69,7 @@ Proposed storage is a versioned UTF-8 manifest plus a separate transactional rec
 
 On Windows first test D3D11VA decode and a D3D11 Qt Quick surface on the same adapter. Verify device identity, NV12/P010 plane views, texture sharing, render-thread ownership and fences. Try a brokered shared texture only where device isolation permits it. Otherwise transfer a bounded software frame into a staging pool. D3D12, Vulkan, Metal and wgpu are separate experiments. Never assume one API can import another API's decoder textures. CPU reference composition remains available.
 
-The media process `librestory-media` exists since December 2026: import, preview and playback each start one, inside a Job Object with a memory limit and three inherited pipes. It still has the file access of the user.
+The media process `librestory-media` exists since December 2026: import, preview and playback each start one, inside a Job Object with a memory limit and three inherited pipes. It runs in an AppContainer without capabilities, so Windows refuses it the files of the user, the network and other processes. The editor opens each media file for reading and duplicates the handle into the process. D3D11VA decoding works there on the test laptop. The program contains its libraries, because the sandbox cannot load DLLs from the folders of the user. Windows keeps one small registration, `LibreStory.Media`, for each user. An uninstaller must remove it with `DeleteAppContainerProfile`.
 
 The preview composes all video tracks on the CPU since December 2026, in `engine/video`. That version is the reference for the D3D11 one, which does not exist yet.
 

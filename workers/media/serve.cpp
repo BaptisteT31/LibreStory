@@ -58,9 +58,9 @@ public:
         Writer out;
         switch (kind) {
         case Request::Inspect: {
-            const auto [path, limits] = source(in);
+            const auto [file, limits] = source(in);
             in.finish();
-            const auto media = take(inspect(path, stop, limits));
+            const auto media = take(inspect(file, stop, limits));
             for (const auto& extent : {media.video, media.audio}) {
                 out.put<std::uint8_t>(extent.has_value());
                 if (extent) out.put(extent->stream).put(extent->start).put(extent->end);
@@ -69,11 +69,11 @@ public:
             break;
         }
         case Request::OpenVideo: {
-            const auto [path, limits] = source(in);
+            const auto [file, limits] = source(in);
             const int stream = in.get<std::int32_t>();
             const bool hardware = in.flag();
             in.finish();
-            auto reader = take(VideoReader::open(path, stream, stop, limits, {.hardware = hardware}));
+            auto reader = take(VideoReader::open(file, stream, stop, limits, {.hardware = hardware}));
             out.put(++last_).put(static_cast<std::uint64_t>(reader.size()));
             videos_.emplace(last_, Video{std::move(reader), {}});
             break;
@@ -98,10 +98,10 @@ public:
             break;
         }
         case Request::OpenAudio: {
-            const auto [path, limits] = source(in);
+            const auto [file, limits] = source(in);
             const int stream = in.get<std::int32_t>();
             in.finish();
-            auto reader = take(AudioReader::open(path, stream, stop, limits));
+            auto reader = take(AudioReader::open(file, stream, stop, limits));
             out.put(++last_).put(reader.rate()).put(reader.channels()).put(reader.start()).put(reader.end());
             audios_.emplace(last_, std::move(reader));
             break;
@@ -130,13 +130,14 @@ public:
     }
 
 private:
-    std::pair<std::filesystem::path, ReadLimits> source(Reader& in) {
+    std::pair<MediaFile, ReadLimits> source(Reader& in) {
         const std::string path = in.string();
+        auto bytes = ServiceEnd::borrowed(in.get<std::uint64_t>());
         ReadLimits limits;
         limits.open = std::chrono::milliseconds{in.get<std::int64_t>()};
         limits.request = std::chrono::milliseconds{in.get<std::int64_t>()};
         if (hook_) hook_(path);
-        return {decodePath(path), limits};
+        return {MediaFile(decodePath(path), std::move(bytes)), limits};
     }
     template <class T>
     static T& find(std::map<std::uint64_t, T>& open, std::uint64_t id) {

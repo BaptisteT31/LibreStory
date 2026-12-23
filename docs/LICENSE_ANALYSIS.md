@@ -39,7 +39,7 @@ Each row is a preliminary policy for a candidate. Nothing in this table means th
 
 | Component | Version | Terms chosen | Notes |
 |---|---|---|---|
-| [FFmpeg](https://ffmpeg.org/) | 9.1, unmodified | LGPL 2.1 or later | Shared libraries from `scripts/build_ffmpeg.sh`, which records the flags. No GPL or nonfree part and no external codec library. H.264, HEVC and AAC patents still need a review before distribution. One library needs `libwinpthread-1.dll` from the MinGW-w64 runtime, whose notice must ship with it. |
+| [FFmpeg](https://ffmpeg.org/) | 9.1, unmodified | LGPL 2.1 or later | Built by `scripts/build_ffmpeg.sh`, which records the flags. The editor uses the shared libraries. The media process contains the static ones, so a release must offer the source of LibreStory and of FFmpeg, which allows to link it again. No GPL or nonfree part and no external codec library. H.264, HEVC and AAC patents still need a review before distribution. One library needs `libwinpthread-1.dll` from the MinGW-w64 runtime, whose notice must ship with it. |
 | [NASM](https://www.nasm.us/) | 2.16.03 | BSD-2-Clause | Build tool only. Not distributed. |
 | [Qt](https://www.qt.io/) | 6.8.1 | To be recorded per module before distribution | Used by the desktop window. |
 

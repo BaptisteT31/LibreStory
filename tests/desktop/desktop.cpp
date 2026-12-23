@@ -17,6 +17,7 @@
 #include "platform/windows/files.hpp"
 #include "tests/check.hpp"
 #include "tests/media/fixture.hpp"
+#include "tests/workers/mark.hpp"
 
 using namespace librestory;
 
@@ -327,10 +328,11 @@ int main(int argc, char** argv) {
     CHECK(place.mkdir(QStringLiteral("crashes")) && editor.createProject(url("crashes")));
     CHECK(editor.importMedia({url("once.mkv")}));
     wait([&] { return !editor.importing(); });
-    CHECK(onScreen() == 0 && QFile::remove(place.filePath(QStringLiteral("once.mkv.mark"))));
+    const auto crashed = std::filesystem::path(place.filePath(QStringLiteral("once.mkv.mark")).toStdWString());
+    CHECK(onScreen() == 0 && std::filesystem::remove(crashed) && openMark(crashed));
     CHECK(editor.openProject(folder) && editor.openProject(url("crashes"))); // opens the file again
     CHECK(goTo(4) == 4 && preview->message().isEmpty());
-    CHECK(QFile::exists(place.filePath(QStringLiteral("once.mkv.mark")))); // it did crash
+    CHECK(std::filesystem::file_size(crashed) > 0); // it did crash
     CHECK(editor.openProject(url("project")) && digest(*editor.sequence()) == kept);
 
     // A stopped import, or one for a project that was closed, adds nothing.

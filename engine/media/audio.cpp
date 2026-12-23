@@ -83,7 +83,7 @@ struct AudioReader::State {
     bool lost = false;          // that entry did not decode
     std::int64_t priming = 0;   // samples that the decoder asks to skip in it
 
-    static std::unique_ptr<State> make(const std::filesystem::path&, int stream, std::stop_token, const ReadLimits&);
+    static std::unique_ptr<State> make(const MediaFile&, int stream, std::stop_token, const ReadLimits&);
 
     bool advance() {
         while (true) {
@@ -261,13 +261,13 @@ struct AudioReader::State {
     }
 };
 
-std::unique_ptr<AudioReader::State> AudioReader::State::make(const std::filesystem::path& path, int stream,
+std::unique_ptr<AudioReader::State> AudioReader::State::make(const MediaFile& media, int stream,
                                                              std::stop_token stop, const ReadLimits& limits) {
     auto state = std::make_unique<State>();
     if (!state->packet || !state->frame) throw std::bad_alloc();
     state->limits = limits;
     state->guard.begin(std::move(stop), limits.open);
-    state->file = openFile(path, state->guard);
+    state->file = openFile(media, state->guard);
     if (stream < 0 || static_cast<unsigned>(stream) >= state->file->nb_streams) throw Failed{Error::InvalidArgument};
     for (unsigned i = 0; i < state->file->nb_streams; ++i)
         if (static_cast<int>(i) != stream) state->file->streams[i]->discard = AVDISCARD_ALL;
@@ -286,12 +286,12 @@ AudioReader::AudioReader(AudioReader&&) noexcept = default;
 AudioReader& AudioReader::operator=(AudioReader&&) noexcept = default;
 AudioReader::~AudioReader() = default;
 
-Result<AudioReader> AudioReader::open(const std::filesystem::path& path, int stream, std::stop_token stop,
+Result<AudioReader> AudioReader::open(const MediaFile& media, int stream, std::stop_token stop,
                                       const ReadLimits& limits) {
     return guarded([&] {
         // The first pass consumes packets, so the index starts on a new one.
-        const bool fixed = State::make(path, stream, stop, limits)->lengthsAreFixed();
-        auto state = State::make(path, stream, std::move(stop), limits);
+        const bool fixed = State::make(media, stream, stop, limits)->lengthsAreFixed();
+        auto state = State::make(media, stream, std::move(stop), limits);
         state->index(fixed);
         return AudioReader(std::move(state));
     });
