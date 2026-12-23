@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <QObject>
+#include <QStringList>
 #include <QUrl>
 #include <optional>
 #include <thread>
@@ -22,6 +23,8 @@ class Editor : public QObject {
     Q_PROPERTY(bool saved READ saved NOTIFY changed)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY changed)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY changed)
+    // Names of the media files of the project that are not where they were.
+    Q_PROPERTY(QStringList missing READ missing NOTIFY changed)
     Q_PROPERTY(QString message READ message NOTIFY changed)
 
 public:
@@ -32,6 +35,7 @@ public:
     bool saved() const { return session_ && store_ && store_->storedRevision() == session_->revision(); }
     bool canUndo() const { return session_ && !readOnly() && session_->canUndo(); }
     bool canRedo() const { return session_ && !readOnly() && session_->canRedo(); }
+    QStringList missing() const;
     QString message() const { return message_; }
     // Null while no project is open.
     std::shared_ptr<const Sequence> sequence() const { return session_ ? session_->snapshot() : nullptr; }
@@ -58,6 +62,13 @@ public:
     // Subtitles (.srt) become texts on a new track, at their own times.
     Q_INVOKABLE bool importMedia(const QList<QUrl>& files);
     Q_INVOKABLE void cancelImport();
+    // Looks again whether the files are there.
+    Q_INVOKABLE void checkMedia();
+    // Searches a folder and those inside it for the missing files, by name. A file
+    // is taken only if it has what the edit needs. Cannot be undone.
+    Q_INVOKABLE bool findMedia(const QUrl& folder);
+    // Takes this file for the first missing one, whatever its name.
+    Q_INVOKABLE bool replaceMedia(const QUrl& file);
     // A new picture track goes above the others. Adding a track cannot be undone.
     Q_INVOKABLE bool addTrack(bool picture);
     // Five seconds of text from a frame on, above everything else.
@@ -76,6 +87,9 @@ Q_SIGNALS:
 
 private:
     void adopt(ProjectStore, Session, const std::filesystem::path& folder);
+    void findMissing();
+    std::string stored(const std::filesystem::path& file) const;
+    bool relink(const std::filesystem::path& from, bool search);
     bool insert(const std::filesystem::path& file, const MediaSource&);
     bool insertSubtitles(const std::filesystem::path& file, const std::string& content);
     bool finish(const Result<ChangeSet>&);
@@ -87,6 +101,7 @@ private:
     QString message_;
     std::filesystem::path folder_;
     std::uint64_t project_ = 0;
+    std::vector<std::string> missing_; // as stored in the project
     bool importing_ = false;
     std::jthread importer_; // last, so that it stops first
 };

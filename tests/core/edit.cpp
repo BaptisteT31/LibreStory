@@ -132,6 +132,19 @@ void textBelongsToOneClip() {
     CHECK(f.apply(WriteText{film, other}).error() == Error::InvalidArgument); // it shows a file
 }
 
+void mediaCanMove() {
+    Fixture f;
+    const ClipId id = f.pair({0, 10}, Rational{0});
+    CHECK(f.apply(MoveClip{id, 5}));
+    const Asset old = f.session.snapshot()->assets.at(f.asset);
+    const auto revision = f.session.revision();
+    CHECK(f.session.setSource(f.asset, "other.mkv", 3) && f.session.revision() == revision + 1);
+    const Asset now = f.session.snapshot()->assets.at(f.asset);
+    CHECK(now.file == "other.mkv" && now.stream == 3 && now.start == old.start && now.end == old.end);
+    CHECK(f.session.undo(f.session.revision()) && f.clips(0)[0].frames.start == 0 && f.session.snapshot()->assets.at(f.asset) == now);
+    CHECK(!f.session.setSource(f.asset, "a", -1) && f.session.setSource(AssetId{999}, "a", 0).error() == Error::UnknownAsset);
+}
+
 void changesSpeed() {
     Fixture f;
     const ClipId a = f.pair({10, 110}, Rational{2});
@@ -456,6 +469,7 @@ int main() {
     closesGaps();
     changesSpeed();
     textBelongsToOneClip();
+    mediaCanMove();
     rejectionsChangeNothing();
     rollKeepsBothSidesLinked();
     clipsChangeTracks();

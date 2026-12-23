@@ -3,6 +3,7 @@
 
 #include <QStringDecoder>
 #include <algorithm>
+#include <map>
 
 #include "apps/desktop/media_service.hpp"
 #include "core/edit/subtitles.hpp"
@@ -63,6 +64,29 @@ QString windows1252(QByteArrayView bytes) {
 // ponytail: opening reads every packet, so a huge recording can take minutes.
 constexpr ReadLimits importLimits{.open = std::chrono::minutes{30}};
 
+QString fileName(const std::string& stored) { return QString::fromStdString(stored).section(QLatin1Char('/'), -1); }
+
+// The stream for each asset that used a file, if another file can stand in for it.
+std::optional<std::map<AssetId, int>> replacement(const Sequence& sequence, const std::string& file, const MediaSource& source) {
+    std::map<AssetId, int> streams;
+    const Rational little = Rational{2} / sequence.rate; // containers round their timestamps
+    for (const auto& track : sequence.tracks)
+        for (const Clip& clip : track->clips) {
+            const Asset& asset = sequence.assets.at(clip.asset);
+            if (asset.file != file || streams.contains(clip.asset)) continue;
+            const auto& extent = track->kind == TrackKind::Video ? source.video : source.audio;
+            if (!extent || extent->start > asset.start + little || extent->end + little < asset.end) return std::nullopt;
+            streams.emplace(clip.asset, extent->stream);
+        }
+    // Those that only the undo history still uses follow, if they can.
+    for (const auto& [id, asset] : sequence.assets) {
+        if (asset.file != file || streams.contains(id)) continue;
+        const bool sound = source.audio && (!source.video || source.audio->stream == asset.stream);
+        streams.emplace(id, sound ? source.audio->stream : source.video ? source.video->stream : asset.stream);
+    }
+    return streams;
+}
+
 // Linked picture and sound cuts, with an overlay on every fourth pair.
 Result<Session> sample() {
     auto created = Session::create({30000, 1001}, 48000);
@@ -109,6 +133,23 @@ void Editor::adopt(ProjectStore store, Session session, const std::filesystem::p
     session_ = std::move(session);
     folder_ = folder;
     ++project_;
+    findMissing();
+}
+
+void Editor::findMissing() {
+    missing_.clear();
+    for (const auto& [id, asset] : session_->snapshot()->assets) {
+        if (asset.file.empty() || std::ranges::find(missing_, asset.file) != missing_.end()) continue;
+        const auto file = mediaPath(asset);
+        if (file.empty() || !files_->exists(file)) missing_.push_back(asset.file);
+    }
+}
+
+void Editor::checkMedia() {
+    if (!session_) return;
+    const auto before = missing_;
+    findMissing();
+    if (missing_ != before) Q_EMIT changed();
 }
 
 bool Editor::createProject(const QUrl& folder) {
@@ -173,6 +214,74 @@ void Editor::cancelImport() {
     say(tr("Import stopped"), true);
 }
 
+std::string Editor::stored(const std::filesystem::path& file) const {
+    std::error_code failed;
+    auto inside = std::filesystem::relative(file, folder_, failed);
+    if (failed || inside.empty() || *inside.begin() == L"..") inside = file;
+    return QString::fromStdWString(inside.generic_wstring()).toStdString();
+}
+
+QStringList Editor::missing() const {
+    QStringList names;
+    for (const auto& file : missing_) names.push_back(fileName(file));
+    return names;
+}
+
+bool Editor::findMedia(const QUrl& folder) { return relink(path(folder), true); }
+bool Editor::replaceMedia(const QUrl& file) { return relink(path(file), false); }
+
+bool Editor::relink(const std::filesystem::path& from, bool search) {
+    if (!session_ || missing_.empty()) return false;
+    if (readOnly()) return say(tr("This project is read-only"), false);
+    if (importing_) return say(tr("An import is already running"), false);
+    if (!isLocal(from)) return say(tr("Only files on this computer can be used, not network paths"), false);
+    std::vector<std::string> wanted = missing_;
+    if (!search) wanted.resize(1);
+    importing_ = true;
+    importer_ = std::jthread([this, from, search, wanted, sequence = session_->snapshot(), project = project_](std::stop_token stop) {
+        std::multimap<QString, std::filesystem::path> places; // by the wanted file name
+        if (search) {
+            std::error_code failed;
+            std::filesystem::recursive_directory_iterator entry(from, std::filesystem::directory_options::skip_permission_denied, failed), end;
+            for (; !failed && entry != end && !stop.stop_requested(); entry.increment(failed)) {
+                const QString name = QString::fromStdWString(entry->path().filename().wstring());
+                for (const auto& file : wanted)
+                    if (name.compare(fileName(file), Qt::CaseInsensitive) == 0) places.emplace(QString::fromStdString(file), entry->path());
+            }
+        } else {
+            places.emplace(QString::fromStdString(wanted.front()), from);
+        }
+        MediaProcess media(mediaServices());
+        std::vector<std::pair<std::filesystem::path, std::map<AssetId, int>>> found;
+        QStringList unfit;
+        for (const auto& file : wanted) {
+            const auto [first, last] = places.equal_range(QString::fromStdString(file));
+            bool fits = false;
+            for (auto place = first; place != last && !fits && !stop.stop_requested(); ++place) {
+                const auto source = media.inspect(place->second, stop, importLimits);
+                auto streams = source ? replacement(*sequence, file, *source) : std::nullopt;
+                if (streams) found.emplace_back(place->second, std::move(*streams));
+                fits = streams.has_value();
+            }
+            if (first != last && !fits) unfit.push_back(QString::fromStdWString(first->second.filename().wstring()));
+        }
+        QMetaObject::invokeMethod(this, [this, found, unfit, project, stop] {
+            if (project != project_ || stop.stop_requested()) return;
+            importing_ = false;
+            for (const auto& [file, streams] : found)
+                for (const auto& [asset, stream] : streams) (void)session_->setSource(asset, stored(file), stream);
+            bool kept = true;
+            if (!found.empty()) kept = bool(store_->save(*session_));
+            checkMedia();
+            if (!kept) say(tr("The edit is not saved yet. %1").arg(explain(Error::WriteFailed)), false);
+            else if (!unfit.isEmpty()) say(tr("%1 does not fit. It is shorter than the missing file, has no such picture or sound, or cannot be read").arg(unfit.join(QStringLiteral(", "))), false);
+            else if (found.empty()) say(tr("No missing file was found there"), false);
+            else say(tr("%n media file(s) found", nullptr, static_cast<int>(found.size())), true);
+        }, Qt::QueuedConnection);
+    });
+    return say(tr("Searching…"), true);
+}
+
 bool Editor::insert(const std::filesystem::path& file, const MediaSource& source) {
     if (readOnly()) return say(tr("This project is read-only"), false);
     // Everything happens on a copy, so a refused import leaves nothing behind.
@@ -192,10 +301,6 @@ bool Editor::insert(const std::filesystem::path& file, const MediaSource& source
     }
     const Rational rate = next.snapshot()->rate;
 
-    std::error_code failed;
-    auto stored = std::filesystem::relative(file, folder_, failed);
-    if (failed || stored.empty() || *stored.begin() == L"..") stored = file;
-    const QString text = QString::fromStdWString(stored.generic_wstring());
 
     std::int64_t start = 0;
     for (const auto& track : before->tracks)
@@ -217,7 +322,7 @@ bool Editor::insert(const std::filesystem::path& file, const MediaSource& source
         const std::int64_t first = std::max<std::int64_t>(0, ceiling(frames(extent.start)));
         const std::int64_t last = std::min(endOf(lead), endOf(extent));
         if (last <= first) return kind == TrackKind::Video || !source.video ? std::optional(Error::EmptyClip) : std::nullopt;
-        const auto asset = next.addAsset({extent.start, std::max(extent.end, lead.start + Rational{last} / rate), text.toStdString(), extent.stream});
+        const auto asset = next.addAsset({extent.start, std::max(extent.end, lead.start + Rational{last} / rate), stored(file), extent.stream});
         if (!asset) return asset.error();
         inserts.push_back({trackOf(kind), {{}, link, *asset, {start + first, start + last},
                                            lead.start + Rational{first} / rate, Rational{1}, false}});
