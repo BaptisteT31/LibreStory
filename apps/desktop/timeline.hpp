@@ -3,6 +3,7 @@
 #include <QQuickItem>
 
 #include "apps/desktop/editor.hpp"
+#include "apps/desktop/waveforms.hpp"
 
 namespace librestory {
 
@@ -45,6 +46,7 @@ public:
     ClipId selected() const { return selected_; }
     // Where the drag holds on to something, or -1.
     qint64 snapped() const { return snapped_.value_or(-1); }
+    const Waveforms& waveforms() const { return waveforms_; }
     bool gapSelected() const { return chosenGap().has_value(); }
     QVariantMap placement() const;
     QVariantMap levels() const;
@@ -123,6 +125,10 @@ private:
     std::int64_t shownCrossfade(std::size_t track, const Clip&) const;
     void setView(qreal origin, qreal zoom);
     void refresh();
+    // Asks for the shapes of the sounds that are used.
+    void listen();
+    // Highest level of a sound clip between two frames of the sequence, from 0 to 1.
+    double loudness(const Sequence&, const Clip&, double from, double to) const;
 
     Editor* editor_ = nullptr;
     qreal origin_ = 0; // first visible frame
@@ -140,6 +146,8 @@ private:
     std::optional<std::int64_t> beforeGrab_; // playhead, which a drag puts back
     Edge edge_ = Edge::None; // or fade that the drag changes, or the whole clip
     std::optional<std::size_t> dragTrack_; // where the selected clip would go, if not its own track
+    std::map<AssetId, std::shared_ptr<const Waveforms::Shape>> shapes_;
+    Waveforms waveforms_;
 };
 
 } // namespace librestory

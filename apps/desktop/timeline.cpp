@@ -29,6 +29,7 @@ Timeline::Timeline(QQuickItem* parent) : QQuickItem(parent) {
     setAcceptedMouseButtons(Qt::LeftButton);
     setClip(true);
     setActiveFocusOnTab(true);
+    connect(&waveforms_, &Waveforms::grown, this, [this] { update(); });
 }
 
 void Timeline::setEditor(Editor* editor) {
@@ -45,7 +46,9 @@ void Timeline::refresh() {
         project_ = editor_->project();
         markIn_ = markOut_ = -1;
         gapTrack_ = {};
+        waveforms_.clear();
     }
+    listen();
     // The closed gap is gone, and a new one at the same place was not chosen.
     if (!chosenGap()) gapTrack_ = {};
     // An undo or a removal can take the selected clip away.
@@ -69,6 +72,32 @@ void Timeline::refresh() {
     Q_EMIT selectionChanged();
     Q_EMIT viewChanged();
     update();
+}
+
+void Timeline::listen() {
+    shapes_.clear();
+    if (const auto sequence = editor_ ? editor_->sequence() : nullptr)
+        for (const auto& track : sequence->tracks) {
+            if (track->kind != TrackKind::Audio) continue;
+            for (const auto& clip : track->clips) {
+                const auto [place, added] = shapes_.try_emplace(clip.asset);
+                if (!added) continue;
+                const Asset& asset = sequence->assets.at(clip.asset);
+                if (const auto file = asset.file.empty() ? std::filesystem::path{} : editor_->mediaPath(asset); !file.empty())
+                    place->second = waveforms_.of({file, asset.stream});
+            }
+        }
+}
+
+double Timeline::loudness(const Sequence& sequence, const Clip& clip, double from, double to) const {
+    const auto shape = shapes_.find(clip.asset);
+    if (shape == shapes_.end() || !shape->second) return 0;
+    const auto real = [](const Rational& value) { return static_cast<double>(value.num()) / static_cast<double>(value.den()); };
+    const double step = real(clip.speed) / real(sequence.rate), start = real(clip.sourceIn);
+    const auto head = static_cast<double>(clip.frames.start), tail = static_cast<double>(clip.frames.end);
+    const double low = start + (clip.reversed ? tail - to : from - head) * step;
+    // The shape holds square roots, which leave quiet sounds visible.
+    return std::min(1., shape->second->peak(low, low + (to - from) * step) * std::sqrt(real(clip.levels.volume)));
 }
 
 qreal Timeline::framesPerSecond() const {
@@ -522,6 +551,15 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
             const QColor color = track.kind == TrackKind::Video ? QColor(0x30, 0x59, 0x81) : QColor(0x19, 0x66, 0x5f);
             boxes.push_back({frame, chosen ? QColor(0xff, 0xb3, 0x63) : color});
             if (chosen && frame.width() > 5) boxes.push_back({frame.adjusted(2, 2, -2, -2), color});
+            if (track.kind == TrackKind::Audio) {
+                // The sound stays in place when an edge is dragged.
+                const qreal moved = edge_ == Edge::None ? shift : 0;
+                for (qreal x = std::floor(std::max(left, 0.) / 2) * 2 + 2; x + 2 <= std::min(right - 2, width()); x += 2) {
+                    const qreal frames = origin_ + x / zoom_ - moved;
+                    const qreal height = std::round(15 * loudness(*sequence, *clip, frames, frames + 2 / zoom_));
+                    if (height > 0) boxes.push_back({{x, top + row / 2 - height, 2, 2 * height}, QColor(0x4f, 0xb3, 0xa6)});
+                }
+            }
             // A lighter start shows a crossfade, as far as it is possible.
             if (clip->levels.crossfade && !drag_) {
                 const auto end = clip->frames.start + shownCrossfade(order[line], *clip);
