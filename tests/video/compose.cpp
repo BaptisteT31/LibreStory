@@ -169,6 +169,28 @@ int main() {
         }
     }
 
+    // The same on a canvas that is large enough for several threads.
+    for (int round = 0; round < 5; ++round) {
+        const int width = 1500, height = 1001;
+        const Image below = noise(width, height, random), first = noise(width, height, random), second = noise(width, height, random);
+        Placement faint;
+        faint.opacity = Rational(3, 5);
+        const std::array pair{Drawing{&below, {}}, Drawing{&first, faint}, Drawing{&second, faint, Rational(1, 4)}};
+        const Image got = compose(pair, width, height);
+        for (std::size_t i = 0; i < got.pixels.size(); ++i) {
+            const auto light = [&](const Image& image) { return toLight(static_cast<double>(image.pixels[i] & 255) / 255); };
+            const double want = light(below) * 0.4 + (light(first) * 0.75 + light(second) * 0.25) * 0.6;
+            const double least = toLight((static_cast<double>(got.pixels[i] & 255) - 1.6) / 255), most = toLight((static_cast<double>(got.pixels[i] & 255) + 1.6) / 255);
+            CHECK(want >= least && want <= most && got.pixels[i] >> 24 == 255);
+        }
+    }
+
+    // One pixel wide, so it keeps its width, but it is still smoothed in height.
+    Image thin = plain(1, 20, black);
+    for (std::uint32_t y = 0; y < 20; ++y) thin.pixels[y] |= y * 10;
+    const Image taller = one(thin, {}, 64, 30);
+    for (int y = 0; y < 30; ++y) CHECK(std::abs((at(taller, 32, y) & 255) - 10 * std::clamp((y + 0.5) * 20 / 30 - 0.5, 0.0, 19.0)) < 1);
+
     // Sizes that were rounded separately leave no black line. A picture is never
     // decoded larger than its box.
     for (const auto& [w, h] : {std::pair{64, 35}, {63, 36}}) {

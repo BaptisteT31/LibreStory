@@ -3,8 +3,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <stdexcept>
+#include <system_error>
+#include <thread>
 
 namespace librestory {
 namespace {
@@ -99,28 +102,60 @@ std::uint32_t mixed(const Curve& curve, std::uint32_t below, std::uint32_t above
     return result;
 }
 
-void draw(const Curve& curve, const Drawing& drawing, Image& canvas) {
-    const Image& picture = *drawing.picture;
-    const auto [x, y] = area(drawing, canvas.width, canvas.height);
-    const auto opacity = static_cast<std::uint32_t>(real(drawing.placement.opacity) * 65536 + 0.5);
-    if (opacity == 0 || x.first >= x.last || y.first >= y.last) return;
-    const auto columns = taps(x, picture.width);
-    const auto rows = taps(y, picture.height);
-    const auto stride = static_cast<std::size_t>(picture.width);
-    for (std::size_t j = 0; j < rows.size(); ++j) {
-        const std::uint32_t* a = picture.pixels.data() + rows[j].a * stride;
-        const std::uint32_t* b = picture.pixels.data() + rows[j].b * stride;
-        std::uint32_t* out = canvas.pixels.data() + (static_cast<std::size_t>(y.first) + j) * static_cast<std::size_t>(canvas.width) + x.first;
-        if (x.exact && y.exact && opacity == 65536) {
-            for (std::size_t i = 0; i < columns.size(); ++i) out[i] = a[columns[i].a];
-            continue;
-        }
+// A drawing with everything that all of its rows share.
+struct Ready {
+    const Image* picture;
+    int first = 0, top = 0; // canvas pixel of the first column and row
+    bool exact = false;
+    std::uint32_t opacity, share;
+    std::vector<Tap> columns, rows;
+
+    Ready(const Drawing& drawing, int width, int height)
+        : picture(drawing.picture), opacity(static_cast<std::uint32_t>(real(drawing.placement.opacity) * 65536 + 0.5)),
+          share(static_cast<std::uint32_t>(real(drawing.share) * 65536 + 0.5)) {
+        const auto [x, y] = area(drawing, width, height);
+        if (opacity == 0 || x.first >= x.last || y.first >= y.last) return;
+        first = x.first;
+        top = y.first;
+        exact = x.exact && y.exact;
+        columns = taps(x, picture->width);
+        rows = taps(y, picture->height);
+    }
+
+    // Draws over one row of the canvas.
+    void draw(const Curve& curve, int y, std::uint32_t* row) const {
+        if (y < top || y - top >= static_cast<int>(rows.size())) return;
+        const auto stride = static_cast<std::size_t>(picture->width);
+        const Tap& r = rows[static_cast<std::size_t>(y - top)];
+        const std::uint32_t* a = picture->pixels.data() + r.a * stride;
+        const std::uint32_t* b = picture->pixels.data() + r.b * stride;
+        std::uint32_t* out = row + first;
         for (std::size_t i = 0; i < columns.size(); ++i) {
             const Tap& c = columns[i];
-            const std::uint32_t pixel = between(between(a[c.a], a[c.b], c.share), between(b[c.a], b[c.b], c.share), rows[j].share);
+            const std::uint32_t pixel = exact ? a[c.a] : between(between(a[c.a], a[c.b], c.share), between(b[c.a], b[c.b], c.share), r.share);
             out[i] = opacity == 65536 ? pixel | 0xff000000 : mixed(curve, out[i], pixel, opacity);
         }
     }
+};
+
+// Calls work(row, worker) for every row, on several threads if that is worth it.
+// ponytail: starts its threads for each picture. Keep a pool when profiles show it.
+template <class Work>
+void forRows(int rows, int workers, const Work& work) {
+    constexpr int together = 16;
+    std::atomic<int> next = 0;
+    const auto run = [&](int worker) {
+        for (int from; (from = next.fetch_add(together)) < rows;)
+            for (int y = from; y < std::min(from + together, rows); ++y) work(y, worker);
+    };
+    std::vector<std::jthread> others;
+    others.reserve(static_cast<std::size_t>(workers));
+    try {
+        for (int i = 1; i < workers; ++i) others.emplace_back(run, i);
+    } catch (const std::system_error&) {
+        // Fewer threads do the same work.
+    }
+    run(0);
 }
 
 } // namespace
@@ -133,20 +168,29 @@ bool covers(const Drawing& drawing, int width, int height) {
 Image compose(std::span<const Drawing> drawings, int width, int height) {
     if (width <= 0 || height <= 0) throw std::invalid_argument("A canvas needs a size");
     static const Curve curve;
+    std::vector<Ready> ready;
+    ready.reserve(drawings.size());
+    for (const auto& drawing : drawings) ready.emplace_back(drawing, width, height);
+    const auto columns = static_cast<std::size_t>(width);
+    const std::size_t pixels = columns * static_cast<std::size_t>(height);
     Image canvas{width, height, {}};
-    canvas.pixels.assign(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), 0xff000000);
-    Image background; // of the first picture of a crossfade
-    for (std::size_t i = 0; i < drawings.size(); ++i) {
-        if (i + 1 < drawings.size() && drawings[i + 1].share < Rational{1}) background = canvas;
-        if (i == 0 || drawings[i].share >= Rational{1}) {
-            draw(curve, drawings[i], canvas);
-            continue;
+    canvas.pixels.assign(pixels, 0xff000000);
+    const int workers = static_cast<int>(std::min<std::size_t>(pixels / 200'000 + 1, std::clamp(std::thread::hardware_concurrency(), 1u, 8u)));
+    // One row for each worker: the background of the first picture of a crossfade.
+    std::vector<std::uint32_t> backgrounds(columns * static_cast<std::size_t>(workers));
+    forRows(height, workers, [&](int y, int worker) {
+        std::uint32_t* const row = canvas.pixels.data() + static_cast<std::size_t>(y) * columns;
+        std::uint32_t* const background = backgrounds.data() + static_cast<std::size_t>(worker) * columns;
+        for (std::size_t i = 0; i < ready.size(); ++i) {
+            if (i + 1 < ready.size() && drawings[i + 1].share < Rational{1}) std::copy_n(row, columns, background);
+            if (i == 0 || drawings[i].share >= Rational{1}) {
+                ready[i].draw(curve, y, row);
+                continue;
+            }
+            ready[i].draw(curve, y, background);
+            for (std::size_t x = 0; x < columns; ++x) row[x] = mixed(curve, row[x], background[x], ready[i].share);
         }
-        draw(curve, drawings[i], background);
-        const auto share = static_cast<std::uint32_t>(real(drawings[i].share) * 65536 + 0.5);
-        for (std::size_t at = 0; at < canvas.pixels.size(); ++at)
-            canvas.pixels[at] = mixed(curve, canvas.pixels[at], background.pixels[at], share);
-    }
+    });
     return canvas;
 }
 
