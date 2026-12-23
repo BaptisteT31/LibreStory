@@ -28,6 +28,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Silences can be found by level and length, checked on the timeline and cut in one edit, together with the linked picture.
 - A sound level meter. Sound that would exceed full scale is lowered smoothly instead of being cut off.
 - Volume for each sound, and fades for sounds and pictures.
+- Balance between the left and the right side for each sound.
 - Fix colors that lay half a pixel beside the light, in the preview and in exported files.
 - Exports start slightly sooner.
 - Fix a few columns too many at the left of cropped videos that the CPU decodes.

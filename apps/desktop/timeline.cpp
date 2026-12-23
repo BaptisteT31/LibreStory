@@ -332,8 +332,10 @@ QVariantMap Timeline::levels() const {
     const auto current = chosen();
     if (!current) return values;
     const Levels& levels = current->clip.levels;
-    if (editor_->sequence()->tracks[current->track]->kind == TrackKind::Audio)
+    if (editor_->sequence()->tracks[current->track]->kind == TrackKind::Audio) {
         values.insert(QStringLiteral("volume"), 100. * static_cast<double>(levels.volume.num()) / static_cast<double>(levels.volume.den()));
+        values.insert(QStringLiteral("balance"), 100. * static_cast<double>(levels.balance.num()) / static_cast<double>(levels.balance.den()));
+    }
     const Rational& speed = current->clip.speed;
     values.insert(QStringLiteral("speed"), 100. * static_cast<double>(speed.num()) / static_cast<double>(speed.den()));
     values.insert(QStringLiteral("reversed"), current->clip.reversed);
@@ -357,7 +359,7 @@ std::int64_t Timeline::shownCrossfade(std::size_t track, const Clip& clip) const
 
 void Timeline::setLevel(const QString& name, double value) {
     const auto current = chosen();
-    if (!current || !(value >= 0 && value <= 1e6)) return;
+    if (!current || !(value >= (name == QStringLiteral("balance") ? -100 : 0) && value <= 1e6)) return;
     const Clip& clip = current->clip;
     if (name == QStringLiteral("speed")) {
         const Rational speed(std::llround(value * 10), 1000);
@@ -368,6 +370,7 @@ void Timeline::setLevel(const QString& name, double value) {
     const std::int64_t length = clip.frames.end - clip.frames.start;
     const auto frames = static_cast<std::int64_t>(std::llround(value * framesPerSecond()));
     if (name == QStringLiteral("volume")) levels.volume = Rational(std::llround(value * 10), 1000);
+    else if (name == QStringLiteral("balance")) levels.balance = Rational(std::llround(value * 10), 1000);
     else if (name == QStringLiteral("fadeIn")) {
         levels.fadeIn = std::min(frames, length - levels.fadeOut);
         if (levels.fadeIn) levels.crossfade = 0;

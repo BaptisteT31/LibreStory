@@ -52,6 +52,8 @@ struct Levels {
     // Frames at the start during which the clip before it on the track goes on and
     // gives way to this one. Not together with fadeIn. See crossfade().
     std::int64_t crossfade = 0;
+    // Sounds only. -1 leaves the left channel alone, 1 the right one, 0 changes nothing.
+    Rational balance{0};
     friend bool operator==(const Levels&, const Levels&) = default;
 };
 

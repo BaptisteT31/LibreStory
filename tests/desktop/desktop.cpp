@@ -1205,6 +1205,14 @@ int main(int argc, char** argv) {
         CHECK(volume && volume->isVisible() && !named(window->contentItem(), QStringLiteral("scale"))->isVisible());
         timeline->setLevel(QStringLiteral("volume"), 50);
         CHECK(clips(editor, 2)[0].levels.volume == Rational(1, 2) && volume->property("value") == 500);
+        auto* balance = named(window->contentItem(), QStringLiteral("balance"));
+        CHECK(balance && balance->isVisible() && balance->property("value") == 0);
+        timeline->setLevel(QStringLiteral("balance"), -25);
+        CHECK(clips(editor, 2)[0].levels == (Levels{Rational(1, 2), 0, 0, 0, Rational(-1, 4)}) && balance->property("value") == -250);
+        timeline->setLevel(QStringLiteral("volume"), -1); // only a balance goes below zero
+        timeline->setLevel(QStringLiteral("balance"), -101);
+        CHECK(clips(editor, 2)[0].levels == (Levels{Rational(1, 2), 0, 0, 0, Rational(-1, 4)}));
+        CHECK(editor.undo() && balance->property("value") == 0);
         const auto partial = [&](const char* name) { return QFile::exists(place.filePath(QLatin1String(name)) + QStringLiteral(".librestory-partial")); };
         const auto finish = [&] { wait([&] { return !exporter->running(); }); };
         const auto samples = [&](int frame) { return *sampleBoundary(frame, empty.rate, 48000); };
