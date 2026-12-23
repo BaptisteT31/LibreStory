@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <random>
 
 #include "tests/check.hpp"
 
@@ -153,6 +154,82 @@ void markersStay() {
     CHECK(f.apply(MoveClip{id, 5}) && f.session.undo(f.session.revision()) && f.session.snapshot()->markers.size() == 2);
     CHECK(f.session.setMarker(5, std::nullopt) && f.session.setMarker(6, std::nullopt) && f.session.snapshot()->markers.size() == 1);
     CHECK(!f.session.setMarker(-1, "a") && !f.session.setMarker(1, std::string(1001, 'a')));
+}
+
+// Where each frame of a track comes from. Cutting parts must only take frames out.
+using Shown = std::vector<std::pair<std::int64_t, Rational>>;
+Shown shown(const Sequence& sequence, std::size_t track) {
+    Shown result;
+    for (const auto& clip : sequence.tracks[track]->clips)
+        for (std::int64_t frame = clip.frames.start; frame < clip.frames.end; ++frame)
+            result.emplace_back(frame, clip.sourceIn + sourceSpan(sequence, clip, clip.reversed ? clip.frames.end - 1 - frame : frame - clip.frames.start));
+    return result;
+}
+
+void cutsParts() {
+    std::mt19937 random(11);
+    const auto pick = [&](int low, int high) { return low + static_cast<std::int64_t>(random() % static_cast<unsigned>(high - low + 1)); };
+    for (int round = 0; round < 300; ++round) {
+        Fixture f;
+        const LinkId link = f.session.newLink();
+        const Rational speed = round % 3 ? Rational{1} : Rational(3, 2);
+        const std::int64_t early = pick(-9, 9), late = pick(-9, 9);
+        // The picture can be longer or shorter than the sound at both ends.
+        const Range voice{20, 80}, film{20 - early, 80 + late};
+        const auto made = f.apply(std::vector<InsertClip>{{f.audio, {{}, link, f.asset, voice, Rational{10}, speed, round % 2 == 0}},
+                                                          {f.video, {{}, link, f.asset, film, Rational{30}, speed, round % 5 == 0}}});
+        CHECK(made);
+        f.pair({95, 105}, Rational{1});
+        const auto before = f.session.snapshot();
+        std::vector<Range> parts;
+        for (std::int64_t at = round % 4 ? 20 + pick(0, 6) : 20; at < 80; at += pick(1, 20)) {
+            const std::int64_t end = std::min<std::int64_t>(80, at + pick(1, 15));
+            parts.push_back({at, end});
+            at = end;
+        }
+        std::vector<ClipId> ids;
+        CHECK(f.apply(CutParts{made->clips[0].after->id, parts}));
+        const auto after = f.session.snapshot();
+        for (const std::size_t track : {0u, 1u}) {
+            Shown expected;
+            for (const auto& [frame, source] : shown(*before, track)) {
+                std::int64_t gone = 0;
+                bool cut = false;
+                for (const Range& part : parts) {
+                    cut |= frame >= part.start && frame < part.end;
+                    if (part.end <= frame) gone += part.end - part.start;
+                }
+                if (!cut) expected.emplace_back(frame - gone, source);
+            }
+            CHECK(shown(*after, track) == expected);
+            for (const auto& clip : after->tracks[track]->clips) ids.push_back(clip.id);
+        }
+        std::ranges::sort(ids);
+        CHECK(std::ranges::adjacent_find(ids) == ids.end());
+        CHECK(f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *before));
+        CHECK(f.session.redo(f.session.revision()) && equal(*f.session.snapshot(), *after));
+    }
+    { // What follows comes as near as it can, also behind a shorter linked clip.
+        Fixture g;
+        const LinkId link = g.session.newLink();
+        const auto made = g.apply(std::vector<InsertClip>{{g.audio, {{}, link, g.asset, {0, 100}, Rational{0}, Rational{1}, false, {}, Levels{Rational{1}, 5, 6}}},
+                                                          {g.video, {{}, link, g.asset, {10, 60}, Rational{0}, Rational{1}, false}},
+                                                          {g.video, {{}, {}, g.asset, {60, 70}, Rational{0}, Rational{1}, false}},
+                                                          {g.audio, {{}, {}, g.asset, {100, 110}, Rational{0}, Rational{1}, false}}});
+        CHECK(made && g.apply(CutParts{made->clips[0].after->id, {{0, 5}, {20, 30}, {80, 90}}}));
+        const auto sound = g.clips(1), film = g.clips(0);
+        CHECK(film.size() == 3 && film[0].frames == (Range{5, 15}) && film[1].frames == (Range{15, 45}) && film[2].frames == (Range{45, 55}));
+        CHECK(sound.size() == 4 && sound[0].frames == (Range{0, 15}) && sound[1].frames == (Range{15, 65}) && sound[2].frames == (Range{65, 75}) && sound[3].frames == (Range{85, 95}));
+        CHECK(sound[0].link == film[0].link && sound[1].link == film[1].link && sound[0].link != sound[1].link && sound[1].link != sound[2].link);
+        CHECK(sound[0].levels.fadeIn == 0 && sound[0].levels.fadeOut == 0 && sound[2].levels.fadeOut == 6);
+    }
+    Fixture f;
+    const ClipId id = f.pair({10, 50}, Rational{0});
+    for (const auto& parts : std::vector<std::vector<Range>>{{}, {{5, 12}}, {{45, 51}}, {{20, 20}}, {{20, 30}, {29, 35}}, {{30, 35}, {20, 25}}})
+        rejected(f, CutParts{id, parts}, Error::InvalidArgument);
+    CHECK(f.session.setState(f.video, {.locked = true}));
+    rejected(f, CutParts{id, {{20, 30}}}, Error::LockedTrack);
+    CHECK(f.session.setState(f.video, {}) && f.apply(CutParts{id, {{10, 50}}}) && f.clips(0).empty() && f.clips(1).empty());
 }
 
 void changesSpeed() {
@@ -481,6 +558,7 @@ int main() {
     textBelongsToOneClip();
     mediaCanMove();
     markersStay();
+    cutsParts();
     rejectionsChangeNothing();
     rollKeepsBothSidesLinked();
     clipsChangeTracks();

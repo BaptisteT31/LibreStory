@@ -19,6 +19,11 @@ double Waveforms::Shape::peak(double from, double to) const {
     return most / 255.;
 }
 
+bool Waveforms::Shape::whole() const {
+    const auto count = ready.load(std::memory_order_acquire);
+    return count && count == values.size(); // the size is set before the first value is ready
+}
+
 Waveforms::~Waveforms() { clear(); }
 
 std::shared_ptr<const Waveforms::Shape> Waveforms::of(const Key& key) {

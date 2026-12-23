@@ -153,6 +153,75 @@ ApplicationWindow {
             Button { text: qsTr("Cancel"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
         }
     }
+    Dialog {
+        id: silences
+        objectName: "silenceOptions"
+        property var found: ({})
+        function look() { if (opened || visible) found = timeline.findSilences(level.value, shortest.value / 10, margin.value / 100); }
+        // At the top right, so that the red parts of the timeline can be seen.
+        x: parent.width - width - 8
+        y: 4
+        width: 360
+        modal: true
+        Overlay.modal: Item {}
+        title: qsTr("Cut silences")
+        onAboutToShow: look()
+        onClosed: timeline.forgetSilences()
+        Connections {
+            target: timeline
+            function onSelectionChanged() { silences.look(); }
+        }
+        // Until the sound is read.
+        Timer { interval: 300; repeat: true; running: silences.visible && silences.found.problem !== undefined; onTriggered: silences.look() }
+        GridLayout {
+            columns: 2
+            columnSpacing: 12
+            anchors.fill: parent
+            Label { text: qsTr("Quieter than (dB)") }
+            SpinBox { id: level; objectName: "silenceLevel"; Layout.fillWidth: true; editable: true; from: -60; to: -5; value: -35; onValueModified: silences.look(); Accessible.name: qsTr("Quieter than, in decibels") }
+            Label { text: qsTr("For at least (s)") }
+            SpinBox {
+                id: shortest
+                objectName: "silenceLength"
+                Layout.fillWidth: true
+                from: 1
+                to: 100
+                value: 5
+                textFromValue: (value, locale) => Number(value / 10).toLocaleString(locale, "f", 1)
+                onValueModified: silences.look()
+                Accessible.name: qsTr("For at least, in seconds")
+            }
+            Label { text: qsTr("Keep around speech (s)") }
+            SpinBox {
+                id: margin
+                Layout.fillWidth: true
+                from: 0
+                to: 100
+                stepSize: 5
+                value: 10
+                textFromValue: (value, locale) => Number(value / 100).toLocaleString(locale, "f", 2)
+                onValueModified: silences.look()
+                Accessible.name: qsTr("Keep before and after speech, in seconds")
+            }
+            Label {
+                objectName: "silenceResult"
+                Layout.columnSpan: 2
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: "#aebacd"
+                text: silences.found.problem ?? (silences.found.count ? qsTr("%1 silences, %2 s in all, shown in red").arg(silences.found.count).arg((silences.found.seconds ?? 0).toFixed(1)) : qsTr("No silence like that"))
+            }
+        }
+        footer: DialogButtonBox {
+            Button {
+                objectName: "cutSilences"
+                text: qsTr("Cut them")
+                enabled: (silences.found.count ?? 0) > 0
+                onClicked: { timeline.cutSilences(); silences.close(); }
+            }
+            Button { text: qsTr("Cancel"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
+        }
+    }
     FolderDialog {
         id: mediaFolder
         title: qsTr("Search a folder for the missing media")
@@ -580,6 +649,15 @@ ApplicationWindow {
                 focusPolicy: Qt.TabFocus
                 nextCheckState: () => checkState // stays as stored until the edit is done
                 onClicked: timeline.setReversed(!placing.values.reversed)
+            }
+            Tool {
+                objectName: "silences"
+                Layout.columnSpan: 2
+                Layout.leftMargin: 8
+                text: qsTr("Cut silences…")
+                visible: !placing.text
+                enabled: placing.enabled
+                onClicked: silences.open()
             }
             Tool {
                 Layout.columnSpan: 2

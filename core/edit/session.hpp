@@ -21,6 +21,9 @@ struct RemoveClip {
     // linked clips, by the length of the clip or as far as there is room.
     bool close = false;
 };
+// Removes parts of a clip and of its linked clips, and closes each gap like
+// RemoveClip. The parts are sorted, inside the named clip and do not overlap.
+struct CutParts { ClipId clip; std::vector<Range> parts; };
 // Moves back what follows an empty part of a track, like RemoveClip with close.
 struct CloseGap { TrackId track; std::int64_t at = 0; }; // any frame of the gap
 struct MoveClip {
@@ -48,7 +51,7 @@ struct PlaceClip {
 };
 // Of a clip that already shows text, and only of that one.
 struct WriteText { ClipId clip; Text text; };
-using Command = std::variant<std::vector<InsertClip>, RemoveClip, CloseGap, MoveClip, SplitClip,
+using Command = std::variant<std::vector<InsertClip>, RemoveClip, CutParts, CloseGap, MoveClip, SplitClip,
                              TrimHead, TrimTail, RollTail, SlipClip, SpeedClip, PlaceClip, WriteText>;
 
 // The empty part of a track around a frame, if a clip follows it.

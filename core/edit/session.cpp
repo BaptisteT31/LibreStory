@@ -2,6 +2,7 @@
 #include "core/edit/session.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -88,6 +89,62 @@ struct Builder {
             for (const auto& clip : track(member.track).clips)
                 if (clip.frames.start >= member.clip->frames.end) follow.insert(clip.id.value);
         moveBack(follow, gone, length);
+    }
+
+    void operator()(const CutParts& command) {
+        const auto members = group(sequence, command.clip);
+        const Range named = std::find_if(members.begin(), members.end(), [&](const Member& m) { return m.clip->id == command.clip; })->clip->frames;
+        // What stays between the parts. Linked clips can reach further at both ends.
+        std::vector<Range> kept{{std::numeric_limits<std::int64_t>::min(), 0}};
+        std::int64_t before = named.start, length = 0;
+        for (const Range& part : command.parts) {
+            if (part.start < before || part.end <= part.start || part.end > named.end) throw Rejected{Error::InvalidArgument};
+            kept.back().end = before = part.start;
+            kept.push_back({part.end, 0});
+            before = part.end;
+            length += part.end - part.start;
+        }
+        if (command.parts.empty()) throw Rejected{Error::InvalidArgument};
+        kept.back().end = std::numeric_limits<std::int64_t>::max();
+        // As after a split, each stretch is a group of its own.
+        std::vector<LinkId> links{members.front().clip->link};
+        while (links.size() < kept.size()) links.push_back(links.front() ? LinkId{nextId++} : LinkId{});
+
+        std::set<std::uint64_t> own, follow;
+        for (const auto& member : members) own.insert(member.clip->id.value);
+        std::int64_t room = length;
+        for (const auto& member : members) {
+            const Clip& clip = *member.clip;
+            std::int64_t gone = 0, end = clip.frames.start;
+            bool first = true;
+            for (std::size_t i = 0; i < kept.size(); ++i) {
+                if (i) gone += kept[i].start - kept[i - 1].end;
+                const Range frames{std::max(clip.frames.start, kept[i].start), std::min(clip.frames.end, kept[i].end)};
+                if (frames.start >= frames.end) continue;
+                Clip piece = clip; // without a fade at a cut
+                if (frames.start > clip.frames.start) piece.levels.fadeIn = piece.levels.crossfade = 0;
+                if (frames.end < clip.frames.end) piece.levels.fadeOut = 0;
+                piece = trimmedHead(sequence, piece, frames.start - clip.frames.start);
+                piece = trimmedTail(sequence, piece, frames.end - clip.frames.end);
+                piece.frames = {frames.start - gone, frames.end - gone};
+                piece.link = links[i];
+                end = piece.frames.end;
+                if (first) {
+                    change(member, piece);
+                } else {
+                    piece.id = {nextId++};
+                    changes.push_back({member.track, std::nullopt, piece});
+                }
+                first = false;
+            }
+            if (first) change(member, std::nullopt);
+            for (const auto& other : track(member.track).clips)
+                if (other.frames.start >= clip.frames.end && !own.contains(other.id.value)) {
+                    follow.insert(other.id.value);
+                    if (!first) room = std::min(room, other.frames.start - end);
+                }
+        }
+        moveBack(follow, own, room);
     }
 
     void operator()(const CloseGap& command) {
