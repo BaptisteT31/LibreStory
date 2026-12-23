@@ -89,9 +89,21 @@ class Model:
         named = next(c for c in gone if c["id"] == wanted)
         self.remove(wanted)
         first = [c for c in self.clips for g in gone if c["track"] == g["track"] and c["start"] >= g["end"]]
+        self.back(first, named["end"] - named["start"])
+
+    def gap(self, track, at):
+        inside = [c for c in self.clips if c["track"] == track and c["start"] <= at < c["end"]]
+        first = [c for c in self.clips if c["track"] == track and c["start"] > at]
+        if at < 0 or inside or not first:
+            raise Rejected
+        start = max([c["end"] for c in self.clips if c["track"] == track and c["end"] <= at], default=0)
+        if self.back(first, min(c["start"] for c in first) - start) == 0:
+            raise Rejected
+
+    def back(self, first, length):
         links = {c["link"] for c in first if c["link"]}
         moved = [c for c in self.clips if c in first or c["link"] in links]
-        for _ in range(named["end"] - named["start"]):  # one frame at a time, until something is in the way
+        for done in range(length):  # one frame at a time, until something is in the way
             for clip in moved:
                 clip["start"] -= 1
                 clip["end"] -= 1
@@ -101,7 +113,8 @@ class Model:
                 for clip in moved:
                     clip["start"] += 1
                     clip["end"] += 1
-                return
+                return done
+        return length
 
     def move(self, wanted, delta):
         for clip in self.group(wanted):
@@ -190,7 +203,7 @@ def scenario(seed):
     for step in range(120):
         ids = [c["id"] for c in model.clips]
         verb = rng.choice(["insert"] * 3 + ["move", "split", "split", "trim_head", "trim_tail", "roll", "roll", "slip",
-                                            "remove", "close", "undo", "undo", "redo"])
+                                            "remove", "close", "gap", "undo", "undo", "redo"])
         if verb == "insert" or not ids:
             verb = "insert"
             link = model.new()
@@ -207,6 +220,9 @@ def scenario(seed):
                 f"{'reverse' if c['reverse'] else 'forward'} {c['link']}" for c in args[0])
         elif verb in ("undo", "redo"):
             args, line = (), verb
+        elif verb == "gap":
+            args = (rng.choice(model.tracks), rng.randrange(-1, 450))
+            line = f"gap {args[0]} {args[1]}"
         else:
             target = rng.choice(ids)
             clip = next(c for c in model.clips if c["id"] == target)

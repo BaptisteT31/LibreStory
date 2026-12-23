@@ -184,6 +184,24 @@ int main(int argc, char** argv) {
     CHECK(clips(editor, 0)[3].id == dragged.id);
     CHECK(clips(editor, 0)[3].frames == (Range{before.start, before.start + dragged.frames.end - dragged.frames.start}));
     CHECK(clips(editor, 2)[3].frames == clips(editor, 0)[3].frames && clips(editor, 1) == overlays);
+    const auto closed = digest(*editor.sequence());
+    CHECK(editor.undo() && digest(*editor.sequence()) == start && !editor.canUndo());
+
+    // In two steps: leave the gap, then select it with a click and close it.
+    QTest::mouseClick(window, Qt::LeftButton, {}, at(before.start + 5, 0));
+    CHECK(timeline->selected() && !timeline->gapSelected());
+    QTest::keyClick(window, Qt::Key_Delete);
+    CHECK(clips(editor, 0)[3].frames == dragged.frames && !timeline->gapSelected());
+    QTest::mouseClick(window, Qt::LeftButton, {}, at(before.start + 5, 0));
+    CHECK(!timeline->selected() && timeline->gapSelected());
+    const QImage selectedGap = window->grabWindow(); // color() reads an older one
+    CHECK(selectedGap.pixelColor(at(before.start + 25, 0) * selectedGap.devicePixelRatio()) == QColor(0x3a, 0x43, 0x4e));
+    save("window-gap.png");
+    QTest::keyClick(window, Qt::Key_Delete);
+    CHECK(digest(*editor.sequence()) == closed && !timeline->gapSelected());
+    CHECK(editor.undo() && !timeline->gapSelected()); // it is not selected again
+    QTest::mouseClick(window, Qt::LeftButton, {}, at(clips(editor, 0).back().frames.end + 10, 0));
+    CHECK(!timeline->gapSelected()); // nothing follows
     CHECK(editor.undo() && digest(*editor.sequence()) == start && !editor.canUndo());
 
     // Drag the handles of the fades. They exist on the selected clip only, and belong to one clip.

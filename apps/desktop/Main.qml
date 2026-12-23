@@ -194,8 +194,8 @@ ApplicationWindow {
             Tool {
                 text: qsTr("Ripple delete")
                 ToolTip.visible: hovered
-                ToolTip.text: qsTr("Delete the selected clip and close the gap (Shift+Delete)")
-                enabled: timeline.levels.fadeIn !== undefined && !window.editor.readOnly
+                ToolTip.text: qsTr("Delete the selected clip and close the gap (Shift+Delete), or close the selected gap")
+                enabled: (timeline.levels.fadeIn !== undefined || timeline.gapSelected) && !window.editor.readOnly
                 onClicked: timeline.removeSelected(true)
             }
             Tool {

@@ -86,8 +86,23 @@ void closesGaps() {
     CHECK(f.apply(std::vector<InsertClip>{{f.video, late}, {music, late}}));
     CHECK(f.apply(RemoveClip{b, true}));
     CHECK(f.clips(0)[3].frames == (Range{160, 170}) && f.clips(2)[1].frames == (Range{160, 170}) && f.clips(1)[1].frames == (Range{100, 140}));
+    CHECK(f.session.undo(f.session.revision()));
+    // Two empty parts, at the start of the audio and in the middle of the video.
+    CHECK(gapAt(*f.session.snapshot()->tracks[0], 55) == (Range{50, 60}) && !gapAt(*f.session.snapshot()->tracks[0], 60));
+    CHECK(!gapAt(*f.session.snapshot()->tracks[0], 180) && gapAt(*f.session.snapshot()->tracks[2], 160) == (Range{160, 170}));
+    CHECK(f.apply(CloseGap{f.video, 59}));
+    CHECK(f.clips(0)[1].frames == (Range{50, 90}) && f.clips(1)[1].frames == (Range{50, 90}) && f.clips(0)[4].frames == (Range{160, 170}));
+    rejected(f, CloseGap{f.video, 10}, Error::NoEditPoint);
+    rejected(f, CloseGap{f.video, 500}, Error::NoEditPoint);
+    rejected(f, CloseGap{{999}, 5}, Error::UnknownTrack);
+    rejected(f, CloseGap{f.video, 95}, Error::Overlap); // the music stops the last clip
+    CHECK(f.apply(RemoveClip{f.clips(0)[0].id}) && f.apply(MoveClip{f.clips(0)[3].id, 5}));
+    CHECK(f.apply(CloseGap{f.audio, 0})); // up to the start. The last clip is not on this track, so it stays.
+    CHECK(f.clips(0)[0].frames == (Range{0, 40}) && f.clips(1)[0].frames == (Range{0, 40}) && f.clips(2)[1].frames == (Range{165, 175}));
+    CHECK(f.session.undo(f.session.revision()) && f.session.undo(f.session.revision()) && f.session.undo(f.session.revision()));
     // Nothing moves on a locked track, so nothing moves at all.
     CHECK(f.session.undo(f.session.revision()) && f.session.setLocked(music, true));
+    rejected(f, CloseGap{f.video, 55}, Error::LockedTrack);
     rejected(f, RemoveClip{b, true}, Error::LockedTrack);
 }
 

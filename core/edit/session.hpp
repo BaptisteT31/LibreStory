@@ -21,6 +21,8 @@ struct RemoveClip {
     // linked clips, by the length of the clip or as far as there is room.
     bool close = false;
 };
+// Moves back what follows an empty part of a track, like RemoveClip with close.
+struct CloseGap { TrackId track; std::int64_t at = 0; }; // any frame of the gap
 struct MoveClip {
     ClipId clip;
     std::int64_t delta = 0;
@@ -36,8 +38,11 @@ struct PlaceClip {
     Placement placement;
     std::optional<Levels> levels = {}; // unchanged if absent
 };
-using Command = std::variant<std::vector<InsertClip>, RemoveClip, MoveClip, SplitClip,
+using Command = std::variant<std::vector<InsertClip>, RemoveClip, CloseGap, MoveClip, SplitClip,
                              TrimHead, TrimTail, RollTail, SlipClip, PlaceClip>;
+
+// The empty part of a track around a frame, if a clip follows it.
+std::optional<Range> gapAt(const Track&, std::int64_t frame);
 
 struct ClipChange {
     TrackId track;
