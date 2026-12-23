@@ -50,7 +50,8 @@ public:
     Q_INVOKABLE void setMarkIn();
     Q_INVOKABLE void setMarkOut();
     Q_INVOKABLE void clearMarks();
-    Q_INVOKABLE void removeSelected();
+    // Leaves a gap, or closes it by moving back what follows on the same tracks.
+    Q_INVOKABLE void removeSelected(bool close = false);
     // One value of placement(), exact to a tenth of a percent.
     Q_INVOKABLE void place(const QString& field, double percent);
     // Three values of placement() in one edit, for the mouse.

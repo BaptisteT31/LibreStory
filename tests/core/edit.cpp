@@ -63,6 +63,34 @@ void splitMakesIndependentHalves(bool reversed) {
     CHECK(f.clips(0)[0] == original->tracks[0]->clips[0]);
 }
 
+void closesGaps() {
+    Fixture f;
+    const TrackId music = f.session.addTrack(TrackKind::Audio);
+    f.pair({0, 50}, Rational{0});
+    const ClipId b = f.pair({60, 100}, Rational{0});
+    f.pair({110, 150}, Rational{0});
+    f.pair({150, 160}, Rational{0});
+    CHECK(f.apply(std::vector<InsertClip>{{music, {{}, {}, f.asset, {0, 160}, Rational{0}, Rational{1}, false}}}));
+    const auto start = f.session.snapshot();
+    CHECK(f.apply(RemoveClip{b, true}));
+    // Moved back by the length of the clip. The gaps around it and the music stay.
+    for (const std::size_t track : {0u, 1u}) {
+        const auto clips = f.clips(track);
+        CHECK(clips.size() == 3 && clips[1].frames == (Range{70, 110}) && clips[2].frames == (Range{110, 120}));
+    }
+    CHECK(f.clips(2)[0].frames == (Range{0, 160}));
+    CHECK(f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *start));
+    // A linked clip on another track that has no room there limits all of them.
+    const LinkId link = f.session.newLink();
+    const Clip late{{}, link, f.asset, {170, 180}, Rational{0}, Rational{1}, false};
+    CHECK(f.apply(std::vector<InsertClip>{{f.video, late}, {music, late}}));
+    CHECK(f.apply(RemoveClip{b, true}));
+    CHECK(f.clips(0)[3].frames == (Range{160, 170}) && f.clips(2)[1].frames == (Range{160, 170}) && f.clips(1)[1].frames == (Range{100, 140}));
+    // Nothing moves on a locked track, so nothing moves at all.
+    CHECK(f.session.undo(f.session.revision()) && f.session.setLocked(music, true));
+    rejected(f, RemoveClip{b, true}, Error::LockedTrack);
+}
+
 void rejectionsChangeNothing() {
     Fixture f;
     const ClipId a = f.pair({0, 50}, Rational{0});
@@ -328,6 +356,7 @@ void historyIsBounded() {
 int main() {
     splitMakesIndependentHalves(false);
     splitMakesIndependentHalves(true);
+    closesGaps();
     rejectionsChangeNothing();
     rollKeepsBothSidesLinked();
     clipsChangeTracks();

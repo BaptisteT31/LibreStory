@@ -21,7 +21,7 @@ constexpr const char* help = R"(One command per line. Times are exact: 7, -1/2 o
   track video|audio                 prints the id
   link                              prints a new link id
   insert TRACK ASSET START END SOURCE_IN SPEED forward|reverse LINK  [; TRACK ...]
-  remove CLIP | move CLIP FRAMES | split CLIP AT | slip CLIP SECONDS
+  remove CLIP | close CLIP | move CLIP FRAMES | split CLIP AT | slip CLIP SECONDS
   head CLIP FRAMES | tail CLIP FRAMES | roll CLIP FRAMES
   lock TRACK on|off | undo | redo
   dump | digest | plan START END | boundary FRAME RATE HZ
@@ -134,6 +134,7 @@ void execute(Session& session, const std::string& verb, std::istream& in) {
     } else if (verb == "link") std::cout << session.newLink().value << '\n';
     else if (verb == "insert") apply(inserts(in));
     else if (verb == "remove") apply(RemoveClip{clipId(in)});
+    else if (verb == "close") apply(RemoveClip{clipId(in), true});
     else if (verb == "move") { const auto id = clipId(in); apply(MoveClip{id, read<std::int64_t>(in)}); }
     else if (verb == "split") { const auto id = clipId(in); apply(SplitClip{id, read<std::int64_t>(in)}); }
     else if (verb == "head") { const auto id = clipId(in); apply(TrimHead{id, read<std::int64_t>(in)}); }

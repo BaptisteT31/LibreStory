@@ -176,6 +176,16 @@ int main(int argc, char** argv) {
     trim(dragged.frames.start, 2, -300); // the clip before it leaves no room
     CHECK(digest(*editor.sequence()) == start && !editor.canUndo());
 
+    // Shift and Delete also closes the gap. The clip on the track above stays.
+    QTest::mouseClick(window, Qt::LeftButton, {}, at(dragged.frames.start - 5, 0));
+    const auto before = clips(editor, 0)[3].frames;
+    const auto overlays = clips(editor, 1);
+    QTest::keyClick(window, Qt::Key_Delete, Qt::ShiftModifier);
+    CHECK(clips(editor, 0)[3].id == dragged.id);
+    CHECK(clips(editor, 0)[3].frames == (Range{before.start, before.start + dragged.frames.end - dragged.frames.start}));
+    CHECK(clips(editor, 2)[3].frames == clips(editor, 0)[3].frames && clips(editor, 1) == overlays);
+    CHECK(editor.undo() && digest(*editor.sequence()) == start && !editor.canUndo());
+
     // Drag the handles of the fades. They exist on the selected clip only, and belong to one clip.
     const auto fade = [&](std::int64_t frame, int inside, std::int64_t frames, bool release = true) {
         const QPoint knob = at(frame, 0) + QPoint(inside, -13), end = knob + QPoint(static_cast<int>(static_cast<double>(frames) * timeline->zoom()), 0);
