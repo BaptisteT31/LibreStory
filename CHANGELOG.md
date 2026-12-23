@@ -20,6 +20,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - The preview shows every video track, with these placements. Opacity mixes light, not coded values.
 - Decoded pictures come through memory that both processes share. A 4K export takes about half the time.
 - Export to an MP4 file (H.264 and AAC) or a lossless MKV file (FFV1 and 24-bit FLAC), with a choice of size, quality and part. The keys I and O mark a part. The file gets its name only when it is complete.
+- Text on the picture, with its size, its color and a dark background. It moves, fades and crossfades like any picture.
 - A sound level meter. Sound that would exceed full scale is lowered smoothly instead of being cut off.
 - Volume for each sound, and fades for sounds and pictures.
 - Fix a few columns too many at the left of cropped videos that the CPU decodes.

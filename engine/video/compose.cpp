@@ -133,6 +133,11 @@ struct Ready {
         for (std::size_t i = 0; i < columns.size(); ++i) {
             const Tap& c = columns[i];
             const std::uint32_t pixel = exact ? a[c.a] : between(between(a[c.a], a[c.b], c.share), between(b[c.a], b[c.b], c.share), r.share);
+            if (picture->transparent) {
+                const std::uint32_t part = (opacity * (pixel >> 24) + 127) / 255;
+                if (part) out[i] = mixed(curve, out[i], pixel, part);
+                continue;
+            }
             out[i] = opacity == 65536 ? pixel | 0xff000000 : mixed(curve, out[i], pixel, opacity);
         }
     }
@@ -162,7 +167,7 @@ void forRows(int rows, int workers, const Work& work) {
 
 bool covers(const Drawing& drawing, int width, int height) {
     const auto [x, y] = area(drawing, width, height);
-    return drawing.placement.opacity == Rational{1} && x.first == 0 && y.first == 0 && x.last == width && y.last == height;
+    return !drawing.picture->transparent && drawing.placement.opacity == Rational{1} && x.first == 0 && y.first == 0 && x.last == width && y.last == height;
 }
 
 Image compose(std::span<const Drawing> drawings, int width, int height) {

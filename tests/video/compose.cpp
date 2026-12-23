@@ -122,6 +122,22 @@ int main() {
         for (int x = 0; x < 64; ++x) CHECK(at(cropped, x, y) == (x >= 16 && y < 24 ? at(picture, x, y) : black));
     CHECK(!covers({&picture, crop}, 64, 36));
 
+    // Each pixel of a transparent picture has its own opacity, on top of the common one.
+    Image glass = plain(64, 36, 0x00ffffff);
+    glass.transparent = true;
+    glass.pixels[0] = white;
+    glass.pixels[1] = 0x80ffffff;
+    const auto through = [&](Placement place) { return compose(std::array{Drawing{&picture, {}}, Drawing{&glass, place}}, 64, 36); };
+    const Image seen = through({});
+    CHECK(at(seen, 0, 0) == white && std::equal(seen.pixels.begin() + 2, seen.pixels.end(), picture.pixels.begin() + 2));
+    Placement whole, part;
+    whole.opacity = Rational(128, 255);
+    part.opacity = Rational(1, 2);
+    const Image sheet = plain(64, 36, white);
+    CHECK(at(seen, 1, 0) == at(compose(std::array{Drawing{&picture, {}}, Drawing{&sheet, whole}}, 64, 36), 1, 0));
+    CHECK(at(through(part), 0, 0) == at(compose(std::array{Drawing{&picture, {}}, Drawing{&sheet, part}}, 64, 36), 0, 0));
+    CHECK(!covers({&glass, {}}, 64, 36));
+
     // Enlarged and cropped to its middle, it covers the canvas again.
     Placement zoom;
     zoom.scale = Rational{2};

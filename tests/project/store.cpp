@@ -244,13 +244,31 @@ void refusals() {
     CHECK(format::readManifest(sealed(body)));
     // A newer project is never replaced by its older generation.
     std::string newer = body;
-    newer.replace(newer.find("\"schema\":6"), 10, "\"schema\":7");
+    newer.replace(newer.find("\"schema\":7"), 10, "\"schema\":8");
     CHECK(real->write(path / "project.json", sealed(newer)));
     CHECK(ProjectStore::open(real, path).error() == Error::NewerVersion);
 
+    { // Schema 6 had no text. The same project without one is the same file.
+        std::string sixth = body;
+        sixth.replace(sixth.find("\"schema\":7"), 10, "\"schema\":6");
+        const auto read = format::readManifest(sealed(sixth));
+        CHECK(read && digest(*read->snapshot()) == digest(*run.session.snapshot()) && !format::isCurrent(sixth));
+        Session words = *Session::create({25}, 48000);
+        const AssetId any = *words.addAsset({Rational{-10}, Rational{10}});
+        Clip clip{{}, {}, any, {0, 50}, Rational{0}, Rational{1}, false};
+        clip.text = {"L'\xc3\xa9t\xc3\xa9 \"2026\"\n\\o/", Rational(1, 7), 0x12abff, true};
+        const auto added = words.apply(words.revision(), std::vector<InsertClip>{{words.addTrack(TrackKind::Video), clip}});
+        CHECK(added);
+        const auto again = format::readManifest(format::manifest(words));
+        CHECK(again && equal(*again->snapshot(), *words.snapshot()) && again->snapshot()->tracks[0]->clips[0].text == clip.text);
+        CHECK(digest(*again->snapshot()) == digest(*words.snapshot()));
+        const auto line = format::readRecord(format::record({words.revision(), words.nextId(), added->clips}));
+        CHECK(line && line->changes.size() == 1 && line->changes[0].after == added->clips[0].after);
+    }
+
     { // Schema 5 had tracks without mute and solo.
         std::string fifth = body;
-        fifth.replace(fifth.find("\"schema\":6"), 10, "\"schema\":5");
+        fifth.replace(fifth.find("\"schema\":7"), 10, "\"schema\":5");
         const std::string field = ",\"muted\":false,\"solo\":false";
         CHECK(fifth.find(field) != std::string::npos);
         for (auto at = fifth.find(field); at != std::string::npos; at = fifth.find(field)) fifth.erase(at, field.size());
@@ -266,7 +284,7 @@ void refusals() {
 
     { // Schema 4 had levels without a crossfade.
         std::string fourth = body;
-        fourth.replace(fourth.find("\"schema\":6"), 10, "\"schema\":4");
+        fourth.replace(fourth.find("\"schema\":7"), 10, "\"schema\":4");
         const std::string field = ",\"crossfade\":0";
         CHECK(fourth.find(field) != std::string::npos);
         for (auto at = fourth.find(field); at != std::string::npos; at = fourth.find(field)) fourth.erase(at, field.size());
@@ -286,12 +304,12 @@ void refusals() {
     CHECK(older.find("levels") == std::string::npos);
     { // Schema 3 had no levels.
         std::string third = older;
-        third.replace(third.find("\"schema\":6"), 10, "\"schema\":3");
+        third.replace(third.find("\"schema\":7"), 10, "\"schema\":3");
         const auto read = format::readManifest(sealed(third));
         CHECK(read && digest(*read->snapshot()) == digest(*plain.snapshot()) && !format::isCurrent(third));
     }
     CHECK(older.find("placement") == std::string::npos);
-    older.replace(older.find("\"schema\":6"), 10, "\"schema\":2");
+    older.replace(older.find("\"schema\":7"), 10, "\"schema\":2");
     const std::string canvas = ",\n\"canvas\":[1920,1080]";
     CHECK(older.find(canvas) != std::string::npos);
     older.erase(older.find(canvas), canvas.size());
@@ -308,7 +326,7 @@ void refusals() {
         const auto change = opened.session.apply(opened.session.revision(),
                                                  PlaceClip{plain.snapshot()->tracks[0]->clips[0].id, half});
         CHECK(change && opened.store.record(opened.session, *change));
-        CHECK(real->read(old / "project.json", 1u << 20)->starts_with("{\"schema\":6,"));
+        CHECK(real->read(old / "project.json", 1u << 20)->starts_with("{\"schema\":7,"));
         const auto next = opened.session.undo(opened.session.revision());
         const std::string kept = *real->read(old / "project.json", 1u << 20);
         CHECK(next && opened.store.record(opened.session, *next)); // the journal again

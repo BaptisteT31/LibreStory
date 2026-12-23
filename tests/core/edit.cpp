@@ -106,6 +106,32 @@ void closesGaps() {
     rejected(f, RemoveClip{b, true}, Error::LockedTrack);
 }
 
+void textBelongsToOneClip() {
+    Fixture f;
+    const auto insert = [&](TrackId track, Text text) {
+        Clip clip{{}, {}, f.asset, {0, 20}, Rational{0}, Rational{1}, false};
+        clip.text = std::move(text);
+        return f.apply(std::vector<InsertClip>{{track, clip}});
+    };
+    CHECK(!insert(f.audio, {"words"}));
+    CHECK(!insert(f.video, {"", Rational(1, 2)})); // a size without words
+    CHECK(!insert(f.video, {"words", Rational{0}}) && !insert(f.video, {"words", Rational(11, 10)}));
+    CHECK(!insert(f.video, {"words", Rational{1}, 0x1000000}) && !insert(f.video, {std::string(10'001, 'a')}));
+    const auto added = insert(f.video, {"words"});
+    CHECK(added);
+    const ClipId id = added->clips[0].after->id;
+    const auto before = f.session.snapshot();
+    const Text other{"more\nwords", Rational(1, 5), 0xff8000, true};
+    CHECK(f.apply(WriteText{id, other}) && f.clips(0)[0].text == other && digest(*f.session.snapshot()) != digest(*before));
+    CHECK(f.apply(SplitClip{id, 5}) && f.clips(0)[1].text == other);
+    CHECK(f.apply(WriteText{id, {"left"}}) && f.clips(0)[1].text == other);
+    CHECK(f.apply(WriteText{id, {}}).error() == Error::InvalidArgument);
+    for (int i = 0; i < 3; ++i) CHECK(f.session.undo(f.session.revision()));
+    CHECK(equal(*f.session.snapshot(), *before));
+    const ClipId film = f.pair({30, 40}, Rational{0});
+    CHECK(f.apply(WriteText{film, other}).error() == Error::InvalidArgument); // it shows a file
+}
+
 void changesSpeed() {
     Fixture f;
     const ClipId a = f.pair({10, 110}, Rational{2});
@@ -429,6 +455,7 @@ int main() {
     splitMakesIndependentHalves(true);
     closesGaps();
     changesSpeed();
+    textBelongsToOneClip();
     rejectionsChangeNothing();
     rollKeepsBothSidesLinked();
     clipsChangeTracks();

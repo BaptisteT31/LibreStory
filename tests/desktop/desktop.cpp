@@ -618,6 +618,113 @@ int main(int argc, char** argv) {
     CHECK(std::is_sorted(order.begin(), order.end()) && blank == 0 && elapsed.elapsed() >= 3000 && player->interruptions() == 0);
     save("window-played.png");
 
+    // Text above a picture, written in the panel.
+    {
+        Sequence empty;
+        empty.rate = Rational(30000, 1001);
+        empty.width = fixtureWidth;
+        empty.height = fixtureHeight;
+        Session base = *Session::restore(empty, 1, 1);
+        const AssetId film = *base.addAsset({Rational{0}, Rational(90 * 1001, 30000), file("picture.mkv").generic_string(), 0});
+        CHECK(base.apply(base.revision(), std::vector<InsertClip>{{base.addTrack(TrackKind::Video), {{}, {}, film, {0, 60}, Rational{0}, Rational{1}, false}}}));
+        CHECK(place.mkdir(QStringLiteral("titles")));
+        CHECK(ProjectStore::create(files, file("titles"), base));
+        CHECK(editor.openProject(url("titles")));
+        CHECK(goTo(10) == 10);
+        const auto part = [&](const QImage& all) {
+            const QRectF area = preview->mapRectToScene(preview->canvas());
+            return all.copy(QRectF(area.topLeft() * all.devicePixelRatio(), area.size() * all.devicePixelRatio()).toRect());
+        };
+        const auto count = [](const QImage& all, QColor wanted) {
+            int found = 0;
+            for (int y = 0; y < all.height(); ++y)
+                for (int x = 0; x < all.width(); ++x) {
+                    const QColor c = all.pixelColor(x, y);
+                    found += std::abs(c.red() - wanted.red()) + std::abs(c.green() - wanted.green()) + std::abs(c.blue() - wanted.blue()) < 60;
+                }
+            return found;
+        };
+        auto* button = named(window->contentItem(), QStringLiteral("addText"));
+        auto* words = named(window->contentItem(), QStringLiteral("content"));
+        auto* letters = named(window->contentItem(), QStringLiteral("letters"));
+        CHECK(button && words && letters && !words->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, {}, button->mapToScene({button->width() / 2, button->height() / 2}).toPoint());
+        CHECK(editor.sequence()->tracks.size() == 2 && clips(editor, 1)[0].frames == (Range{10, 159}) && words->isVisible() && words->hasActiveFocus());
+        // The keys of the edit are letters here. Typing replaces the first words.
+        for (const char key : {'s', 'i', ' ', 'o'}) QTest::keyClick(window, key);
+        CHECK(words->property("text") == QStringLiteral("si o") && !player->playing());
+        wait([&] { return clips(editor, 1)[0].text.content == "si o"; });
+        CHECK(clips(editor, 0).size() == 1 && timeline->markIn() < 0 && editor.saved());
+        timeline->setText(QStringLiteral("color"), QStringLiteral("#ff00ff"));
+        timeline->setText(QStringLiteral("size"), 30);
+        CHECK(letters->property("value") == 300 && words->property("text") == QStringLiteral("si o"));
+        onScreen();
+        const int thin = count(part(save("window-text.png")), QColor(255, 0, 255));
+        CHECK(thin > 100);
+        timeline->setText(QStringLiteral("size"), 60);
+        onScreen();
+        CHECK(count(part(window->grabWindow()), QColor(255, 0, 255)) > 2 * thin);
+        CHECK(goTo(9) == 9 && count(part(window->grabWindow()), QColor(255, 0, 255)) == 0); // before the text
+        goTo(10);
+        timeline->setText(QStringLiteral("box"), true);
+        CHECK(onScreen() != 10);
+        // Words that are not stored yet belong to their clip, also after another one is selected.
+        words->forceActiveFocus();
+        QTest::keyClick(window, 'x');
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(5, 0));
+        CHECK(!words->isVisible() && clips(editor, 1)[0].text.content.find('x') != std::string::npos && clips(editor, 0)[0].text == Text{});
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(15, 1));
+        CHECK(words->isVisible() && words->property("text").toString().toStdString() == clips(editor, 1)[0].text.content);
+        // The same without a change of focus.
+        words->forceActiveFocus();
+        QTest::keyClick(window, 'y');
+        const QString typed = words->property("text").toString();
+        timeline->addText();
+        CHECK(clips(editor, 2).size() == 1 && clips(editor, 2)[0].text.content != typed.toStdString());
+        CHECK(clips(editor, 1)[0].text.content == typed.toStdString() && words->property("text").toString().toStdString() == clips(editor, 2)[0].text.content);
+        timeline->removeSelected(false);
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(15, 1));
+        CHECK(words->isVisible());
+        // Without words, the last ones come back.
+        words->forceActiveFocus();
+        CHECK(QMetaObject::invokeMethod(words, "clear"));
+        QTest::qWait(400);
+        CHECK(!clips(editor, 1)[0].text.content.empty() && words->property("text") == QString());
+        timeline->forceActiveFocus();
+        CHECK(words->property("text").toString().toStdString() == clips(editor, 1)[0].text.content);
+        // The file and an opened copy have the same text.
+        const auto stored = digest(*editor.sequence());
+        CHECK(editor.openProject(folder) && editor.openProject(url("titles")) && digest(*editor.sequence()) == stored);
+        goTo(10);
+        auto* exporter = window->findChild<Exporter*>();
+        CHECK(exporter && exporter->start(url("text.mkv"), 0, 1, 8, 12));
+        wait([&] { return !exporter->running(); });
+        CHECK(exporter->succeeded());
+        const QImage seen = part(window->grabWindow());
+        CHECK(place.mkdir(QStringLiteral("text-seen")) && editor.createProject(url("text-seen")) && editor.importMedia({url("text.mkv")}));
+        wait([&] { return !editor.importing(); });
+        CHECK(goTo(1) == 9);
+        goTo(2);
+        const QImage written = part(window->grabWindow());
+        CHECK(written.size() == seen.size() && std::abs(count(written, QColor(255, 0, 255)) - count(seen, QColor(255, 0, 255))) * 20 < count(seen, QColor(255, 0, 255)));
+        // A picture that gives way to text does not hide the track below.
+        Session mix = *Session::restore(empty, 1, 1);
+        const AssetId reel = *mix.addAsset({Rational{0}, Rational(90 * 1001, 30000), file("picture.mkv").generic_string(), 0});
+        const TrackId under = mix.addTrack(TrackKind::Video), above = mix.addTrack(TrackKind::Video);
+        Clip title{{}, {}, reel, {20, 40}, Rational{0}, Rational{1}, false};
+        title.levels.crossfade = 10;
+        title.text.content = "a";
+        CHECK(mix.apply(mix.revision(), std::vector<InsertClip>{{under, {{}, {}, reel, {0, 40}, Rational(27 * 1001, 30000), Rational{1}, false}},
+                                                                {above, {{}, {}, reel, {10, 20}, Rational(1001, 30000), Rational{1}, false}},
+                                                                {above, title}}));
+        CHECK(place.mkdir(QStringLiteral("mix")));
+        CHECK(ProjectStore::create(files, file("mix"), mix));
+        CHECK(editor.openProject(url("mix")) && goTo(15) == 6 && goTo(35) == 62);
+        goTo(25); // picture 16 over picture 52, which also has bit 2
+        const QImage mixed = part(window->grabWindow());
+        CHECK(mixed.pixelColor(112 * mixed.width() / fixtureWidth, 48 * mixed.height() / fixtureHeight).lightness() > 100);
+    }
+
     // Two tracks show different times of one file. The numbers tell them apart.
     {
         Sequence empty;

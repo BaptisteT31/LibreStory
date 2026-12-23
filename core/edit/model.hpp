@@ -55,6 +55,15 @@ struct Levels {
     friend bool operator==(const Levels&, const Levels&) = default;
 };
 
+// Words that a clip shows instead of a file, centred on the canvas.
+struct Text {
+    std::string content = {}; // UTF-8. Empty for a clip that shows its file
+    Rational size{Rational(2, 25)}; // of the letters, in canvas heights
+    std::uint32_t color = 0xffffff; // red, green and blue, 8 bits each
+    bool box = false;               // a dark area behind the words
+    friend bool operator==(const Text&, const Text&) = default;
+};
+
 struct Clip {
     ClipId id;
     LinkId link;
@@ -65,6 +74,7 @@ struct Clip {
     bool reversed = false;
     Placement placement = {}; // pictures only
     Levels levels = {};
+    Text text = {}; // pictures only. The asset of such a clip only limits its length
     friend bool operator==(const Clip&, const Clip&) = default;
 };
 

@@ -106,7 +106,7 @@ void Preview::request() {
     if (!plan || (*plan)->spans().front().video.empty()) return publish(number, frame_, {}, {}, {});
     const auto pathOf = [this](const Asset& asset) { return editor_->mediaPath(asset); };
     Job job{number, frame_, Renderer::targets(*sequence, **plan, frame_, size, pathOf), {}, {}, size, reading_.get_token()};
-    if (std::ranges::all_of(job.layers, [](const Renderer::Target& target) { return target.file.empty(); }))
+    if (std::ranges::all_of(job.layers, [](const Renderer::Target& target) { return target.empty(); }))
         return publish(number, frame_, {}, job.layers.empty() ? QString() : job.layers.front().problem, {});
     if (playing_) {
         // Half of the cache, so that pictures stay until they are shown.

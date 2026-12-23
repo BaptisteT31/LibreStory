@@ -30,6 +30,9 @@ class Timeline : public QQuickItem {
     Q_PROPERTY(QVariantMap levels READ levels NOTIFY selectionChanged)
 
     // True if an empty part of a track is selected.
+    // Clip, content, size in percent of the canvas height, color and box of the
+    // selected text. Empty for other clips.
+    Q_PROPERTY(QVariantMap text READ text NOTIFY selectionChanged)
     Q_PROPERTY(bool gapSelected READ gapSelected NOTIFY selectionChanged)
 
 public:
@@ -54,6 +57,7 @@ public:
     bool gapSelected() const { return chosenGap().has_value(); }
     QVariantMap placement() const;
     QVariantMap levels() const;
+    QVariantMap text() const;
     QPointF position(std::int64_t frame, std::size_t track) const;
 
     Q_INVOKABLE void splitAtPlayhead();
@@ -73,6 +77,11 @@ public:
     Q_INVOKABLE void placeAt(double x, double y, double scale);
     // One value of levels(). A fade is cut to the room that the other one leaves.
     Q_INVOKABLE void setLevel(const QString& field, double value);
+    // Adds a text at the playhead and selects it.
+    Q_INVOKABLE void addText();
+    // One value of text(). What was typed belongs to the clip that was selected then.
+    Q_INVOKABLE void setText(const QString& field, const QVariant& value);
+    Q_INVOKABLE void write(qlonglong clip, const QString& content);
     // Also of the linked clips, which keep their sync.
     Q_INVOKABLE void setReversed(bool);
     // Placement, volume and fades, not the speed.

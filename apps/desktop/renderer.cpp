@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "apps/desktop/renderer.hpp"
 
+#include <QFont>
+#include <QImage>
+#include <QPainter>
 #include <algorithm>
 #include <cmath>
 #include <future>
@@ -40,13 +43,14 @@ std::int64_t Renderer::bytes(QSize size) { return std::int64_t{4} * size.width()
 void Renderer::clear() {
     lanes_.clear();
     sizes_.clear();
+    written_.clear();
 }
 
 Renderer::Shared Renderer::draw(const Layers& layers, QSize size) {
     if (layers.pictures.empty()) return nullptr;
     // One picture that fills the canvas needs no copy.
     const auto& [only, placement, share, clip] = layers.pictures.front();
-    if (layers.pictures.size() == 1 && placement == Placement{} && share == Rational{1} && QSize(only->width, only->height) == size) return only;
+    if (layers.pictures.size() == 1 && !only->transparent && placement == Placement{} && share == Rational{1} && QSize(only->width, only->height) == size) return only;
     std::vector<Drawing> drawings;
     for (auto layer = layers.pictures.rbegin(); layer != layers.pictures.rend(); ++layer)
         drawings.push_back({layer->image.get(), layer->placement, layer->share});
@@ -66,13 +70,14 @@ Renderer::Targets Renderer::targets(const Sequence& sequence, const Plan& plan, 
         const Asset& asset = sequence.assets.at(clip.asset);
         Target target{layer->track, mediaPath(asset), {}, asset.stream, {}, placement, {}, clip.id};
         target.side = layer->side;
+        target.text = clip.text;
         if (layer->partner) {
             target.partner = layer->partner;
             target.entering = !layer->leaving;
             const double entered = layer->entered(static_cast<double>(frame) + 0.5);
             target.share = layer->leaving ? 1 - entered : entered;
         }
-        if (target.file.empty())
+        if (target.empty())
             target.problem = asset.file.empty() ? tr("This clip has no media file")
                                                 : tr("The media file is on a network path, which is not supported");
         const auto interval = plan.source(clip, frame);
@@ -116,7 +121,8 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
         return targets[i].entering && i + 1 < targets.size() && targets[i + 1].clip == targets[i].partner && targets[i + 1].partner == targets[i].clip;
     };
     // A crossfade hides what is below if both of its pictures do.
-    const auto hides = [&](std::size_t i, const auto& full) {
+    const auto hides = [&](std::size_t i, const auto& filled) {
+        const auto full = [&](const Target& t) { return t.text.content.empty() && filled(t); };
         if (!targets[i].partner) return full(targets[i]);
         return i > 0 && paired(i - 1) && full(targets[i - 1]) && full(targets[i]);
     };
@@ -127,6 +133,10 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
         std::vector<std::future<std::pair<Shared, QString>>> results;
         for (bool last = false; end < targets.size() && !last; ++end) {
             const Target& target = targets[end];
+            if (!target.text.content.empty()) {
+                results.push_back(std::async(std::launch::deferred, [&] { return std::pair{write(target), QString()}; }));
+                continue;
+            }
             if (target.file.empty()) {
                 results.push_back(std::async(std::launch::deferred, [&] { return std::pair{Shared{}, target.problem}; }));
                 continue;
@@ -160,6 +170,50 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
         next = end;
     }
     return layers;
+}
+
+// The lines break at the same places at every size, because they are laid out on a
+// canvas that is always 1000 high.
+Renderer::Shared Renderer::write(const Target& target) {
+    const auto found = std::ranges::find_if(written_, [&](const Written& w) { return w.text == target.text && w.box == target.box; });
+    if (found != written_.end()) {
+        written_.splice(written_.begin(), written_, found);
+        return found->image;
+    }
+    const Text& text = target.text;
+    QImage page(target.box, QImage::Format_ARGB32_Premultiplied);
+    if (page.isNull()) return nullptr;
+    page.fill(Qt::transparent);
+    {
+        QPainter painter(&page);
+        painter.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
+        const double zoom = page.height() / 1000.;
+        painter.scale(zoom, zoom);
+        QFont font(QStringLiteral("Segoe UI"));
+        font.setPixelSize(std::max(1, static_cast<int>(std::lround(1000. * static_cast<double>(text.size.num()) / static_cast<double>(text.size.den())))));
+        font.setHintingPreference(QFont::PreferNoHinting);
+        font.setStyleStrategy(QFont::NoSubpixelAntialias);
+        painter.setFont(font);
+        const double width = page.width() / zoom, margin = width / 20;
+        const QRectF room(margin, 0, width - 2 * margin, 1000);
+        const int layout = Qt::AlignCenter | Qt::TextWordWrap | Qt::TextDontClip;
+        const QString content = QString::fromStdString(text.content);
+        if (text.box) {
+            const double border = font.pixelSize() / 4.;
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(0, 0, 0, 176));
+            painter.drawRoundedRect(painter.boundingRect(room, layout, content).adjusted(-border, -border / 2, border, border / 2), border / 2, border / 2);
+        }
+        painter.setPen(QColor::fromRgb(text.color));
+        painter.drawText(room, layout, content);
+    }
+    page.convertTo(QImage::Format_ARGB32);
+    Image image{page.width(), page.height(), Pixels(static_cast<std::size_t>(page.width()) * static_cast<std::size_t>(page.height())), true};
+    for (int y = 0; y < page.height(); ++y)
+        std::copy_n(reinterpret_cast<const std::uint32_t*>(page.constScanLine(y)), page.width(), image.pixels.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(page.width()));
+    written_.push_front({text, target.box, std::make_shared<const Image>(std::move(image))});
+    if (written_.size() > 4) written_.pop_back();
+    return written_.front().image;
 }
 
 std::size_t Renderer::sourcesPerLane() const { return lanes_.size() > 1 ? openSources / 2 : openSources; }

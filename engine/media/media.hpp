@@ -108,6 +108,8 @@ struct Image {
     int width = 0;
     int height = 0;
     Pixels pixels;
+    // The top byte of each pixel is its opacity. The colors are not multiplied by it.
+    bool transparent = false;
 };
 
 // Fits a picture into a box without enlarging it. The stream gives rotation and

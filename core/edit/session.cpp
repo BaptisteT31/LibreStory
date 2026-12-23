@@ -266,6 +266,16 @@ struct Builder {
         }
     }
 
+    void operator()(const WriteText& command) {
+        for (const auto& member : group(sequence, command.clip)) {
+            if (member.clip->id != command.clip) continue;
+            Clip clip = *member.clip;
+            if (clip.text.content.empty() || command.text.content.empty()) throw Rejected{Error::InvalidArgument};
+            clip.text = command.text;
+            change(member, clip);
+        }
+    }
+
     const Track& track(TrackId id) const {
         for (const auto& track : sequence.tracks)
             if (track->id == id) return *track;
@@ -287,6 +297,9 @@ void validate(const Placement& place) {
 void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
     if (kind == TrackKind::Audio && clip.placement != Placement{}) throw Rejected{Error::InvalidArgument};
     validate(clip.placement);
+    if (clip.text.content.empty() ? clip.text != Text{} : kind != TrackKind::Video) throw Rejected{Error::InvalidArgument};
+    if (clip.text.content.size() > 10'000 || clip.text.color > 0xffffff || clip.text.size <= Rational{0} || clip.text.size > Rational{1})
+        throw Rejected{Error::InvalidArgument};
     const Levels& levels = clip.levels;
     if (kind == TrackKind::Video && levels.volume != Rational{1}) throw Rejected{Error::InvalidArgument};
     if (levels.volume < Rational{0} || levels.volume > Rational{10}) throw Rejected{Error::InvalidArgument};
@@ -482,6 +495,11 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(clip.levels.fadeIn);
             hash.add(clip.levels.fadeOut);
             hash.add(clip.levels.crossfade);
+            hash.add(std::uint64_t{clip.text.content.size()});
+            for (const char c : clip.text.content) hash.add(std::uint64_t{static_cast<unsigned char>(c)});
+            hash.add(clip.text.size);
+            hash.add(std::uint64_t{clip.text.color});
+            hash.add(std::uint64_t{clip.text.box});
         }
     }
     return hash.value();
