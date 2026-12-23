@@ -74,6 +74,7 @@ private:
     std::uint64_t generation_ = 0;
     std::uint64_t id_ = 0;
     std::uint64_t size_ = 0;
+    int width_ = 0, height_ = 0; // for display
 };
 
 // Like AudioReader.

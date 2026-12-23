@@ -74,7 +74,8 @@ public:
             const bool hardware = in.flag();
             in.finish();
             auto reader = take(VideoReader::open(file, stream, stop, limits, {.hardware = hardware}));
-            out.put(++last_).put(static_cast<std::uint64_t>(reader.size()));
+            const auto [width, height] = displaySize(reader.info());
+            out.put(++last_).put(static_cast<std::uint64_t>(reader.size())).put(static_cast<std::int32_t>(width)).put(static_cast<std::int32_t>(height));
             videos_.emplace(last_, std::move(reader));
             break;
         }

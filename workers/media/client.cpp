@@ -135,7 +135,8 @@ Result<RemoteVideo> RemoteVideo::open(MediaProcess& process, const std::filesyst
 
 RemoteVideo::RemoteVideo(RemoteVideo&& other) noexcept
     : process_(std::exchange(other.process_, nullptr)), file_(std::move(other.file_)), stream_(other.stream_),
-      limits_(other.limits_), hardware_(other.hardware_), generation_(other.generation_), id_(other.id_), size_(other.size_) {}
+      limits_(other.limits_), hardware_(other.hardware_), generation_(other.generation_), id_(other.id_), size_(other.size_),
+      width_(other.width_), height_(other.height_) {}
 
 RemoteVideo::~RemoteVideo() {
     if (process_ && process_->service_ && generation_ == process_->generation_)
@@ -157,7 +158,10 @@ std::optional<Error> RemoteVideo::connect(std::stop_token stop) {
         Reader in(*answer);
         id_ = in.get<std::uint64_t>();
         size_ = in.get<std::uint64_t>();
+        width_ = in.get<std::int32_t>();
+        height_ = in.get<std::int32_t>();
         in.finish();
+        if (width_ <= 0 || height_ <= 0) throw Malformed();
     } catch (const Malformed&) {
         return process_->stopped(file_);
     }
@@ -201,6 +205,8 @@ Result<Image> RemoteVideo::read(std::size_t index, int width, int height, std::s
         in.finish();
         const auto* first = static_cast<const std::uint32_t*>(shared);
         image.pixels.assign(first, first + pixels);
+        image.fullWidth = width_;
+        image.fullHeight = height_;
         return image;
     } catch (const Malformed&) {
         return process_->stopped(file_);

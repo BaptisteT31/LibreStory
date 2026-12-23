@@ -44,6 +44,9 @@ struct StreamInfo {
     int channels = 0;
 };
 
+// Of a whole picture, upright and with square pixels.
+std::pair<int, int> displaySize(const StreamInfo&);
+
 struct MediaInfo {
     std::string container;
     std::vector<StreamInfo> streams;
@@ -110,6 +113,9 @@ struct Image {
     Pixels pixels;
     // The top byte of each pixel is its opacity. The colors are not multiplied by it.
     bool transparent = false;
+    // The display size of the source, which can be larger. Zero if it was not asked for.
+    int fullWidth = 0;
+    int fullHeight = 0;
 };
 
 // Fits a picture into a box without enlarging it. The stream gives rotation and
