@@ -15,7 +15,12 @@ struct InsertClip {
     TrackId track;
     Clip clip; // the session assigns the id. A new link is taken from newLink().
 };
-struct RemoveClip { ClipId clip; };
+struct RemoveClip {
+    ClipId clip;
+    // Closes the gap: what follows on the same tracks moves back together with its
+    // linked clips, by the length of the clip or as far as there is room.
+    bool close = false;
+};
 struct MoveClip {
     ClipId clip;
     std::int64_t delta = 0;

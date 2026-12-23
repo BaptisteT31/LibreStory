@@ -192,6 +192,13 @@ ApplicationWindow {
                 onClicked: timeline.splitAtPlayhead()
             }
             Tool {
+                text: qsTr("Ripple delete")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Delete the selected clip and close the gap (Shift+Delete)")
+                enabled: timeline.levels.fadeIn !== undefined && !window.editor.readOnly
+                onClicked: timeline.removeSelected(true)
+            }
+            Tool {
                 text: qsTr("Add track")
                 ToolTip.visible: hovered
                 ToolTip.text: qsTr("Add a video track above the others")
@@ -494,7 +501,7 @@ ApplicationWindow {
                 Accessible.name: qsTr("Timeline")
                 Keys.onPressed: event => {
                     if (event.key === Qt.Key_S && event.modifiers === Qt.NoModifier) splitAtPlayhead();
-                    else if (event.key === Qt.Key_Delete) removeSelected();
+                    else if (event.key === Qt.Key_Delete) removeSelected(event.modifiers & Qt.ShiftModifier);
                     else if (event.key === Qt.Key_I && event.modifiers === Qt.NoModifier) setMarkIn();
                     else if (event.key === Qt.Key_O && event.modifiers === Qt.NoModifier) setMarkOut();
                     else if (event.key === Qt.Key_Escape) clearMarks();

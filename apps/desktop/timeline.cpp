@@ -322,8 +322,8 @@ void Timeline::clearMarks() {
     update();
 }
 
-void Timeline::removeSelected() {
-    if (editor_ && selected_) editor_->apply(RemoveClip{selected_});
+void Timeline::removeSelected(bool close) {
+    if (editor_ && selected_) editor_->apply(RemoveClip{selected_, close});
 }
 
 void Timeline::mousePressEvent(QMouseEvent* event) {

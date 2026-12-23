@@ -84,6 +84,25 @@ class Model:
         gone = [c["id"] for c in self.group(wanted)]
         self.clips = [c for c in self.clips if c["id"] not in gone]
 
+    def close(self, wanted):
+        gone = self.group(wanted)
+        named = next(c for c in gone if c["id"] == wanted)
+        self.remove(wanted)
+        first = [c for c in self.clips for g in gone if c["track"] == g["track"] and c["start"] >= g["end"]]
+        links = {c["link"] for c in first if c["link"]}
+        moved = [c for c in self.clips if c in first or c["link"] in links]
+        for _ in range(named["end"] - named["start"]):  # one frame at a time, until something is in the way
+            for clip in moved:
+                clip["start"] -= 1
+                clip["end"] -= 1
+            try:
+                self.verify()
+            except Rejected:
+                for clip in moved:
+                    clip["start"] += 1
+                    clip["end"] += 1
+                return
+
     def move(self, wanted, delta):
         for clip in self.group(wanted):
             clip["start"] += delta
@@ -171,7 +190,7 @@ def scenario(seed):
     for step in range(120):
         ids = [c["id"] for c in model.clips]
         verb = rng.choice(["insert"] * 3 + ["move", "split", "split", "trim_head", "trim_tail", "roll", "roll", "slip",
-                                            "remove", "undo", "undo", "redo"])
+                                            "remove", "close", "undo", "undo", "redo"])
         if verb == "insert" or not ids:
             verb = "insert"
             link = model.new()
@@ -191,7 +210,7 @@ def scenario(seed):
         else:
             target = rng.choice(ids)
             clip = next(c for c in model.clips if c["id"] == target)
-            args = {"remove": (), "slip": (F(rng.randrange(-9, 10), 7),),
+            args = {"remove": (), "close": (), "slip": (F(rng.randrange(-9, 10), 7),),
                     "split": (rng.randrange(clip["start"], clip["end"] + 1),)}.get(verb, (rng.randrange(-12, 13),))
             args = (target, *args)
             name = {"trim_head": "head", "trim_tail": "tail"}.get(verb, verb)

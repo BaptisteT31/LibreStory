@@ -2,6 +2,7 @@
 #include "core/edit/session.hpp"
 
 #include <algorithm>
+#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -72,7 +73,44 @@ struct Builder {
     }
 
     void operator()(const RemoveClip& command) {
-        for (const auto& member : group(sequence, command.clip)) change(member, std::nullopt);
+        const auto members = group(sequence, command.clip);
+        for (const auto& member : members) change(member, std::nullopt);
+        if (command.close) closeGap(members, command.clip);
+    }
+
+    void closeGap(const std::vector<Member>& removed, ClipId named) {
+        const auto gone = [&](const Clip& clip) {
+            return std::any_of(removed.begin(), removed.end(), [&](const Member& m) { return m.clip->id == clip.id; });
+        };
+        std::set<std::uint64_t> moved, links;
+        for (const auto& member : removed)
+            for (const auto& clip : track(member.track).clips)
+                if (clip.frames.start >= member.clip->frames.end && !gone(clip)) {
+                    moved.insert(clip.id.value);
+                    if (clip.link) links.insert(clip.link.value);
+                }
+        const auto moves = [&](const Clip& clip) { return !gone(clip) && (moved.contains(clip.id.value) || (clip.link && links.contains(clip.link.value))); };
+        std::int64_t room = 0;
+        for (const auto& member : removed)
+            if (member.clip->id == named) room = member.clip->frames.end - member.clip->frames.start;
+        // A clip that stays stops the ones after it, and so does the start.
+        for (const auto& shared : sequence.tracks) {
+            std::optional<std::int64_t> end = 0; // of the clip before, if that one stays
+            for (const auto& clip : shared->clips) {
+                if (gone(clip)) continue;
+                const bool moving = moves(clip);
+                if (moving && end) room = std::min(room, clip.frames.start - *end);
+                end = moving ? std::nullopt : std::optional{clip.frames.end};
+            }
+        }
+        if (room == 0) return;
+        for (const auto& shared : sequence.tracks)
+            for (const auto& clip : shared->clips)
+                if (moves(clip)) {
+                    Clip back = clip;
+                    back.frames = {clip.frames.start - room, clip.frames.end - room};
+                    change({shared->id, &clip}, back);
+                }
     }
 
     void operator()(const MoveClip& command) {
@@ -211,10 +249,12 @@ std::vector<Range> dirtyRanges(const std::vector<ClipChange>& changes, const Seq
     // The end of a clip can show in a crossfade to the one after it.
     const auto after = [&](const Sequence& sequence, TrackId id, const Clip& changedClip) {
         for (const auto& track : sequence.tracks)
-            if (track->id == id)
-                for (const auto& clip : track->clips)
-                    if (clip.frames.start == changedClip.frames.end && clip.levels.crossfade)
-                        ranges.push_back({clip.frames.start, clip.frames.start + clip.levels.crossfade});
+            if (track->id == id) {
+                const auto clip = std::partition_point(track->clips.begin(), track->clips.end(),
+                                                       [&](const Clip& c) { return c.frames.start < changedClip.frames.end; });
+                if (clip != track->clips.end() && clip->frames.start == changedClip.frames.end && clip->levels.crossfade)
+                    ranges.push_back({clip->frames.start, clip->frames.start + clip->levels.crossfade});
+            }
     };
     for (const auto& change : changes) {
         if (change.before) {
@@ -253,12 +293,18 @@ Sequence changed(const Sequence& base, const std::vector<ClipChange>& changes) {
             continue;
         if (shared->locked) throw Rejected{Error::LockedTrack};
         auto track = std::make_shared<Track>(*shared);
+        // Closing a gap can change every clip, so each one is looked up by its id.
+        std::map<std::uint64_t, const Clip*> old;
         for (const auto& change : changes) {
             if (change.track != id) continue;
             ++placed;
-            if (change.before && !std::erase(track->clips, *change.before))
-                throw Rejected{Error::UnknownClip};
+            if (change.before && !old.emplace(change.before->id.value, &*change.before).second) throw Rejected{Error::UnknownClip};
         }
+        const auto erased = std::erase_if(track->clips, [&](const Clip& clip) {
+            const auto found = old.find(clip.id.value);
+            return found != old.end() && *found->second == clip;
+        });
+        if (erased != old.size()) throw Rejected{Error::UnknownClip};
         for (const auto& change : changes) {
             if (change.track != id || !change.after) continue;
             validate(base, track->kind, *change.after);
