@@ -1,6 +1,6 @@
 # Contributing to LibreStory
 
-LibreStory is at the foundation stage. The most useful contributions today are test cases, measurements on other hardware and reviews of the core.
+LibreStory is in early development. The most useful contributions today are tests with real recordings, measurements on other hardware and reviews of the core.
 
 ## Build and test on Windows
 
