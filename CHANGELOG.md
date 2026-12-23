@@ -29,6 +29,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - A sound level meter. Sound that would exceed full scale is lowered smoothly instead of being cut off.
 - Volume for each sound, and fades for sounds and pictures.
 - Balance between the left and the right side for each sound.
+- One button gives every text on a track the look and the place of the selected one.
 - Buttons that fit a picture into the canvas or fill the canvas with it.
 - Choice of the sound device for playback. If it is disconnected, the default device goes on.
 - Fix colors that lay half a pixel beside the light, in the preview and in exported files.

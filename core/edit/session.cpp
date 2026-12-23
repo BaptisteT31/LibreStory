@@ -335,6 +335,25 @@ struct Builder {
         }
     }
 
+    void operator()(const StyleTexts& command) {
+        for (const auto& track : sequence.tracks) {
+            const auto like = std::find_if(track->clips.begin(), track->clips.end(), [&](const Clip& c) { return c.id == command.like; });
+            if (like == track->clips.end()) continue;
+            if (like->text.content.empty()) throw Rejected{Error::InvalidArgument};
+            for (const auto& other : track->clips) {
+                if (other.text.content.empty()) continue;
+                Clip clip = other;
+                clip.text = like->text;
+                clip.text.content = other.text.content;
+                clip.placement = like->placement;
+                if (clip != other) change({track->id, &other}, clip);
+            }
+            if (changes.empty()) throw Rejected{Error::InvalidArgument}; // they already look the same
+            return;
+        }
+        throw Rejected{Error::UnknownClip};
+    }
+
     void operator()(const CoverClip& command) {
         for (const auto& member : group(sequence, command.clip)) {
             if (member.clip->id != command.clip) continue;

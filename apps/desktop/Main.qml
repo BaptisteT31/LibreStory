@@ -617,6 +617,16 @@ ApplicationWindow {
                 nextCheckState: () => checkState
                 onClicked: timeline.setText("box", !timeline.text.box)
             }
+            Tool {
+                objectName: "styleTrack"
+                visible: placing.text
+                Layout.columnSpan: 2
+                Layout.leftMargin: 8
+                text: qsTr("Same look for the track")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Give every text on this track the size, color, background and place of this one")
+                onClicked: timeline.styleTrack()
+            }
             Repeater {
                 model: [
                     { field: "volume", label: qsTr("Volume (%)"), from: 0, to: 1000 },

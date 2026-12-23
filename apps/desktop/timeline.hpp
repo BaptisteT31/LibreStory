@@ -99,6 +99,8 @@ public:
     Q_INVOKABLE void addText();
     // One value of text(). What was typed belongs to the clip that was selected then.
     Q_INVOKABLE void setText(const QString& field, const QVariant& value);
+    // Gives the other texts on the track the look and the place of the selected one.
+    Q_INVOKABLE void styleTrack();
     // The same for a blurred rectangle.
     Q_INVOKABLE void addCover();
     Q_INVOKABLE void setCover(const QString& field, double percent);

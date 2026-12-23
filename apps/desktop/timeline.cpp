@@ -506,6 +506,20 @@ void Timeline::setText(const QString& field, const QVariant& value) {
     if (text == current->clip.text || !editor_->apply(WriteText{selected_, text})) Q_EMIT selectionChanged(); // shows what is stored
 }
 
+void Timeline::styleTrack() {
+    const auto current = chosen();
+    if (!current || current->clip.text.content.empty()) return;
+    const auto before = editor_->sequence();
+    const auto same = [&](const Clip& clip) {
+        Text text = current->clip.text;
+        text.content = clip.text.content;
+        return clip.text.content.empty() || (clip.text == text && clip.placement == current->clip.placement);
+    };
+    const auto changed = std::ranges::count_if(before->tracks[current->track]->clips, [&](const Clip& clip) { return !same(clip); });
+    if (changed == 0) editor_->tell(tr("The other texts on this track already look like this one"));
+    else if (editor_->apply(StyleTexts{selected_})) editor_->tell(tr("%n text(s) now look like this one", nullptr, static_cast<int>(changed)));
+}
+
 void Timeline::write(qlonglong id, const QString& content) {
     const auto sequence = editor_ ? editor_->sequence() : nullptr;
     if (!sequence || content.isEmpty()) return;
