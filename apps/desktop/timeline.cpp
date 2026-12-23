@@ -42,6 +42,7 @@ void Timeline::setEditor(Editor* editor) {
 }
 
 void Timeline::refresh() {
+    forgetSilences(); // the edit can have moved them
     if (editor_ && project_ != editor_->project()) {
         project_ = editor_->project();
         markIn_ = markOut_ = -1;
@@ -393,6 +394,56 @@ QVariantMap Timeline::text() const {
             {QStringLiteral("box"), text.box}};
 }
 
+QVariantMap Timeline::findSilences(double level, double shortest, double margin) {
+    forgetSilences();
+    const auto problem = [](const QString& text) { return QVariantMap{{QStringLiteral("problem"), text}}; };
+    const auto sequence = editor_ ? editor_->sequence() : nullptr;
+    const Clip* sound = nullptr;
+    if (sequence && selected_)
+        for (const auto& track : sequence->tracks)
+            if (track->kind == TrackKind::Audio)
+                for (const Clip& clip : track->clips)
+                    if (clip.id == selected_ || (!sound && follows(clip))) sound = &clip;
+    if (!sound) return problem(tr("Select a sound, or a picture that has one"));
+    const auto shape = shapes_.find(sound->asset);
+    if (shape == shapes_.end() || !shape->second || !shape->second->whole()) return problem(tr("The sound is still being read"));
+    const double limit = std::sqrt(std::pow(10, level / 20)); // as loudness() counts
+    const auto frames = [&](double seconds) { return static_cast<std::int64_t>(std::ceil(seconds * framesPerSecond() - 1e-6)); };
+    const std::int64_t least = std::max<std::int64_t>(1, frames(shortest)), kept = std::max<std::int64_t>(0, frames(margin));
+    const Range all = sound->frames;
+    std::int64_t total = 0;
+    for (std::int64_t from = all.start; from < all.end; ++from) {
+        std::int64_t end = from;
+        while (end < all.end && loudness(*sequence, *sound, static_cast<double>(end), static_cast<double>(end + 1)) < limit) ++end;
+        if (end - from >= least) {
+            // At the ends of the clip there is no speech to keep a distance from.
+            const Range part{from == all.start ? from : from + kept, end == all.end ? end : end - kept};
+            if (part.start < part.end) {
+                silences_.push_back(part);
+                total += part.end - part.start;
+            }
+        }
+        from = end;
+    }
+    if (total == all.end - all.start) {
+        silences_.clear();
+        return problem(tr("The whole clip is below this level"));
+    }
+    silent_ = sound->id;
+    silentLink_ = sound->link;
+    update();
+    return {{QStringLiteral("count"), static_cast<int>(silences_.size())}, {QStringLiteral("seconds"), static_cast<double>(total) / framesPerSecond()}};
+}
+
+void Timeline::cutSilences() {
+    if (editor_ && !silences_.empty()) editor_->apply(CutParts{silent_, std::exchange(silences_, {})});
+}
+
+void Timeline::forgetSilences() {
+    silences_.clear();
+    update();
+}
+
 void Timeline::addText() {
     if (!editor_) return;
     if (const auto added = editor_->addText(playhead_, tr("Text"))) {
@@ -674,6 +725,12 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
                     if (height > 0) boxes.push_back({{x, top + row / 2 - height, 2, 2 * height}, heard ? QColor(0x4f, 0xb3, 0xa6) : QColor(0x6a, 0x72, 0x7c)});
                 }
             }
+            if (clip->id == silent_ || (silentLink_ && clip->link == silentLink_))
+                for (const Range& part : silences_) {
+                    const qreal from = std::max(left, (static_cast<qreal>(part.start) - origin_) * zoom_);
+                    const qreal to = std::min(right, (static_cast<qreal>(part.end) - origin_) * zoom_);
+                    if (to > from) boxes.push_back({{from, top + 3, std::max(1., to - from), row - 6}, QColor(0x8a, 0x3b, 0x3b)});
+                }
             // A lighter start shows a crossfade, as far as it is possible.
             if (clip->levels.crossfade && !drag_) {
                 const auto end = clip->frames.start + shownCrossfade(order[line], *clip);

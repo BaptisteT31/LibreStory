@@ -85,6 +85,13 @@ public:
     Q_INVOKABLE void placeAt(double x, double y, double scale);
     // One value of levels(). A fade is cut to the room that the other one leaves.
     Q_INVOKABLE void setLevel(const QString& field, double value);
+    // Shows the parts of the selected sound, or of the one linked to the selected
+    // picture, that stay below a level in dB for some seconds. The margin before and
+    // after them stays. Returns `count` and `seconds`, or `problem`.
+    Q_INVOKABLE QVariantMap findSilences(double level, double shortest, double margin);
+    // Cuts the parts that are shown, as one edit.
+    Q_INVOKABLE void cutSilences();
+    Q_INVOKABLE void forgetSilences();
     // Adds a text at the playhead and selects it.
     Q_INVOKABLE void addText();
     // One value of text(). What was typed belongs to the clip that was selected then.
@@ -161,6 +168,9 @@ private:
     qreal zoom_ = 1;   // pixels per frame
     std::int64_t playhead_ = 0;
     std::int64_t markIn_ = -1, markOut_ = -1;
+    ClipId silent_; // the clip that has the silences
+    LinkId silentLink_;
+    std::vector<Range> silences_;
     std::uint64_t project_ = 0; // that the marks belong to
     ClipId selected_;
     LinkId selectedLink_;

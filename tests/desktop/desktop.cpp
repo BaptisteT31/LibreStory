@@ -360,7 +360,7 @@ int main(int argc, char** argv) {
     const auto goTo = [&](std::int64_t frame) {
         timeline->goTo(frame);
         const int shownNumber = onScreen();
-        if (shownNumber != frame) std::fprintf(stderr, "frame %lld shows %d, %s\n", static_cast<long long>(frame), shownNumber, qPrintable(preview->message()));
+        if (shownNumber != frame && !preview->message().isEmpty()) std::fprintf(stderr, "frame %lld shows %d, %s\n", static_cast<long long>(frame), shownNumber, qPrintable(preview->message()));
         return shownNumber;
     };
     const QDir place(fifth.path());
@@ -1298,6 +1298,53 @@ int main(int argc, char** argv) {
         CHECK(is(998, 0) && is(999, 1) && is(1000, 0) && is(1198, 0) && is(1199, .2) && is(1200, 0) && is(-1, 0));
         CHECK(shape->peak(5, 11) == 1 && shape->peak(-1e12, 1) == 0 && shape->peak(12, 1e12) == 0);
         CHECK(missing->peak(0, 100) == 0);
+
+        // Silences of the same sound, with a text that is linked to it.
+        {
+            Session talking = *Session::create({25}, 48000);
+            const AssetId any = *talking.addAsset({Rational{-100}, Rational{100}});
+            const AssetId voice = *talking.addAsset({Rational{0}, Rational{12}, file("steps.wav").generic_string(), 0});
+            const LinkId link = talking.newLink();
+            Clip words{{}, link, any, {0, 300}, Rational{0}, Rational{1}, false};
+            words.text.content = "a";
+            CHECK(talking.apply(talking.revision(), std::vector<InsertClip>{{talking.addTrack(TrackKind::Video), words},
+                                                                            {talking.addTrack(TrackKind::Audio), {{}, link, voice, {0, 300}, Rational{0}, Rational{1}, false}}}));
+            CHECK(place.mkdir(QStringLiteral("talking")) && ProjectStore::create(files, file("talking"), talking));
+            CHECK(editor.openProject(url("talking")));
+            const QSize small = window->size();
+            window->resize(1100, 680);
+            QTest::qWait(100);
+            auto* dialog = window->findChild<QObject*>(QStringLiteral("silenceOptions"));
+            auto* cut = window->findChild<QQuickItem*>(QStringLiteral("cutSilences"));
+            CHECK(dialog && cut && timeline->findSilences(-35, .5, .1).contains(QStringLiteral("problem")));
+            timeline->goTo(280);
+            QTest::mouseClick(window, Qt::LeftButton, {}, at(20, 0)); // the picture, not the sound itself
+            CHECK(QMetaObject::invokeMethod(dialog, "open"));
+            wait([&] { return cut->isEnabled(); }); // once the sound is read
+            const auto found = [&] { return dialog->property("found").value<QJSValue>().toVariant().toMap(); };
+            CHECK(found()[QStringLiteral("count")] == 3 && std::abs(found()[QStringLiteral("seconds")].toDouble() - 233 / 25.) < 1e-9);
+            const QImage red = save("window-silences.png");
+            const auto isRed = [&](int frame, std::size_t track) { return red.pixelColor((at(frame, track) - QPoint(0, 8)) * red.devicePixelRatio()) == QColor(0x8a, 0x3b, 0x3b); };
+            for (const std::size_t track : {0u, 1u})
+                CHECK(isRed(2, track) && isRed(45, track) && !isRed(49, track) && !isRed(101, track) && isRed(105, track) && !isRed(249, track) && isRed(255, track) && !isRed(298, track));
+            CHECK(QMetaObject::invokeMethod(cut, "clicked"));
+            wait([&] { return !dialog->property("visible").toBool(); });
+            for (const std::size_t track : {0u, 1u}) {
+                const auto& left = clips(editor, track);
+                CHECK(left.size() == 3 && left[0].frames == (Range{0, 56}) && left[1].frames == (Range{56, 63}) && left[2].frames == (Range{63, 67}));
+                CHECK(left[0].sourceIn == Rational(47, 25) && left[1].sourceIn == Rational(246, 25) && left[2].sourceIn == Rational(296, 25));
+            }
+            CHECK(editor.undo() && !editor.canUndo() && clips(editor, 1).size() == 1);
+            QTest::mouseClick(window, Qt::LeftButton, {}, at(20, 0));
+            // A higher limit reaches the end of the clip, where no margin is needed.
+            CHECK(timeline->findSilences(-20, .5, .1)[QStringLiteral("seconds")].toDouble() == 237 / 25.);
+            CHECK(timeline->findSilences(-35, 4, .1)[QStringLiteral("count")] == 1 && timeline->findSilences(-35, 7, 0)[QStringLiteral("count")] == 0);
+            // The volume of the clip counts.
+            const ClipId talker = clips(editor, 1)[0].id;
+            CHECK(editor.apply(PlaceClip{talker, {}, Levels{Rational(1, 100), 0, 0}}) && timeline->findSilences(-35, .5, .1).contains(QStringLiteral("problem")));
+            window->resize(small);
+            QTest::qWait(100);
+        }
 
         Session spoken = *Session::create({25}, 48000);
         const AssetId talk = *spoken.addAsset({Rational{0}, Rational{12}, file("steps.wav").generic_string(), 0});
