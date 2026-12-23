@@ -4,7 +4,8 @@ set(CMAKE_AUTOMOC ON)
 
 # A library, so that tests drive the same objects as the application.
 add_library(librestory_desktop STATIC editor.cpp editor.hpp exporter.cpp exporter.hpp player.cpp player.hpp
-    preview.cpp preview.hpp renderer.cpp renderer.hpp timeline.cpp timeline.hpp)
+    preview.cpp preview.hpp renderer.cpp renderer.hpp timeline.cpp timeline.hpp
+    waveforms.cpp waveforms.hpp)
 target_link_libraries(librestory_desktop PUBLIC librestory_platform librestory_media_client Qt6::Quick)
 target_compile_definitions(librestory_desktop PUBLIC QT_NO_KEYWORDS)
 

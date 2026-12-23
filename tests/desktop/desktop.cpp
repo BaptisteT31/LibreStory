@@ -986,6 +986,60 @@ int main(int argc, char** argv) {
         CHECK(place.mkdir(QStringLiteral("nothing")) && editor.createProject(url("nothing")) && !exporter->start(url("out.mkv")));
     }
 
+    // The sound is drawn in its clips. Twelve seconds: silence, loud from 2 to 4 on
+    // the right only, one loud sample just before 10 and a quiet one at the end.
+    {
+        AudioFixture steps;
+        steps.samples.resize(2 * 12 * 48000);
+        for (std::size_t i = 2 * 48000; i < 4 * 48000; ++i) steps.samples[2 * i + 1] = i % 100 < 50 ? .25f : -.25f;
+        steps.samples[2 * 479999] = -1;
+        steps.samples.back() = .04f;
+        write(file("steps.wav"), steps);
+        Waveforms waveforms;
+        const auto shape = waveforms.of({file("steps.wav"), 0});
+        const auto missing = waveforms.of({file("missing.wav"), 0});
+        CHECK(waveforms.of({file("steps.wav"), 0}) == shape && !waveforms.settled());
+        wait([&] { return waveforms.settled(); });
+        const auto is = [&](int hundredth, double level) {
+            return std::abs(shape->peak((hundredth + .25) / 100, (hundredth + .75) / 100) - level) < .005;
+        };
+        CHECK(is(0, 0) && is(199, 0) && is(200, .5) && is(399, .5) && is(400, 0));
+        CHECK(is(998, 0) && is(999, 1) && is(1000, 0) && is(1198, 0) && is(1199, .2) && is(1200, 0) && is(-1, 0));
+        CHECK(shape->peak(5, 11) == 1 && shape->peak(-1e12, 1) == 0 && shape->peak(12, 1e12) == 0);
+        CHECK(missing->peak(0, 100) == 0);
+
+        Session spoken = *Session::create({25}, 48000);
+        const AssetId talk = *spoken.addAsset({Rational{0}, Rational{12}, file("steps.wav").generic_string(), 0});
+        const TrackId voice = spoken.addTrack(TrackKind::Audio);
+        CHECK(spoken.apply(spoken.revision(), std::vector<InsertClip>{
+            {voice, {{}, {}, talk, {0, 100}, Rational{0}, Rational{1}, false}},
+            {voice, {{}, {}, talk, {100, 200}, Rational{0}, Rational{1}, true}},
+            {voice, {{}, {}, talk, {200, 250}, Rational{0}, Rational{2}, false}},
+            {voice, {{}, {}, talk, {250, 300}, Rational{2}, Rational{1}, false, {}, Levels{Rational{0}, 0, 0}}}}));
+        CHECK(place.mkdir(QStringLiteral("spoken")) && ProjectStore::create(files, file("spoken"), spoken));
+        CHECK(editor.openProject(url("spoken")));
+        timeline->goTo(299);
+        wait([&] { return timeline->waveforms().settled(); });
+        const auto drawn = [&](std::int64_t frame, int above = 3) {
+            const QImage shown = window->grabWindow();
+            return shown.pixelColor((at(frame, 0) - QPoint(0, above)) * shown.devicePixelRatio()) == QColor(0x4f, 0xb3, 0xa6);
+        };
+        save("window-waveform.png");
+        for (const int frame : {10, 45, 155, 190, 210, 220, 260, 290}) CHECK(!drawn(frame));
+        for (const int frame : {55, 95, 105, 145, 230, 245}) CHECK(drawn(frame) && drawn(frame, -6) && !drawn(frame, 10));
+        // A cut keeps the sound in place, and so does a drag of the edge until its release.
+        CHECK(editor.apply(TrimHead{clips(editor, 0)[0].id, 30}) && !drawn(45) && drawn(55) && editor.undo());
+        const QPoint edge = at(0, 0) + QPoint(2, 12);
+        const auto pixels = [&](int frames) { return QPoint(static_cast<int>(frames * timeline->zoom()), 0); };
+        QTest::mousePress(window, Qt::LeftButton, {}, edge);
+        QTest::mouseMove(window, edge + pixels(15));
+        QTest::mouseMove(window, edge + pixels(30));
+        CHECK(!drawn(45) && drawn(55) && drawn(95));
+        QTest::mouseRelease(window, Qt::LeftButton, {}, edge + pixels(30));
+        CHECK(!drawn(45) && drawn(55) && clips(editor, 0)[0].frames.start > 25 && editor.undo());
+        CHECK(!editor.canUndo());
+    }
+
     // 10,000 clips: the whole edit in view, then one screen of it.
     Session large = *Session::create({25}, 48000);
     const AssetId asset = *large.addAsset({Rational{0}, Rational{10}});
