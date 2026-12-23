@@ -80,7 +80,8 @@ protected:
 private:
     static constexpr qreal row = 44;
     static constexpr qreal grip = 6; // pixels at the edge of a clip that trim it
-    enum class Edge { None, Head, Tail };
+    static constexpr qreal knob = 8; // side of the handles that change the fades
+    enum class Edge { None, Head, Tail, FadeIn, FadeOut };
     struct Hit {
         std::size_t track;
         Clip clip;
@@ -91,7 +92,11 @@ private:
     std::optional<Hit> chosen() const;
     std::optional<std::size_t> dropTrack(qreal y) const;
     std::optional<Hit> hit(QPointF) const;
-    Edge edgeAt(const Clip&, qreal x) const;
+    Edge edgeAt(const Clip&, QPointF) const;
+    // Handle of a fade, inside its line. Empty if the clip is too narrow for it.
+    QRectF handle(const Clip&, Edge) const;
+    // The drag of a handle, as far as the clip and its other fade allow.
+    std::int64_t fadable(const Clip&, std::int64_t delta) const;
     // The drag of an edge, as far as the neighbors and the file of the clip allow.
     std::int64_t trimmable(const Hit&, std::int64_t delta) const;
     void setPlayhead(std::int64_t);
@@ -109,7 +114,7 @@ private:
     LinkId selectedLink_;
     std::optional<QPointF> grabbed_; // where the drag of the selected clip began
     std::int64_t drag_ = 0;
-    Edge edge_ = Edge::None; // that the drag moves, or the whole clip
+    Edge edge_ = Edge::None; // or fade that the drag changes, or the whole clip
     std::optional<std::size_t> dragTrack_; // where the selected clip would go, if not its own track
 };
 
