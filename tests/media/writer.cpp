@@ -105,7 +105,7 @@ int main() {
             auto writer = std::move(MediaWriter::create(folder / "rate.mp4", {640, 360, Rational{30}, 48000, false, hardware, rate})).value();
             std::uint32_t state = 1;
             for (int i = 0; i < 180; ++i) {
-                Image detail{640, 360, std::vector<std::uint32_t>(640 * 360)};
+                Image detail{640, 360, Pixels(640 * 360)};
                 for (int at = 0; at < 640 * 360; ++at) {
                     const int x = at % 640, y = at / 640;
                     state = state * 1664525u + 1013904223u;

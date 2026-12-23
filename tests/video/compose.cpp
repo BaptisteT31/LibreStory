@@ -15,7 +15,7 @@ namespace {
 constexpr std::uint32_t black = 0xff000000, white = 0xffffffff;
 
 Image plain(int width, int height, std::uint32_t color) {
-    return {width, height, std::vector<std::uint32_t>(static_cast<std::size_t>(width * height), color)};
+    return {width, height, Pixels(static_cast<std::size_t>(width * height), color)};
 }
 
 std::uint32_t at(const Image& image, int x, int y) { return image.pixels[static_cast<std::size_t>(y * image.width + x)]; }
