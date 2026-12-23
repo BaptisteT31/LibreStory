@@ -268,7 +268,8 @@ std::string manifest(const Session& session) {
     for (const auto& track : sequence->tracks) {
         out += separator + ("{\"id\":" + std::to_string(track->id.value)) + ",\"kind\":\"" +
                (track->kind == TrackKind::Audio ? "audio" : "video") + "\",\"locked\":" +
-               (track->locked ? "true" : "false") + ",\"clips\":[";
+               (track->state.locked ? "true" : "false") + ",\"muted\":" + (track->state.muted ? "true" : "false") +
+               ",\"solo\":" + (track->state.solo ? "true" : "false") + ",\"clips\":[";
         separator = "\n";
         for (const auto& item : track->clips) {
             out += separator + text(item);
@@ -319,7 +320,7 @@ Result<Session> readManifest(std::string_view data) {
             const auto& kind = item["kind"].as<std::string>();
             if (kind != "video" && kind != "audio") return Error::Damaged;
             Track track{{item["id"].id()}, kind == "audio" ? TrackKind::Audio : TrackKind::Video,
-                        item["locked"].as<bool>(), {}};
+                        {item["locked"].as<bool>(), version >= 6 && item["muted"].as<bool>(), version >= 6 && item["solo"].as<bool>()}, {}};
             for (const auto& entry : item["clips"].as<Json::Array>()) track.clips.push_back(clip(entry));
             sequence.tracks.push_back(std::make_shared<const Track>(std::move(track)));
         }

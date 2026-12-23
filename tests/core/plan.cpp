@@ -56,6 +56,36 @@ int main() {
     }
     CHECK(full->samples(0)->start == 0 && full->samples(4)->end == full->samples(5)->start);
 
+    { // Muted tracks, and tracks beside one with solo, leave no trace. Pictures and sounds are apart.
+        Session some = *Session::restore(*snapshot, 9, session.nextId());
+        const auto before = digest(*some.snapshot());
+        const auto at25 = [&] {
+            const auto plan = *Plan::compile(*some.snapshot(), {0, 120});
+            std::vector<TrackId> tracks;
+            for (const auto* layers : {&plan->at(25)->video, &plan->at(25)->audio})
+                for (const auto& layer : *layers) tracks.push_back(layer.track);
+            return std::pair{tracks, plan->spans().size()};
+        };
+        using Tracks = std::vector<TrackId>;
+        const auto set = [&](TrackId id, TrackState state) {
+            const auto revision = some.revision();
+            CHECK(*some.setState(id, state) == revision + 1 && digest(*some.snapshot()) != before);
+        };
+        set(low, {.muted = true});
+        CHECK(at25() == std::pair(Tracks{top, audio}, std::size_t{4})); // cut at 20, 30 and 60 only
+        set(low, {.solo = true});
+        CHECK(at25() == std::pair(Tracks{low, audio}, std::size_t{4}));
+        set(top, {.solo = true});
+        CHECK(at25().first == (Tracks{low, top, audio}));
+        set(low, {.muted = true, .solo = true});
+        CHECK(at25().first == (Tracks{top, audio}));
+        set(audio, {.muted = true});
+        CHECK(at25().first == Tracks{top});
+        for (const TrackId id : {low, top, audio}) CHECK(some.setState(id, {}));
+        CHECK(digest(*some.snapshot()) == before && !some.canUndo());
+        CHECK(some.setState({999}, {}).error() == Error::UnknownTrack);
+    }
+
     // A plan stays valid while editing continues.
     const Clip first = full->at(0)->video[0].clip;
     CHECK(session.apply(session.revision(), RemoveClip{first.id}));

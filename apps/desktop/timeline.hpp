@@ -21,6 +21,8 @@ class Timeline : public QQuickItem {
     Q_PROPERTY(qint64 markIn READ markIn NOTIFY viewChanged)
     Q_PROPERTY(qint64 markOut READ markOut NOTIFY viewChanged)
     Q_PROPERTY(QStringList trackNames READ trackNames NOTIFY tracksChanged)
+    // For each name: picture, locked, muted and solo.
+    Q_PROPERTY(QVariantList trackStates READ trackStates NOTIFY tracksChanged)
     // Placement of the selected picture in percent. Empty for sound or no selection.
     Q_PROPERTY(QVariantMap placement READ placement NOTIFY selectionChanged)
     // Fades of the selected clip in seconds, and the volume of a sound in percent.
@@ -41,6 +43,7 @@ public:
     qreal framesPerSecond() const;
     qreal seconds() const { return static_cast<qreal>(playhead_) / framesPerSecond(); }
     QStringList trackNames() const;
+    QVariantList trackStates() const;
     qint64 markIn() const { return markIn_; }
     qint64 markOut() const { return markOut_; }
     ClipId selected() const { return selected_; }
@@ -53,6 +56,8 @@ public:
     QPointF position(std::int64_t frame, std::size_t track) const;
 
     Q_INVOKABLE void splitAtPlayhead();
+    // Turns one value of trackStates() on or off.
+    Q_INVOKABLE void toggleTrack(int line, const QString& field);
     // Marks the playhead. The frame under it is part of the range. A mark on the
     // wrong side of the other one replaces both.
     Q_INVOKABLE void setMarkIn();

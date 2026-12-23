@@ -120,6 +120,29 @@ QStringList Timeline::trackNames() const {
     return names;
 }
 
+QVariantList Timeline::trackStates() const {
+    QVariantList states;
+    if (const auto sequence = editor_ ? editor_->sequence() : nullptr)
+        for (const std::size_t t : lines(*sequence)) {
+            const Track& track = *sequence->tracks[t];
+            states.append(QVariantMap{{QStringLiteral("picture"), track.kind == TrackKind::Video}, {QStringLiteral("locked"), track.state.locked},
+                                      {QStringLiteral("muted"), track.state.muted}, {QStringLiteral("solo"), track.state.solo}});
+        }
+    return states;
+}
+
+void Timeline::toggleTrack(int line, const QString& field) {
+    const auto sequence = editor_ ? editor_->sequence() : nullptr;
+    if (!sequence || line < 0 || static_cast<std::size_t>(line) >= sequence->tracks.size()) return;
+    const Track& track = *sequence->tracks[lines(*sequence)[static_cast<std::size_t>(line)]];
+    TrackState state = track.state;
+    if (field == QStringLiteral("locked")) state.locked = !state.locked;
+    else if (field == QStringLiteral("muted")) state.muted = !state.muted;
+    else if (field == QStringLiteral("solo")) state.solo = !state.solo;
+    else return;
+    editor_->setState(track.id, state);
+}
+
 std::vector<std::size_t> Timeline::lines(const Sequence& sequence) {
     std::vector<std::size_t> order;
     for (std::size_t t = sequence.tracks.size(); t-- > 0;)
@@ -532,6 +555,7 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
             if (right > left) boxes.push_back({frame, QColor(0xff, 0xb3, 0x63)});
             if (right > left + 5) boxes.push_back({frame.adjusted(2, 2, -2, -2), QColor(0x3a, 0x43, 0x4e)});
         }
+        const bool heard = active(*sequence, track);
         const auto& clips = track.clips;
         qreal drawn = -2;
         auto clip = std::partition_point(clips.begin(), clips.end(),
@@ -548,7 +572,7 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
             if (right <= left || (!chosen && right < drawn + 1)) continue;
             drawn = std::max(drawn, right);
             const QRectF frame(left, top + 3, std::max(1., right - left - (right - left > 4 ? 1 : 0)), row - 6);
-            const QColor color = track.kind == TrackKind::Video ? QColor(0x30, 0x59, 0x81) : QColor(0x19, 0x66, 0x5f);
+            const QColor color = !heard ? QColor(0x3a, 0x40, 0x48) : track.kind == TrackKind::Video ? QColor(0x30, 0x59, 0x81) : QColor(0x19, 0x66, 0x5f);
             boxes.push_back({frame, chosen ? QColor(0xff, 0xb3, 0x63) : color});
             if (chosen && frame.width() > 5) boxes.push_back({frame.adjusted(2, 2, -2, -2), color});
             if (track.kind == TrackKind::Audio) {
@@ -557,7 +581,7 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
                 for (qreal x = std::floor(std::max(left, 0.) / 2) * 2 + 2; x + 2 <= std::min(right - 2, width()); x += 2) {
                     const qreal frames = origin_ + x / zoom_ - moved;
                     const qreal height = std::round(15 * loudness(*sequence, *clip, frames, frames + 2 / zoom_));
-                    if (height > 0) boxes.push_back({{x, top + row / 2 - height, 2, 2 * height}, QColor(0x4f, 0xb3, 0xa6)});
+                    if (height > 0) boxes.push_back({{x, top + row / 2 - height, 2, 2 * height}, heard ? QColor(0x4f, 0xb3, 0xa6) : QColor(0x6a, 0x72, 0x7c)});
                 }
             }
             // A lighter start shows a crossfade, as far as it is possible.

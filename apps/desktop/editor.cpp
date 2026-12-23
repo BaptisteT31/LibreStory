@@ -256,6 +256,15 @@ bool Editor::addTrack(bool picture) {
     return say({}, true);
 }
 
+bool Editor::setState(TrackId track, TrackState state) {
+    if (!session_) return false;
+    if (readOnly()) return say(tr("This project is read-only"), false);
+    if (const auto set = session_->setState(track, state); !set) return say(explain(set.error()), false);
+    if (const auto stored = store_->save(*session_); !stored)
+        return say(tr("The edit is not saved yet. %1").arg(explain(stored.error())), true);
+    return say({}, true);
+}
+
 bool Editor::undo() { return canUndo() && finish(session_->undo(session_->revision())); }
 bool Editor::redo() { return canRedo() && finish(session_->redo(session_->revision())); }
 

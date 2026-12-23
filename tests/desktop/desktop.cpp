@@ -636,6 +636,32 @@ int main(int argc, char** argv) {
         CHECK(ProjectStore::create(files, file("layers"), layers));
         CHECK(editor.openProject(url("layers")));
         CHECK(goTo(5) == 5 && goTo(12) == 52 && goTo(39) == 79);
+        // The buttons before the tracks hide, isolate and lock. The top track is the first line.
+        const auto press = [&](const char* name) {
+            auto* button = named(window->contentItem(), QLatin1String(name));
+            CHECK(button);
+            QTest::mouseClick(window, Qt::LeftButton, {}, button->mapToScene({button->width() / 2, button->height() / 2}).toPoint());
+            CHECK(editor.saved() && named(window->contentItem(), QLatin1String(name)) == button); // the same one, which can keep the focus
+        };
+        const auto shade = [&](std::int64_t frame, std::size_t track) {
+            const QImage shown = window->grabWindow();
+            return shown.pixelColor((at(frame, track) - QPoint(0, 8)) * shown.devicePixelRatio());
+        };
+        CHECK(goTo(12) == 52);
+        press("muted0");
+        CHECK(onScreen() == 12 && shade(20, 1) == QColor(0x3a, 0x40, 0x48) && shade(20, 0) == QColor(0x30, 0x59, 0x81));
+        save("window-tracks.png");
+        press("solo1");
+        press("muted0");
+        CHECK(onScreen() == 12 && shade(20, 1) == QColor(0x3a, 0x40, 0x48));
+        press("solo1");
+        CHECK(onScreen() == 52 && !editor.canUndo());
+        press("locked0");
+        CHECK(!editor.apply(MoveClip{clips(editor, 1)[0].id, 5}) && editor.message().contains(QStringLiteral("locked")));
+        CHECK(editor.openProject(folder) && editor.openProject(url("layers")) && editor.sequence()->tracks[1]->state == TrackState{.locked = true});
+        QTest::qWait(50); // the lines move
+        press("locked0");
+        CHECK(editor.sequence()->tracks[1]->state == TrackState{} && goTo(12) == 52);
         // A picture that is alone and as large as the canvas is still placed.
         Placement half;
         half.top = Rational(1, 2); // where the number is drawn

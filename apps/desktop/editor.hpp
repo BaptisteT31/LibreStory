@@ -59,6 +59,8 @@ public:
     Q_INVOKABLE void cancelImport();
     // A new picture track goes above the others. Adding a track cannot be undone.
     Q_INVOKABLE bool addTrack(bool picture);
+    // Cannot be undone either.
+    bool setState(TrackId, TrackState);
     Q_INVOKABLE bool undo();
     Q_INVOKABLE bool redo();
     Q_INVOKABLE bool save();

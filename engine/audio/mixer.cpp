@@ -104,7 +104,7 @@ void Mixer::prepare(std::int64_t first, std::stop_token stop) {
     };
     std::vector<Use> next;
     for (const auto& track : sequence_->tracks) {
-        if (track->kind != TrackKind::Audio) continue;
+        if (track->kind != TrackKind::Audio || !active(*sequence_, *track)) continue;
         const Clip* before = nullptr;
         bool side = false;
         for (const auto& clip : track->clips) {
