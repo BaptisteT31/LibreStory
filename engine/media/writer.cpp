@@ -119,6 +119,7 @@ struct MediaWriter::State {
                 video->pix_fmt = AV_PIX_FMT_NV12;
                 video->colorspace = AVCOL_SPC_BT709;
                 video->color_range = AVCOL_RANGE_MPEG;
+                video->chroma_sample_location = AVCHROMA_LOC_LEFT;
                 video->gop_size = std::max(1, static_cast<int>(std::lround(rate * 2)));
                 video->bit_rate = settings.bitRate > 0 ? settings.bitRate : goodBitRate(settings.width, settings.height, settings.frameRate);
                 av_opt_set_int(video->priv_data, "hw_encoding", gpu, 0);
@@ -135,6 +136,10 @@ struct MediaWriter::State {
         scaler->src_h = scaler->dst_h = settings.height;
         scaler->src_format = AV_PIX_FMT_0RGB32;
         scaler->dst_format = video->pix_fmt;
+        if (!settings.lossless) { // on the left, as players expect
+            scaler->dst_h_chr_pos = 0;
+            scaler->dst_v_chr_pos = 128;
+        }
         encoded(sws_init_context(scaler.get(), nullptr, nullptr));
         if (!settings.lossless)
             encoded(sws_setColorspaceDetails(scaler.get(), sws_getCoefficients(SWS_CS_DEFAULT), 1,
@@ -198,6 +203,7 @@ struct MediaWriter::State {
         target->color_trc = video->color_trc;
         target->colorspace = video->colorspace;
         target->color_range = video->color_range;
+        target->chroma_location = video->chroma_sample_location;
         target->pts = frames++;
         target->duration = 1;
         send(video.get(), 0, target);

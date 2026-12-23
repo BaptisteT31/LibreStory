@@ -43,6 +43,7 @@ CASES = {
 
 # Pictures with fine colors, for the conversion on the GPU: format, encoder, matrix, range, rotation and size.
 # Sizes that are not a multiple of 16 leave a part of the surface unused. The first one is also cropped at the left and top.
+# The last one has its colors at the top left, as is usual for BT.2020.
 COLORS = {
     "hd.mp4": ("yuv420p", "libx264", "bt709", "limited", 0, "1282x726"),
     "small.mp4": ("yuv420p", "libx264", "smpte170m", "limited", 90, "322x182"),
@@ -109,7 +110,7 @@ def main():
         path, plain = Path(folder) / f"colors-{name}", Path(folder) / f"plain-{name}"
         subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s={size}:r=30:d=1", "-vf",
                         f"noise=alls=20:allf=t,format={pixels}", "-c:v", codec, "-crf", "12", "-colorspace", matrix, "-color_range",
-                        scope, *(["-x265-params", "log-level=error"] if codec == "libx265" else []), str(plain)], check=True, timeout=120)
+                        scope, *(["-x265-params", "log-level=error" + (":chromaloc=2" if name == "wide.mp4" else "")] if codec == "libx265" else []), str(plain)], check=True, timeout=120)
         subprocess.run([ffmpeg, "-v", "error", "-display_rotation", str(-rotation), "-i", str(plain), "-c", "copy",
                         *(["-bsf:v", "h264_metadata=crop_left=4:crop_top=6"] if name == "hd.mp4" else []), str(path)],
                        check=True, timeout=120)

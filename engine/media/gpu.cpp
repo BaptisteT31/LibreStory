@@ -27,7 +27,8 @@ struct Constants {
     float rows[3][4]; // from Y, U, V and 1 to red, green and blue
     std::int32_t crop[2], source[2], wanted[2];
     std::int32_t first, stepX, stepY; // where a pixel goes, for the rotation
-    std::int32_t unused[3];
+    float place[2]; // from the center of a group of four pixels to its color, in color samples
+    std::int32_t unused;
     bool operator==(const Constants&) const = default;
 };
 static_assert(sizeof(Constants) % 16 == 0);
@@ -39,6 +40,7 @@ cbuffer Constants : register(b0) {
     int2 crop, source;
     int2 wanted;
     int first, stepX, stepY;
+    float2 place;
 };
 Texture2D<float> luma : register(t0);
 Texture2D<float2> chroma : register(t1);
@@ -46,9 +48,9 @@ RWBuffer<uint> pixels : register(u0);
 
 struct Reach { float2 center, scale; int2 low, high; };
 
-Reach reach(float2 at, float2 ratio) {
+Reach reach(float2 at, float2 ratio, float2 place) {
     Reach r;
-    r.center = at * ratio - 0.5;
+    r.center = at * ratio - 0.5 - place;
     r.scale = max(ratio, 1);
     r.low = (int2)ceil(r.center - r.scale);
     r.high = (int2)floor(r.center + r.scale);
@@ -63,7 +65,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float2 at = to + 0.5, ratio = (float2)source / wanted;
     int x, y;
     float light = 0, total = 0;
-    Reach r = reach(at, ratio);
+    Reach r = reach(at, ratio, 0);
     [loop] for (y = r.low.y; y <= r.high.y; ++y) {
         const float row = weight(y - r.center.y, r.scale.y);
         [loop] for (x = r.low.x; x <= r.high.x; ++x) {
@@ -76,7 +78,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const int2 small = (source + 1) >> 1;
     float2 color = 0;
     total = 0;
-    r = reach(at, (float2)small / wanted);
+    r = reach(at, (float2)small / wanted, place);
     [loop] for (y = r.low.y; y <= r.high.y; ++y) {
         const float row = weight(y - r.center.y, r.scale.y);
         [loop] for (x = r.low.x; x <= r.high.x; ++x) {
@@ -139,6 +141,9 @@ Constants constantsFor(const AVFrame& frame, const StreamInfo& stream, Size want
     c.first = path[0];
     c.stepX = path[1];
     c.stepY = path[2];
+    const ColorPlace place = colorPlaceOf(frame);
+    c.place[0] = static_cast<float>((place.x - 128) / 512.0);
+    c.place[1] = static_cast<float>((place.y - 128) / 512.0);
     return c;
 }
 
