@@ -646,6 +646,48 @@ int main(int argc, char** argv) {
                 }
             return found;
         };
+        // Markers: keys, names, snapping and saving.
+        {
+            timeline->forceActiveFocus();
+            for (const int frame : {100, 20, 50}) {
+                timeline->goTo(frame);
+                QTest::keyClick(window, Qt::Key_M);
+            }
+            QTest::keyClick(window, Qt::Key_M); // the last one goes again
+            const auto& markers = [&]() -> const auto& { return editor.sequence()->markers; };
+            CHECK(editor.saved() && markers().size() == 2 && markers().contains(20) && markers().contains(100));
+            const auto jump = [&](Qt::Key key) {
+                QTest::keyClick(window, key, Qt::ControlModifier);
+                return timeline->playhead();
+            };
+            CHECK(jump(Qt::Key_Left) == 20 && jump(Qt::Key_Left) == 20 && jump(Qt::Key_Right) == 100 && jump(Qt::Key_Right) == 100 && jump(Qt::Key_Left) == 20);
+            timeline->goTo(0);
+            auto* flag = named(window->contentItem(), QStringLiteral("marker1"));
+            auto* title = named(window->contentItem(), QStringLiteral("markerName"));
+            CHECK(flag && title && !title->isVisible());
+            const QPoint middle = flag->mapToScene({4, 8}).toPoint();
+            QTest::mouseClick(window, Qt::LeftButton, {}, middle);
+            CHECK(timeline->playhead() == 100);
+            QTest::mouseDClick(window, Qt::LeftButton, {}, middle);
+            CHECK(title->isVisible() && title->hasActiveFocus());
+            for (const char key : {'m', ' ', 's'}) QTest::keyClick(window, key);
+            QTest::keyClick(window, Qt::Key_Return);
+            CHECK(!title->isVisible() && markers().at(100) == "m s" && markers().size() == 2 && timeline->hasActiveFocus() && !player->playing());
+            save("window-markers.png");
+            QTest::mousePress(window, Qt::LeftButton, {}, at(30, 0));
+            QTest::mouseMove(window, at(50, 0));
+            timeline->goTo(0); // only the marker holds
+            QTest::mouseMove(window, at(68, 0));
+            CHECK(timeline->snapped() == 100);
+            QTest::mouseRelease(window, Qt::LeftButton, {}, at(68, 0));
+            CHECK(clips(editor, 0)[0].frames == (Range{40, 100}) && editor.undo() && markers().size() == 2);
+            CHECK(editor.openProject(folder) && timeline->markers().isEmpty() && editor.openProject(url("titles")) && markers().at(100) == "m s" && timeline->markers().size() == 2);
+            for (const int frame : {20, 100}) {
+                timeline->goTo(frame);
+                timeline->toggleMarker();
+            }
+            CHECK(markers().empty() && goTo(10) == 10);
+        }
         auto* button = named(window->contentItem(), QStringLiteral("addText"));
         auto* words = named(window->contentItem(), QStringLiteral("content"));
         auto* letters = named(window->contentItem(), QStringLiteral("letters"));

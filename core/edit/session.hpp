@@ -84,6 +84,8 @@ public:
     Result<std::uint64_t> setState(TrackId, TrackState);
     // Where the media of an asset is now. Its extent stays. Not in the undo history.
     Result<std::uint64_t> setSource(AssetId, std::string file, int stream);
+    // Adds, renames or, without a name, removes. Not in the undo history either.
+    Result<std::uint64_t> setMarker(std::int64_t frame, std::optional<std::string> name);
     LinkId newLink() { return {nextId_++}; }
 
     Result<ChangeSet> apply(std::uint64_t base, const Command&);

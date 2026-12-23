@@ -73,6 +73,8 @@ public:
     Q_INVOKABLE bool addTrack(bool picture);
     // Five seconds of text from a frame on, above everything else.
     std::optional<ClipId> addText(std::int64_t frame, const QString& content);
+    // Adds, renames or, without a name, removes. Cannot be undone.
+    bool setMarker(std::int64_t frame, const std::optional<QString>& name);
     // Every text that is shown, as an .srt file. Replaces the file.
     Q_INVOKABLE bool exportSubtitles(const QUrl& file);
     // Cannot be undone either.

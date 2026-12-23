@@ -9,6 +9,8 @@
 namespace librestory {
 namespace {
 
+constexpr std::size_t longestName = 1000; // of a marker, in bytes
+
 // Thrown inside the core only. Session::apply converts it to a Result.
 struct Rejected { Error error; };
 
@@ -451,7 +453,7 @@ double faded(const Clip& clip, double moment) {
 }
 
 bool equal(const Sequence& a, const Sequence& b) {
-    return a.rate == b.rate && a.sampleRate == b.sampleRate && a.width == b.width && a.height == b.height && a.assets == b.assets &&
+    return a.rate == b.rate && a.sampleRate == b.sampleRate && a.width == b.width && a.height == b.height && a.assets == b.assets && a.markers == b.markers &&
            std::equal(a.tracks.begin(), a.tracks.end(), b.tracks.begin(), b.tracks.end(),
                       [](const auto& x, const auto& y) { return x == y || *x == *y; });
 }
@@ -502,6 +504,11 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(std::uint64_t{clip.text.box});
         }
     }
+    for (const auto& [frame, name] : sequence.markers) {
+        hash.add(frame);
+        hash.add(std::uint64_t{name.size()});
+        for (const char c : name) hash.add(std::uint64_t{static_cast<unsigned char>(c)});
+    }
     return hash.value();
 }
 
@@ -519,6 +526,8 @@ Result<Session> Session::restore(Sequence sequence, std::uint64_t revision, std:
     if (!session) return session.error();
     for (const auto side : {sequence.width, sequence.height})
         if (side < 16 || side > 16384 || side % 2) return Error::InvalidArgument;
+    for (const auto& [frame, name] : sequence.markers)
+        if (frame < 0 || name.size() > longestName) return Error::InvalidArgument;
     std::set<std::uint64_t> ids;
     const auto claim = [&](std::uint64_t id) {
         if (id == 0 || id >= nextId || !ids.insert(id).second) throw Rejected{Error::InvalidArgument};
@@ -600,6 +609,15 @@ Result<std::uint64_t> Session::setSource(AssetId id, std::string file, int strea
     if (asset == next.assets.end()) return Error::UnknownAsset;
     asset->second.file = std::move(file);
     asset->second.stream = stream;
+    current_ = std::make_shared<const Sequence>(std::move(next));
+    return ++revision_;
+}
+
+Result<std::uint64_t> Session::setMarker(std::int64_t frame, std::optional<std::string> name) {
+    if (frame < 0 || (name && name->size() > longestName)) return Error::InvalidArgument;
+    Sequence next = *current_;
+    if (name) next.markers.insert_or_assign(frame, std::move(*name));
+    else next.markers.erase(frame);
     current_ = std::make_shared<const Sequence>(std::move(next));
     return ++revision_;
 }

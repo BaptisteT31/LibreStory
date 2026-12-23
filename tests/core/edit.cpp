@@ -145,6 +145,16 @@ void mediaCanMove() {
     CHECK(!f.session.setSource(f.asset, "a", -1) && f.session.setSource(AssetId{999}, "a", 0).error() == Error::UnknownAsset);
 }
 
+void markersStay() {
+    Fixture f;
+    const ClipId id = f.pair({0, 10}, Rational{0});
+    CHECK(f.session.setMarker(5, "a") && f.session.setMarker(7, "") && f.session.setMarker(5, "b"));
+    CHECK(f.session.snapshot()->markers == (std::map<std::int64_t, std::string>{{5, "b"}, {7, ""}}));
+    CHECK(f.apply(MoveClip{id, 5}) && f.session.undo(f.session.revision()) && f.session.snapshot()->markers.size() == 2);
+    CHECK(f.session.setMarker(5, std::nullopt) && f.session.setMarker(6, std::nullopt) && f.session.snapshot()->markers.size() == 1);
+    CHECK(!f.session.setMarker(-1, "a") && !f.session.setMarker(1, std::string(1001, 'a')));
+}
+
 void changesSpeed() {
     Fixture f;
     const ClipId a = f.pair({10, 110}, Rational{2});
@@ -470,6 +480,7 @@ int main() {
     changesSpeed();
     textBelongsToOneClip();
     mediaCanMove();
+    markersStay();
     rejectionsChangeNothing();
     rollKeepsBothSidesLinked();
     clipsChangeTracks();

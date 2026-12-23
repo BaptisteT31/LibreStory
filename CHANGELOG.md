@@ -23,6 +23,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Text on the picture, with its size, its color and a dark background. It moves, fades and crossfades like any picture.
 - Subtitles: an SRT file becomes texts on a new track, and the texts can be exported as SRT.
 - Missing media files are named. They can be searched for in a folder, or replaced by a file with another name. A file that does not fit is refused.
+- Markers with names on the timeline. Clips snap to them, and Ctrl with the arrow keys goes from one to the next.
 - A sound level meter. Sound that would exceed full scale is lowered smoothly instead of being cut off.
 - Volume for each sound, and fades for sounds and pictures.
 - Fix a few columns too many at the left of cropped videos that the CPU decodes.

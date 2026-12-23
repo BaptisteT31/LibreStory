@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 7 · Not stable yet.** Schema 1 to 6 projects still open. The first edit or save writes them as schema 7. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 8 · Not stable yet.** Schema 1 to 7 projects still open. The first edit or save writes them as schema 8. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -52,6 +52,8 @@ A picture clip that shows words instead of a file has a `text`, which schema 1 t
 The font is Segoe UI. The lines break inside a margin of 5 percent on each side.
 
 An asset is one stream of one media file: its extent in seconds, `file` and `stream`, the position in that file. `file` uses forward slashes. It is relative to the project folder if the file is inside it, so the folder can move as a whole, and absolute otherwise. It is empty for a clip without media. Schema 1 had neither field.
+
+If the edit has markers, `markers` lists them as `[frame, name]`. A name can be empty and has up to 1,000 bytes. Schema 1 to 7 had none.
 
 The editor does not open media from a network path in a project, because opening someone else's project must not contact a server.
 
