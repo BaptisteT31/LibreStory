@@ -42,8 +42,8 @@ bool isSubtitles(const std::filesystem::path& file) {
     return QString::fromStdWString(file.extension().wstring()).compare(QStringLiteral(".srt"), Qt::CaseInsensitive) == 0;
 }
 
-// All texts share one asset. It is long enough to extend them on both sides.
-AssetId textAsset(Session& session) {
+// All texts and covers share one asset. It is long enough to extend them on both sides.
+AssetId ownAsset(Session& session) {
     const Asset endless{Rational{-100'000}, Rational{100'000}};
     const auto sequence = session.snapshot();
     for (const auto& [id, known] : sequence->assets)
@@ -404,7 +404,7 @@ bool Editor::insertSubtitles(const std::filesystem::path& file, const std::strin
     Session next = *session_;
     const Rational rate = next.snapshot()->rate;
     const TrackId track = next.addTrack(TrackKind::Video);
-    const AssetId asset = textAsset(next);
+    const AssetId asset = ownAsset(next);
     std::vector<InsertClip> inserts;
     int skipped = 0;
     for (Caption& caption : captions(readSubtitles(words.toStdString()), rate)) {
@@ -448,6 +448,18 @@ bool Editor::exportSubtitles(const QUrl& url) {
 }
 
 std::optional<ClipId> Editor::addText(std::int64_t frame, const QString& content) {
+    Clip clip;
+    clip.text.content = content.toStdString();
+    return addAbove(frame, clip);
+}
+
+std::optional<ClipId> Editor::addCover(std::int64_t frame) {
+    Clip clip;
+    clip.cover = {Rational(3, 10), Rational(1, 5), Rational(1, 20)};
+    return addAbove(frame, clip);
+}
+
+std::optional<ClipId> Editor::addAbove(std::int64_t frame, Clip clip) {
     if (!session_) return std::nullopt;
     if (readOnly()) {
         say(tr("This project is read-only"), false);
@@ -461,12 +473,12 @@ std::optional<ClipId> Editor::addText(std::int64_t frame, const QString& content
     TrackId track;
     for (const auto& candidate : before->tracks)
         if (candidate->kind == TrackKind::Video)
-            track = !candidate->state.locked && std::ranges::none_of(candidate->clips, [&](const Clip& clip) {
-                return clip.frames.start < frames.end && clip.frames.end > frames.start;
+            track = !candidate->state.locked && std::ranges::none_of(candidate->clips, [&](const Clip& other) {
+                return other.frames.start < frames.end && other.frames.end > frames.start;
             }) ? candidate->id : TrackId{};
     if (!track) track = next.addTrack(TrackKind::Video);
-    Clip clip{{}, {}, textAsset(next), frames, Rational{0}, Rational{1}, false};
-    clip.text.content = content.toStdString();
+    clip.asset = ownAsset(next);
+    clip.frames = frames;
     const auto change = next.apply(next.revision(), std::vector<InsertClip>{{track, clip}});
     if (!change) {
         say(explain(change.error()), false);

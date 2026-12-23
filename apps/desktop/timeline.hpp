@@ -30,11 +30,13 @@ class Timeline : public QQuickItem {
     // Fades of the selected clip in seconds, its speed in percent, whether it is
     // reversed, and the volume of a sound in percent.
     Q_PROPERTY(QVariantMap levels READ levels NOTIFY selectionChanged)
-
-    // True if an empty part of a track is selected.
     // Clip, content, size in percent of the canvas height, color and box of the
     // selected text. Empty for other clips.
     Q_PROPERTY(QVariantMap text READ text NOTIFY selectionChanged)
+    // Width, height and blur of the selected cover in percent of the canvas. The blur
+    // is 0 for plain black. Empty for other clips.
+    Q_PROPERTY(QVariantMap cover READ cover NOTIFY selectionChanged)
+    // True if an empty part of a track is selected.
     Q_PROPERTY(bool gapSelected READ gapSelected NOTIFY selectionChanged)
 
 public:
@@ -61,6 +63,7 @@ public:
     QVariantMap placement() const;
     QVariantMap levels() const;
     QVariantMap text() const;
+    QVariantMap cover() const;
     QPointF position(std::int64_t frame, std::size_t track) const;
 
     Q_INVOKABLE void splitAtPlayhead();
@@ -96,6 +99,11 @@ public:
     Q_INVOKABLE void addText();
     // One value of text(). What was typed belongs to the clip that was selected then.
     Q_INVOKABLE void setText(const QString& field, const QVariant& value);
+    // The same for a blurred rectangle.
+    Q_INVOKABLE void addCover();
+    Q_INVOKABLE void setCover(const QString& field, double percent);
+    // Place and size of the selected cover in one edit, for the mouse.
+    Q_INVOKABLE void coverAt(double x, double y, double width, double height);
     Q_INVOKABLE void write(qlonglong clip, const QString& content);
     // Also of the linked clips, which keep their sync.
     Q_INVOKABLE void setReversed(bool);
@@ -121,6 +129,7 @@ protected:
     QSGNode* updatePaintNode(QSGNode*, UpdatePaintNodeData*) override;
 
 private:
+    void select(ClipId);
     static constexpr qreal row = 44;
     static constexpr qreal grip = 6; // pixels at the edge of a clip that trim it
     static constexpr qreal pull = 8; // pixels from which a dragged edge jumps to another one

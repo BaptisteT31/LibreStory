@@ -73,6 +73,8 @@ public:
     Q_INVOKABLE bool addTrack(bool picture);
     // Five seconds of text from a frame on, above everything else.
     std::optional<ClipId> addText(std::int64_t frame, const QString& content);
+    // Five seconds of a blurred rectangle in the middle, above everything else.
+    std::optional<ClipId> addCover(std::int64_t frame);
     // Adds, renames or, without a name, removes. Cannot be undone.
     bool setMarker(std::int64_t frame, const std::optional<QString>& name);
     // Every text that is shown, as an .srt file. Replaces the file.
@@ -88,6 +90,7 @@ Q_SIGNALS:
     void imported(qint64 frame); // where the new clip starts
 
 private:
+    std::optional<ClipId> addAbove(std::int64_t frame, Clip);
     void adopt(ProjectStore, Session, const std::filesystem::path& folder);
     void findMissing();
     std::string stored(const std::filesystem::path& file) const;

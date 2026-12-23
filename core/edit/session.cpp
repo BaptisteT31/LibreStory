@@ -335,6 +335,17 @@ struct Builder {
         }
     }
 
+    void operator()(const CoverClip& command) {
+        for (const auto& member : group(sequence, command.clip)) {
+            if (member.clip->id != command.clip) continue;
+            Clip clip = *member.clip;
+            if (!clip.cover || !command.cover) throw Rejected{Error::InvalidArgument};
+            clip.placement = command.placement;
+            clip.cover = command.cover;
+            change(member, clip);
+        }
+    }
+
     const Track& track(TrackId id) const {
         for (const auto& track : sequence.tracks)
             if (track->id == id) return *track;
@@ -359,6 +370,17 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
     if (clip.text.content.empty() ? clip.text != Text{} : kind != TrackKind::Video) throw Rejected{Error::InvalidArgument};
     if (clip.text.content.size() > 10'000 || clip.text.color > 0xffffff || clip.text.size <= Rational{0} || clip.text.size > Rational{1})
         throw Rejected{Error::InvalidArgument};
+    if (const Cover& cover = clip.cover; cover != Cover{}) {
+        const Rational none{0};
+        Placement placed;
+        placed.x = clip.placement.x;
+        placed.y = clip.placement.y;
+        placed.opacity = clip.placement.opacity;
+        if (kind != TrackKind::Video || !clip.text.content.empty() || clip.placement != placed) throw Rejected{Error::InvalidArgument};
+        if (cover.width <= none || cover.width > Rational{2} || cover.height <= none || cover.height > Rational{2} ||
+            cover.blur < none || cover.blur > Rational(1, 2))
+            throw Rejected{Error::InvalidArgument};
+    }
     const Levels& levels = clip.levels;
     if (kind == TrackKind::Video && levels.volume != Rational{1}) throw Rejected{Error::InvalidArgument};
     if (levels.volume < Rational{0} || levels.volume > Rational{10}) throw Rejected{Error::InvalidArgument};
@@ -559,6 +581,7 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(clip.text.size);
             hash.add(std::uint64_t{clip.text.color});
             hash.add(std::uint64_t{clip.text.box});
+            for (const Rational& value : {clip.cover.width, clip.cover.height, clip.cover.blur}) hash.add(value);
         }
     }
     for (const auto& [frame, name] : sequence.markers) {

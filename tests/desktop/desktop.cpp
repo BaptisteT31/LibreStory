@@ -341,8 +341,8 @@ int main(int argc, char** argv) {
                 std::exit(1);
             }
     };
-    const auto onScreen = [&] {
-        wait([&] { return preview->settled(); });
+    const auto onScreen = [&](std::source_location where = std::source_location::current()) {
+        wait([&] { return preview->settled(); }, where);
         QTest::qWait(30);
         const QImage grabbed = window->grabWindow();
         const qreal ratio = grabbed.devicePixelRatio();
@@ -357,9 +357,9 @@ int main(int argc, char** argv) {
         }
         return value;
     };
-    const auto goTo = [&](std::int64_t frame) {
+    const auto goTo = [&](std::int64_t frame, std::source_location where = std::source_location::current()) {
         timeline->goTo(frame);
-        const int shownNumber = onScreen();
+        const int shownNumber = onScreen(where);
         if (shownNumber != frame && !preview->message().isEmpty()) std::fprintf(stderr, "frame %lld shows %d, %s\n", static_cast<long long>(frame), shownNumber, qPrintable(preview->message()));
         return shownNumber;
     };
@@ -758,6 +758,56 @@ int main(int argc, char** argv) {
         goTo(2);
         const QImage written = part(window->grabWindow());
         CHECK(written.size() == seen.size() && std::abs(count(written, QColor(255, 0, 255)) - count(seen, QColor(255, 0, 255))) * 20 < count(seen, QColor(255, 0, 255)));
+        // A cover over the white blocks 1 and 3 of picture 10.
+        {
+            CHECK(place.mkdir(QStringLiteral("hidden")) && ProjectStore::create(files, file("hidden"), base));
+            CHECK(editor.openProject(url("hidden")) && goTo(10) == 10);
+            auto* add = named(window->contentItem(), QStringLiteral("addCover"));
+            CHECK(add);
+            QTest::mouseClick(window, Qt::LeftButton, {}, add->mapToScene({add->width() / 2, add->height() / 2}).toPoint());
+            CHECK(editor.sequence()->tracks.size() == 2 && clips(editor, 1)[0].frames == (Range{10, 159}) && editor.saved());
+            const auto field = [&](const char* name) { return named(window->contentItem(), QLatin1String(name)); };
+            CHECK(field("width")->isVisible() && field("width")->property("value") == 300 && field("height")->property("value") == 200 && field("blur")->property("value") == 50);
+            CHECK(!field("scale")->isVisible() && !field("left")->isVisible() && !field("speed")->isVisible() && !field("content")->isVisible());
+            CHECK(onScreen() == 10); // between the blocks
+            auto* outline = field("outline");
+            const QRectF canvas = preview->canvas();
+            const double unit = canvas.width() / fixtureWidth;
+            const auto edges = [&] { return QRectF(outline->position(), outline->size()); };
+            const auto pull = [&](QPointF grip, QPointF by) {
+                const QPoint begin = preview->mapToScene(grip).toPoint();
+                QTest::mousePress(window, Qt::LeftButton, {}, begin);
+                QTest::mouseMove(window, begin + (by / 2).toPoint());
+                QTest::mouseMove(window, begin + by.toPoint());
+                QTest::mouseRelease(window, Qt::LeftButton, {}, begin + by.toPoint());
+                wait([&] { return preview->settled(); });
+            };
+            CHECK(outline->isVisible() && std::abs(edges().width() - .3 * canvas.width()) < 1 && std::abs(edges().height() - .2 * canvas.height()) < 1);
+            pull(edges().center(), QPointF(-48, -40) * unit);
+            timeline->setCover(QStringLiteral("blur"), 50);
+            const int even = onScreen();
+            save("window-cover.png");
+            CHECK(even == 14); // the black block 2 between them has the same light as they have
+            CHECK(QMetaObject::invokeMethod(field("solid"), "click") && clips(editor, 1)[0].cover.blur == Rational{0} && onScreen() == 0);
+            CHECK(!field("blur")->isVisible() && field("solid")->property("checked").toBool());
+            CHECK(goTo(9) == 9 && !outline->isVisible() && goTo(10) == 0 && outline->isVisible());
+            // A corner moves alone, in one edit.
+            const QRectF smaller = edges();
+            const auto placed = digest(*editor.sequence());
+            pull(smaller.bottomRight() - QPointF(1, 1), QPointF(40, 12));
+            const QRectF grown = edges();
+            CHECK(std::abs(grown.left() - smaller.left()) < 1 && std::abs(grown.top() - smaller.top()) < 1);
+            CHECK(std::abs(grown.width() - smaller.width() - 40) < 1.5 && std::abs(grown.height() - smaller.height() - 12) < 1.5);
+            pull(grown.topLeft() + QPointF(1, 1), QPointF(500, 500)); // it cannot turn over
+            CHECK(edges().width() > 4 && edges().width() < 12 && std::abs(edges().right() - grown.right()) < 1.5);
+            CHECK(editor.undo() && editor.undo() && digest(*editor.sequence()) == placed && onScreen() == 0);
+            // The export hides the same.
+            CHECK(exporter->start(url("hidden.mkv"), 0, 1, 8, 12));
+            wait([&] { return !exporter->running(); });
+            CHECK(exporter->succeeded() && place.mkdir(QStringLiteral("hidden-seen")) && editor.createProject(url("hidden-seen")) && editor.importMedia({url("hidden.mkv")}));
+            wait([&] { return !editor.importing(); });
+            CHECK(goTo(1) == 9 && goTo(2) == 0);
+        }
         // Subtitles, read after the picture that sets the frame rate.
         const auto put = [&](const char* name, const QByteArray& content) {
             QFile target(place.filePath(QLatin1String(name)));

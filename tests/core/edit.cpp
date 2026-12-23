@@ -133,6 +133,37 @@ void textBelongsToOneClip() {
     CHECK(f.apply(WriteText{film, other}).error() == Error::InvalidArgument); // it shows a file
 }
 
+void coversHide() {
+    Fixture f;
+    const Cover box{Rational(1, 3), Rational(1, 5), Rational(1, 20)};
+    const auto insert = [&](TrackId track, Cover cover, Placement placement = {}, Text text = {}) {
+        Clip clip{{}, {}, f.asset, {0, 20}, Rational{0}, Rational{1}, false, placement};
+        clip.cover = cover;
+        clip.text = std::move(text);
+        return f.apply(std::vector<InsertClip>{{track, clip}});
+    };
+    Placement larger, cropped, moved;
+    larger.scale = Rational{2};
+    cropped.left = Rational(1, 10);
+    moved.x = Rational(1, 4);
+    moved.opacity = Rational(1, 2);
+    CHECK(!insert(f.audio, box) && !insert(f.video, box, larger) && !insert(f.video, box, cropped) && !insert(f.video, box, {}, {"words"}));
+    for (const Cover& bad : {Cover{box.width, Rational{0}, {}}, {Rational{0}, box.height, {}}, {Rational{3}, box.height, {}}, {box.width, Rational{3}, {}},
+                             {box.width, box.height, Rational{1}}, {box.width, box.height, Rational{-1}}, {Rational{-1}, box.height, {}}})
+        CHECK(!insert(f.video, bad));
+    const auto added = insert(f.video, box, moved);
+    CHECK(added);
+    const ClipId id = added->clips[0].after->id;
+    const auto before = f.session.snapshot();
+    const Cover solid{Rational{1}, Rational(1, 2), Rational{0}};
+    CHECK(f.apply(CoverClip{id, {}, solid}) && f.clips(0)[0].cover == solid && f.clips(0)[0].placement == Placement{} && digest(*f.session.snapshot()) != digest(*before));
+    CHECK(f.apply(SplitClip{id, 5}) && f.clips(0)[1].cover == solid);
+    CHECK(!f.apply(CoverClip{id, {}, {}}) && !f.apply(PlaceClip{id, larger}) && !f.apply(WriteText{id, {"words"}}));
+    CHECK(f.session.undo(f.session.revision()) && f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *before));
+    const ClipId film = f.pair({30, 40}, Rational{0});
+    CHECK(!f.apply(CoverClip{film, {}, box})); // it shows a file
+}
+
 void mediaCanMove() {
     Fixture f;
     const ClipId id = f.pair({0, 10}, Rational{0});
@@ -559,6 +590,7 @@ int main() {
     mediaCanMove();
     markersStay();
     cutsParts();
+    coversHide();
     rejectionsChangeNothing();
     rollKeepsBothSidesLinked();
     clipsChangeTracks();

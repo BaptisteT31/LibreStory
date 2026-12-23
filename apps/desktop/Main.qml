@@ -259,7 +259,7 @@ ApplicationWindow {
             anchors { fill: parent; leftMargin: 8; rightMargin: 12 }
             Tool { text: qsTr("New…"); onClicked: newFolder.open() }
             Tool { text: qsTr("Open…"); onClicked: openFolder.open() }
-            Tool { text: qsTr("Sample…"); onClicked: sampleFolder.open() }
+            Tool { text: qsTr("Sample…"); visible: !window.editor.open; onClicked: sampleFolder.open() }
             Tool {
                 text: window.editor.importing ? qsTr("Stop import") : qsTr("Import…")
                 enabled: window.editor.importing || importFiles.allowed
@@ -293,6 +293,14 @@ ApplicationWindow {
                 ToolTip.text: qsTr("Add five seconds of text at the playhead")
                 enabled: window.editor.open && !window.editor.readOnly
                 onClicked: { timeline.addText(); content.forceActiveFocus(); content.selectAll(); }
+            }
+            Tool {
+                objectName: "addCover"
+                text: qsTr("Blur")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Hide a part of the picture for five seconds from the playhead on")
+                enabled: window.editor.open && !window.editor.readOnly
+                onClicked: timeline.addCover()
             }
             Tool {
                 text: qsTr("Marker")
@@ -367,19 +375,25 @@ ApplicationWindow {
                 readonly property var place: timeline.placement
                 property point moved: Qt.point(0, 0) // while dragging, in pixels
                 property real factor: 1
-                readonly property real wide: preview.fitted.width * (place.scale ?? 100) / 100 * factor
-                readonly property real tall: preview.fitted.height * (place.scale ?? 100) / 100 * factor
+                property point grown: Qt.point(0, 0) // of a cover, whose corners are free
+                readonly property var cover: timeline.cover
+                readonly property bool covers: cover.width !== undefined
+                readonly property real wide: covers ? preview.fitted.width * cover.width / 100 + grown.x : preview.fitted.width * (place.scale ?? 100) / 100 * factor
+                readonly property real tall: covers ? preview.fitted.height * cover.height / 100 + grown.y : preview.fitted.height * (place.scale ?? 100) / 100 * factor
                 readonly property real middleX: preview.canvas.x + preview.canvas.width * (0.5 + (place.x ?? 0) / 100) + moved.x
                 readonly property real middleY: preview.canvas.y + preview.canvas.height * (0.5 + (place.y ?? 0) / 100) + moved.y
                 function finish() {
                     const x = (place.x ?? 0) + 100 * moved.x / preview.canvas.width;
                     const y = (place.y ?? 0) + 100 * moved.y / preview.canvas.height;
                     const scale = Math.max(0.1, Math.min(10000, (place.scale ?? 100) * factor));
-                    moved = Qt.point(0, 0);
+                    const width = 100 * wide / preview.canvas.width, height = 100 * tall / preview.canvas.height;
+                    const resized = grown.x !== 0 || grown.y !== 0;
+                    moved = grown = Qt.point(0, 0);
                     factor = 1;
-                    timeline.placeAt(x, y, scale);
+                    if (resized) timeline.coverAt(x, y, width, height);
+                    else timeline.placeAt(x, y, scale);
                 }
-                visible: preview.fitted.width > 0 && place.scale !== undefined && !player.playing && !window.editor.readOnly
+                visible: preview.fitted.width > 0 && place.x !== undefined && !player.playing && !window.editor.readOnly
                 x: middleX - wide / 2 + wide * (place.left ?? 0) / 100
                 y: middleY - tall / 2 + tall * (place.top ?? 0) / 100
                 width: wide * (1 - ((place.left ?? 0) + (place.right ?? 0)) / 100)
@@ -420,6 +434,7 @@ ApplicationWindow {
                         color: "#ffb363"
                         MouseArea {
                             property real from
+                            property point start
                             function reach(mouse) {
                                 const at = mapToItem(preview, mouse.x, mouse.y);
                                 return Math.max(1, Math.hypot(at.x - outline.middleX, at.y - outline.middleY));
@@ -427,10 +442,21 @@ ApplicationWindow {
                             anchors { fill: parent; margins: -4 }
                             cursorShape: index % 3 ? Qt.SizeBDiagCursor : Qt.SizeFDiagCursor
                             preventStealing: true
-                            onPressed: mouse => from = reach(mouse)
-                            onPositionChanged: mouse => outline.factor = reach(mouse) / from
+                            onPressed: mouse => { from = reach(mouse); start = mapToItem(preview, mouse.x, mouse.y); }
+                            onPositionChanged: mouse => {
+                                if (!outline.covers) {
+                                    outline.factor = reach(mouse) / from;
+                                    return;
+                                }
+                                // The opposite corner stays.
+                                const at = mapToItem(preview, mouse.x, mouse.y), right = index % 2 ? 1 : -1, down = index > 1 ? 1 : -1;
+                                const x = Math.max(8 - (outline.wide - outline.grown.x), right * (at.x - start.x));
+                                const y = Math.max(8 - (outline.tall - outline.grown.y), down * (at.y - start.y));
+                                outline.grown = Qt.point(x, y);
+                                outline.moved = Qt.point(right * x / 2, down * y / 2);
+                            }
                             onReleased: outline.finish()
-                            onCanceled: outline.factor = 1
+                            onCanceled: { outline.factor = 1; outline.moved = outline.grown = Qt.point(0, 0); }
                         }
                     }
                 }
@@ -486,8 +512,10 @@ ApplicationWindow {
         anchors { right: parent.right; top: parent.top; bottom: editing.top }
         width: 240
         visible: window.editor.open
-        readonly property var values: Object.assign({}, timeline.placement, timeline.levels)
+        readonly property var values: Object.assign({}, timeline.placement, timeline.levels, timeline.cover)
         readonly property bool text: timeline.text.clip !== undefined
+        readonly property bool cover: values.width !== undefined
+        readonly property bool file: !text && !cover // shows or plays one
         enabled: values.fadeIn !== undefined && !window.editor.readOnly
         contentWidth: availableWidth
         GridLayout {
@@ -498,7 +526,7 @@ ApplicationWindow {
             Label {
                 Layout.columnSpan: 2
                 Layout.margins: 8
-                text: placing.enabled ? (placing.text ? qsTr("Selected text") : placing.values.volume === undefined ? qsTr("Selected picture") : qsTr("Selected sound")) : qsTr("Select a clip")
+                text: placing.enabled ? (placing.text ? qsTr("Selected text") : placing.cover ? qsTr("Selected blur") : placing.values.volume === undefined ? qsTr("Selected picture") : qsTr("Selected sound")) : qsTr("Select a clip")
                 color: "#aebacd"
             }
             TextArea {
@@ -596,6 +624,9 @@ ApplicationWindow {
                     { field: "fadeIn", label: qsTr("Fade in (s)"), from: 0, to: 3600, step: 1 },
                     { field: "fadeOut", label: qsTr("Fade out (s)"), from: 0, to: 3600, step: 1 },
                     { field: "crossfade", label: qsTr("Crossfade (s)"), from: 0, to: 3600, step: 1 },
+                    { field: "blur", label: qsTr("Strength (%)"), from: 0.1, to: 50 },
+                    { field: "width", label: qsTr("Width (%)"), from: 0.1, to: 200 },
+                    { field: "height", label: qsTr("Height (%)"), from: 0.1, to: 200 },
                     { field: "x", label: qsTr("Horizontal (%)"), from: -10000, to: 10000 },
                     { field: "y", label: qsTr("Vertical (%)"), from: -10000, to: 10000 },
                     { field: "scale", label: qsTr("Scale (%)"), from: 0.1, to: 10000 },
@@ -611,7 +642,8 @@ ApplicationWindow {
                     Layout.columnSpan: 2
                     Layout.leftMargin: 8
                     // Only what the selected clip has.
-                    visible: (!placing.text || modelData.field !== "speed") && placing.values[modelData.field] !== undefined || (placing.values.fadeIn === undefined && modelData.field !== "volume")
+                    visible: (placing.file || modelData.field !== "speed") && placing.values[modelData.field] !== undefined && !(modelData.field === "blur" && placing.values.blur === 0)
+                             || (placing.values.fadeIn === undefined && !["volume", "blur", "width", "height"].includes(modelData.field))
                     Label { text: line.modelData.label; Layout.preferredWidth: 92; opacity: placing.enabled ? 1 : 0.4 }
                     SpinBox {
                         id: box
@@ -628,6 +660,7 @@ ApplicationWindow {
                         valueFromText: (text, locale) => Math.round(Number.fromLocaleString(locale, text) * 10)
                         validator: DoubleValidator { decimals: 1; notation: DoubleValidator.StandardNotation }
                         onValueModified: line.modelData.field in timeline.levels ? timeline.setLevel(line.modelData.field, value / 10)
+                                         : line.modelData.field in timeline.cover ? timeline.setCover(line.modelData.field, value / 10)
                                                                                 : timeline.place(line.modelData.field, value / 10)
                         Accessible.name: line.modelData.label
                         // Enter ends the typing, so that Ctrl+Z and Space work on the edit again.
@@ -639,11 +672,24 @@ ApplicationWindow {
                 }
             }
             CheckBox {
+                objectName: "solid"
+                visible: placing.cover
+                Layout.columnSpan: 2
+                Layout.leftMargin: 4
+                text: qsTr("Plain black")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("The safe choice for passwords and names. A weak blur can sometimes be read")
+                checked: placing.values.blur === 0
+                focusPolicy: Qt.TabFocus
+                nextCheckState: () => checkState
+                onClicked: timeline.setCover("blur", placing.values.blur === 0 ? 5 : 0)
+            }
+            CheckBox {
                 objectName: "reversed"
                 Layout.columnSpan: 2
                 Layout.leftMargin: 4
                 text: qsTr("Play backwards")
-                visible: !placing.text
+                visible: placing.file
                 enabled: placing.enabled
                 checked: placing.values.reversed ?? false
                 focusPolicy: Qt.TabFocus
@@ -655,7 +701,7 @@ ApplicationWindow {
                 Layout.columnSpan: 2
                 Layout.leftMargin: 8
                 text: qsTr("Cut silences…")
-                visible: !placing.text
+                visible: placing.file
                 enabled: placing.enabled
                 onClicked: silences.open()
             }

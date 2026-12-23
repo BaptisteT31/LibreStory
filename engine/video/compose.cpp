@@ -163,9 +163,104 @@ void forRows(int rows, int workers, const Work& work) {
     run(0);
 }
 
+int workersFor(std::size_t pixels) {
+    return static_cast<int>(std::min<std::size_t>(pixels / 200'000 + 1, std::clamp(std::thread::hardware_concurrency(), 1u, 8u)));
+}
+
+using Light = std::array<float, 3>;
+
+// The mean of 2 * reach + 1 values around each one. The first and last value repeat.
+void smooth(Light* values, std::size_t count, std::size_t stride, int reach, std::vector<Light>& line) {
+    line.resize(count);
+    for (std::size_t i = 0; i < count; ++i) line[i] = values[i * stride];
+    const auto at = [&](std::ptrdiff_t i) -> const Light& { return line[static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(i, 0, std::ssize(line) - 1))]; };
+    std::array<double, 3> sum{};
+    for (int i = -reach; i <= reach; ++i)
+        for (std::size_t c = 0; c < 3; ++c) sum[c] += static_cast<double>(at(i)[c]);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto here = static_cast<std::ptrdiff_t>(i);
+        for (std::size_t c = 0; c < 3; ++c) {
+            values[i * stride][c] = static_cast<float>(sum[c] / (2 * reach + 1));
+            sum[c] += static_cast<double>(at(here + reach + 1)[c]) - static_cast<double>(at(here - reach)[c]);
+        }
+    }
+}
+
+// Hides a rectangle of the canvas. A wide blur works on cells of several pixels, which
+// is faster and leaves less to recover.
+void hide(const Curve& curve, Image& canvas, const Drawing& drawing) {
+    const Cover& cover = drawing.cover;
+    const auto side = [](const Rational& part, int pixels, const Rational& offset) {
+        const double wanted = real(part) * pixels;
+        return Side(static_cast<int>(wanted + 0.5), pixels, wanted, real(offset), 0, 0);
+    };
+    const Side across = side(cover.width, canvas.width, drawing.placement.x), down = side(cover.height, canvas.height, drawing.placement.y);
+    const auto opacity = static_cast<std::uint32_t>(real(drawing.placement.opacity) * 65536 + 0.5);
+    const int width = across.last - across.first, height = down.last - down.first;
+    if (width <= 0 || height <= 0 || opacity == 0) return;
+    const int workers = workersFor(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+    const auto row = [&](int y) {
+        return canvas.pixels.data() + static_cast<std::size_t>(down.first + y) * static_cast<std::size_t>(canvas.width) + across.first;
+    };
+    if (cover.blur == Rational{0}) {
+        forRows(height, workers, [&](int y, int) {
+            for (std::uint32_t *pixel = row(y), *end = pixel + width; pixel != end; ++pixel) *pixel = mixed(curve, *pixel, 0xff000000, opacity);
+        });
+        return;
+    }
+    const double radius = std::max(1., real(cover.blur) * canvas.height);
+    const int cell = std::max(1, static_cast<int>(radius / 9));
+    const int reach = std::max(1, static_cast<int>(radius / (3 * cell) + 0.5)); // of each of three passes
+    const auto columns = static_cast<std::size_t>((width + cell - 1) / cell), rows = static_cast<std::size_t>((height + cell - 1) / cell);
+    std::vector<Light> cells(columns * rows);
+    forRows(static_cast<int>(rows), workers, [&](int r, int) {
+        const int top = r * cell, bottom = std::min(height, top + cell);
+        for (std::size_t c = 0; c < columns; ++c) {
+            const int left = static_cast<int>(c) * cell, right = std::min(width, left + cell);
+            std::array<std::uint64_t, 3> sum{};
+            for (int y = top; y < bottom; ++y)
+                for (const std::uint32_t *pixel = row(y) + left, *end = row(y) + right; pixel != end; ++pixel)
+                    for (std::size_t k = 0; k < 3; ++k) sum[k] += curve.light[*pixel >> (8 * k) & 255];
+            for (std::size_t k = 0; k < 3; ++k)
+                cells[static_cast<std::size_t>(r) * columns + c][k] = static_cast<float>(sum[k]) / static_cast<float>((right - left) * (bottom - top));
+        }
+    });
+    std::vector<std::vector<Light>> lines(static_cast<std::size_t>(workers));
+    forRows(static_cast<int>(rows), workers, [&](int r, int worker) {
+        for (int pass = 0; pass < 3; ++pass) smooth(&cells[static_cast<std::size_t>(r) * columns], columns, 1, reach, lines[static_cast<std::size_t>(worker)]);
+    });
+    forRows(static_cast<int>(columns), workers, [&](int c, int worker) {
+        for (int pass = 0; pass < 3; ++pass) smooth(&cells[static_cast<std::size_t>(c)], rows, columns, reach, lines[static_cast<std::size_t>(worker)]);
+    });
+    // Back to pixels, between the middles of the cells.
+    struct Between { std::size_t a, b; float share; };
+    const auto between = [&](int pixel, std::size_t count) {
+        const float at = std::clamp((static_cast<float>(pixel) + 0.5f) / static_cast<float>(cell) - 0.5f, 0.f, static_cast<float>(count - 1));
+        const auto low = static_cast<std::size_t>(at);
+        return Between{low, std::min(low + 1, count - 1), at - static_cast<float>(low)};
+    };
+    std::vector<Between> steps;
+    for (int x = 0; x < width; ++x) steps.push_back(between(x, columns));
+    forRows(height, workers, [&](int y, int) {
+        const Between v = between(y, rows);
+        const Light *a = &cells[v.a * columns], *b = &cells[v.b * columns];
+        std::uint32_t* const out = row(y);
+        for (int x = 0; x < width; ++x) {
+            const Between& h = steps[static_cast<std::size_t>(x)];
+            std::uint32_t color = 0xff000000;
+            for (std::size_t k = 0; k < 3; ++k) {
+                const float above = a[h.a][k] + (a[h.b][k] - a[h.a][k]) * h.share, below = b[h.a][k] + (b[h.b][k] - b[h.a][k]) * h.share;
+                color |= std::uint32_t{curve.code[static_cast<std::size_t>(std::clamp(above + (below - above) * v.share + 0.5f, 0.f, 65535.f))]} << (8 * k);
+            }
+            out[x] = opacity == 65536 ? color : mixed(curve, out[x], color, opacity);
+        }
+    });
+}
+
 } // namespace
 
 bool covers(const Drawing& drawing, int width, int height) {
+    if (drawing.cover) return false;
     const auto [x, y] = area(drawing, width, height);
     return !drawing.picture->transparent && drawing.placement.opacity == Rational{1} && x.first == 0 && y.first == 0 && x.last == width && y.last == height;
 }
@@ -173,29 +268,59 @@ bool covers(const Drawing& drawing, int width, int height) {
 Image compose(std::span<const Drawing> drawings, int width, int height) {
     if (width <= 0 || height <= 0) throw std::invalid_argument("A canvas needs a size");
     static const Curve curve;
-    std::vector<Ready> ready;
-    ready.reserve(drawings.size());
-    for (const auto& drawing : drawings) ready.emplace_back(drawing, width, height);
     const auto columns = static_cast<std::size_t>(width);
-    const std::size_t pixels = columns * static_cast<std::size_t>(height);
     Image canvas{width, height, {}};
-    canvas.pixels.assign(pixels, 0xff000000);
-    const int workers = static_cast<int>(std::min<std::size_t>(pixels / 200'000 + 1, std::clamp(std::thread::hardware_concurrency(), 1u, 8u)));
-    // One row for each worker: the background of the first picture of a crossfade.
-    std::vector<std::uint32_t> backgrounds(columns * static_cast<std::size_t>(workers));
-    forRows(height, workers, [&](int y, int worker) {
-        std::uint32_t* const row = canvas.pixels.data() + static_cast<std::size_t>(y) * columns;
-        std::uint32_t* const background = backgrounds.data() + static_cast<std::size_t>(worker) * columns;
-        for (std::size_t i = 0; i < ready.size(); ++i) {
-            if (i + 1 < ready.size() && drawings[i + 1].share < Rational{1}) std::copy_n(row, columns, background);
-            if (i == 0 || drawings[i].share >= Rational{1}) {
-                ready[i].draw(curve, y, row);
-                continue;
+    canvas.pixels.assign(columns * static_cast<std::size_t>(height), 0xff000000);
+    // Drawings without a cover go row by row, all at once.
+    const auto draw = [&](Image& onto, std::span<const Drawing> some) {
+        if (some.empty()) return;
+        std::vector<Ready> ready;
+        ready.reserve(some.size());
+        for (const auto& drawing : some) ready.emplace_back(drawing, width, height);
+        const int workers = workersFor(onto.pixels.size());
+        // One row for each worker: the background of the first picture of a crossfade.
+        std::vector<std::uint32_t> backgrounds(columns * static_cast<std::size_t>(workers));
+        forRows(height, workers, [&](int y, int worker) {
+            std::uint32_t* const row = onto.pixels.data() + static_cast<std::size_t>(y) * columns;
+            std::uint32_t* const background = backgrounds.data() + static_cast<std::size_t>(worker) * columns;
+            for (std::size_t i = 0; i < ready.size(); ++i) {
+                if (i + 1 < ready.size() && some[i + 1].share < Rational{1}) std::copy_n(row, columns, background);
+                if (i == 0 || some[i].share >= Rational{1}) {
+                    ready[i].draw(curve, y, row);
+                    continue;
+                }
+                ready[i].draw(curve, y, background);
+                for (std::size_t x = 0; x < columns; ++x) row[x] = mixed(curve, row[x], background[x], ready[i].share);
             }
-            ready[i].draw(curve, y, background);
-            for (std::size_t x = 0; x < columns; ++x) row[x] = mixed(curve, row[x], background[x], ready[i].share);
+        });
+    };
+    const auto one = [&](Image& onto, const Drawing& drawing) {
+        if (drawing.cover) hide(curve, onto, drawing);
+        else draw(onto, {&drawing, 1});
+    };
+    std::size_t waiting = 0; // the first drawing that is not on the canvas yet
+    for (std::size_t i = 0; i < drawings.size();) {
+        const bool pair = i + 1 < drawings.size() && drawings[i + 1].share < Rational{1};
+        const std::size_t next = i + (pair ? 2 : 1);
+        if (drawings[i].cover || (pair && drawings[i + 1].cover)) {
+            draw(canvas, drawings.subspan(waiting, i - waiting));
+            if (pair) {
+                Image second = canvas;
+                one(canvas, drawings[i]);
+                one(second, drawings[i + 1]);
+                const auto share = static_cast<std::uint32_t>(real(drawings[i + 1].share) * 65536 + 0.5);
+                forRows(height, workersFor(canvas.pixels.size()), [&](int y, int) {
+                    for (std::size_t at = static_cast<std::size_t>(y) * columns, end = at + columns; at < end; ++at)
+                        canvas.pixels[at] = mixed(curve, canvas.pixels[at], second.pixels[at], share);
+                });
+            } else {
+                hide(curve, canvas, drawings[i]);
+            }
+            waiting = next;
         }
-    });
+        i = next;
+    }
+    draw(canvas, drawings.subspan(waiting));
     return canvas;
 }
 

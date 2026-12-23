@@ -37,7 +37,9 @@ public:
         bool entering = false;
         bool side = false; // see Layer
         Text text = {};    // instead of a file
-        bool empty() const { return file.empty() && text.content.empty(); }
+        Cover cover = {};  // the same
+        bool drawn() const { return cover || !text.content.empty(); }
+        bool empty() const { return file.empty() && !drawn(); }
     };
     using Targets = std::vector<Target>; // top to bottom
     using Shared = std::shared_ptr<const Image>;
@@ -47,6 +49,7 @@ public:
             Placement placement;
             Rational share{1}; // see Drawing
             ClipId clip = {};
+            Cover cover = {}; // instead of the image
         };
         std::vector<Picture> pictures; // top to bottom
         QString problem;               // why others are missing, or nothing
