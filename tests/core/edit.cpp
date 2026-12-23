@@ -101,7 +101,7 @@ void closesGaps() {
     CHECK(f.clips(0)[0].frames == (Range{0, 40}) && f.clips(1)[0].frames == (Range{0, 40}) && f.clips(2)[1].frames == (Range{165, 175}));
     CHECK(f.session.undo(f.session.revision()) && f.session.undo(f.session.revision()) && f.session.undo(f.session.revision()));
     // Nothing moves on a locked track, so nothing moves at all.
-    CHECK(f.session.undo(f.session.revision()) && f.session.setLocked(music, true));
+    CHECK(f.session.undo(f.session.revision()) && f.session.setState(music, {.locked = true}));
     rejected(f, CloseGap{f.video, 55}, Error::LockedTrack);
     rejected(f, RemoveClip{b, true}, Error::LockedTrack);
 }
@@ -134,10 +134,10 @@ void rejectionsChangeNothing() {
     rejected(f, std::vector<InsertClip>{{f.video, bad}}, Error::InvalidArgument);
 
     // A lock on the sound track protects the whole linked pair.
-    CHECK(f.session.setLocked(f.audio, true));
+    CHECK(f.session.setState(f.audio, {.locked = true}));
     rejected(f, MoveClip{b, 5}, Error::LockedTrack);
     CHECK(f.session.undo(f.session.revision()).error() == Error::LockedTrack);
-    CHECK(f.session.setLocked(f.audio, false));
+    CHECK(f.session.setState(f.audio, {}));
 
     const auto stale = f.session.revision();
     CHECK(f.apply(MoveClip{b, 5}));
@@ -186,7 +186,7 @@ void clipsChangeTracks() {
     CHECK(equal(*f.session.snapshot(), *before));
     rejected(f, MoveClip{id, 0, f.audio}, Error::InvalidArgument);
     rejected(f, MoveClip{id, 0, {999}}, Error::UnknownTrack);
-    CHECK(f.session.setLocked(upper, true));
+    CHECK(f.session.setState(upper, {.locked = true}));
     rejected(f, MoveClip{id, 0, upper}, Error::LockedTrack);
 }
 
@@ -234,7 +234,7 @@ void placementBelongsToOnePicture() {
     refused([](Placement& p) { p.top = p.bottom = Rational(1, 2); });
     refused([](Placement& p) { p.opacity = Rational(3, 2); });
     refused([](Placement& p) { p.opacity = Rational(-1, 2); });
-    CHECK(f.session.setLocked(f.video, true));
+    CHECK(f.session.setState(f.video, {.locked = true}));
     rejected(f, PlaceClip{id, corner}, Error::LockedTrack);
 }
 

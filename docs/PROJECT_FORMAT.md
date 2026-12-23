@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 5 · Not stable yet.** Schema 1 to 4 projects still open. The first edit or save writes them as schema 5. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 6 · Not stable yet.** Schema 1 to 5 projects still open. The first edit or save writes them as schema 6. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -16,6 +16,8 @@ A project is one folder. Everything in it is UTF-8 text.
 One JSON object with `schema`, `revision`, `nextId`, `rate`, `sampleRate`, `canvas`, `assets`, `tracks` and `checksum`. Numbers are integers. Exact times and rates are `[numerator, denominator]`. A clip stores its frame range in the sequence, the lowest source time it uses in seconds, its speed and its direction.
 
 `canvas` is the picture size of the sequence in pixels, `[width, height]`. Both are even. Schema 1 and 2 had none and use 1920 by 1080.
+
+A track has `locked`, `muted` and `solo`. A muted track is not heard or seen. As soon as one track has `solo`, neither are the tracks of the same kind without it. Schema 1 to 5 had only `locked`.
 
 A picture clip that does not simply fill the canvas also has a `placement`. All its values are fractions:
 

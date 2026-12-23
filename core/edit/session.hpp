@@ -70,7 +70,8 @@ public:
 
     Result<AssetId> addAsset(Asset);
     TrackId addTrack(TrackKind);
-    Result<std::uint64_t> setLocked(TrackId, bool);
+    // Not in the undo history, like addTrack().
+    Result<std::uint64_t> setState(TrackId, TrackState);
     LinkId newLink() { return {nextId_++}; }
 
     Result<ChangeSet> apply(std::uint64_t base, const Command&);

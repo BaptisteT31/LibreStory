@@ -307,7 +307,7 @@ Sequence changed(const Sequence& base, const std::vector<ClipChange>& changes) {
         const TrackId id = shared->id;
         if (std::none_of(changes.begin(), changes.end(), [&](const auto& c) { return c.track == id; }))
             continue;
-        if (shared->locked) throw Rejected{Error::LockedTrack};
+        if (shared->state.locked) throw Rejected{Error::LockedTrack};
         auto track = std::make_shared<Track>(*shared);
         // Closing a gap can change every clip, so each one is looked up by its id.
         std::map<std::uint64_t, const Clip*> old;
@@ -365,6 +365,13 @@ std::optional<Range> gapAt(const Track& track, std::int64_t frame) {
     return Range{next == track.clips.begin() ? 0 : std::prev(next)->frames.end, next->frames.start};
 }
 
+bool active(const Sequence& sequence, const Track& track) {
+    if (track.state.muted) return false;
+    return track.state.solo || std::none_of(sequence.tracks.begin(), sequence.tracks.end(), [&](const auto& other) {
+        return other->kind == track.kind && other->state.solo;
+    });
+}
+
 Rational sourceSpan(const Sequence& sequence, const Clip& clip, std::int64_t frames) {
     return Rational{frames} / sequence.rate * clip.speed;
 }
@@ -410,7 +417,9 @@ std::uint64_t digest(const Sequence& sequence) {
     for (const auto& track : sequence.tracks) {
         hash.add(track->id.value);
         hash.add(std::uint64_t{track->kind == TrackKind::Audio});
-        hash.add(std::uint64_t{track->locked});
+        hash.add(std::uint64_t{track->state.locked});
+        hash.add(std::uint64_t{track->state.muted});
+        hash.add(std::uint64_t{track->state.solo});
         hash.add(std::uint64_t{track->clips.size()});
         for (const auto& clip : track->clips) {
             hash.add(clip.id.value);
@@ -502,18 +511,18 @@ Result<AssetId> Session::addAsset(Asset asset) {
 TrackId Session::addTrack(TrackKind kind) {
     Sequence next = *current_;
     const TrackId id{nextId_++};
-    next.tracks.push_back(std::make_shared<const Track>(Track{id, kind, false, {}}));
+    next.tracks.push_back(std::make_shared<const Track>(Track{id, kind, {}, {}}));
     current_ = std::make_shared<const Sequence>(std::move(next));
     ++revision_;
     return id;
 }
 
-Result<std::uint64_t> Session::setLocked(TrackId id, bool locked) {
+Result<std::uint64_t> Session::setState(TrackId id, TrackState state) {
     Sequence next = *current_;
     for (auto& shared : next.tracks) {
         if (shared->id != id) continue;
         auto track = std::make_shared<Track>(*shared);
-        track->locked = locked;
+        track->state = state;
         shared = std::move(track);
         current_ = std::make_shared<const Sequence>(std::move(next));
         return ++revision_;

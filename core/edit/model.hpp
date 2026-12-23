@@ -70,10 +70,17 @@ struct Clip {
 
 enum class TrackKind { Video, Audio };
 
+struct TrackState {
+    bool locked = false; // its clips cannot be changed
+    bool muted = false;  // not heard or seen
+    bool solo = false;   // the tracks of its kind without this are not heard or seen
+    friend bool operator==(const TrackState&, const TrackState&) = default;
+};
+
 struct Track {
     TrackId id;
     TrackKind kind = TrackKind::Video;
-    bool locked = false;
+    TrackState state = {};
     std::vector<Clip> clips; // sorted, never overlapping
     friend bool operator==(const Track&, const Track&) = default;
 };
@@ -88,6 +95,8 @@ struct Sequence {
     std::vector<std::shared_ptr<const Track>> tracks; // bottom to top
 };
 
+// Whether a track is heard or seen. A muted track is not, even with solo.
+bool active(const Sequence&, const Track&);
 // Source time covered by a number of frames at the speed of a clip.
 Rational sourceSpan(const Sequence&, const Clip&, std::int64_t frames);
 // Frames of levels.crossfade that can be shown. The clip before must end where this

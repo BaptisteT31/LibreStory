@@ -143,9 +143,13 @@ void execute(Session& session, const std::string& verb, std::istream& in) {
     else if (verb == "tail") { const auto id = clipId(in); apply(TrimTail{id, read<std::int64_t>(in)}); }
     else if (verb == "roll") { const auto id = clipId(in); apply(RollTail{id, read<std::int64_t>(in)}); }
     else if (verb == "slip") { const auto id = clipId(in); apply(SlipClip{id, rational(in)}); }
-    else if (verb == "lock") {
+    else if (verb == "lock" || verb == "mute" || verb == "solo") {
         const TrackId id{read<std::uint64_t>(in)};
-        const auto result = session.setLocked(id, read<std::string>(in) == "on");
+        TrackState state;
+        for (const auto& track : session.snapshot()->tracks)
+            if (track->id == id) state = track->state;
+        (verb == "lock" ? state.locked : verb == "mute" ? state.muted : state.solo) = read<std::string>(in) == "on";
+        const auto result = session.setState(id, state);
         if (result) std::cout << "ok\n";
         else std::cout << "error " << name(result.error()) << '\n';
     } else if (verb == "undo") print(session.undo(session.revision()));

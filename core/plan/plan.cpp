@@ -13,7 +13,10 @@ Result<std::shared_ptr<const Plan>> Plan::compile(const Sequence& sequence, Rang
 
     try {
         std::vector<std::int64_t> cuts{frames.start, frames.end};
+        std::vector<char> shown; // for each track
         for (const auto& track : sequence.tracks) {
+            shown.push_back(active(sequence, *track));
+            if (!shown.back()) continue;
             const Clip* before = nullptr;
             for (const auto& clip : track->clips) {
                 const std::int64_t entered = clip.frames.start + (clip.levels.crossfade ? crossfade(sequence, before, clip) : 0);
@@ -38,6 +41,7 @@ Result<std::shared_ptr<const Plan>> Plan::compile(const Sequence& sequence, Rang
         for (std::size_t i = 1; i < cuts.size(); ++i) {
             Span span{{cuts[i - 1], cuts[i]}, {}, {}};
             for (std::size_t t = 0; t < sequence.tracks.size(); ++t) {
+                if (!shown[t]) continue;
                 const Track& track = *sequence.tracks[t];
                 auto& [next, side] = cursors[t];
                 while (next < track.clips.size() && track.clips[next].frames.end <= span.frames.start) {

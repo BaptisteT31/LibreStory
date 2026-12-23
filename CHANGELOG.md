@@ -23,6 +23,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - A sound level meter. Sound that would exceed full scale is lowered smoothly instead of being cut off.
 - Volume for each sound, and fades for sounds and pictures.
 - Fix a few columns too many at the left of cropped videos that the CPU decodes.
+- Mute, solo and lock each track. Muted pictures are hidden, also in the export.
 - Sound clips show how loud they are over time.
 - Clips and their edges jump to nearby cuts, the playhead and the marks when they are dragged. Hold Shift to move freely.
 - Click an empty part of a track and press Delete to close it.
@@ -34,7 +35,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Shorten and extend clips by dragging their edges in the timeline.
 - Move and resize the selected picture with the mouse in the preview.
 - Crossfades between two neighboring clips, for pictures and sounds.
-- Project format 5. Formats 1 to 4 still open.
+- Project format 6. Formats 1 to 5 still open.
 - `librestory-headless`, a runner that applies edit commands and prints plans.
 - CMake build with debug and release presets, native tests and an independent Python model that checks random edits.
 - Architecture decision records 001 to 006.

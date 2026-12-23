@@ -442,18 +442,62 @@ ApplicationWindow {
         spacing: 0
         visible: window.editor.open
         Column {
-            Layout.preferredWidth: 48
+            Layout.preferredWidth: 108
             Layout.alignment: Qt.AlignTop
             Layout.topMargin: 28
             Repeater {
-                model: timeline.trackNames
-                Label {
-                    required property string modelData
-                    width: 48
+                // A number, so that an edit does not create the buttons again.
+                model: timeline.trackNames.length
+                Row {
+                    id: head
+                    required property int index
+                    readonly property string name: timeline.trackNames[index] ?? ""
+                    readonly property var state: timeline.trackStates[index] ?? ({})
                     height: timeline.rowHeight
-                    text: modelData
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                    spacing: 2
+                    Label {
+                        width: 34
+                        height: parent.height
+                        text: head.name
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    Repeater {
+                        model: ["muted", "solo", "locked"]
+                        Button {
+                            id: button
+                            required property string modelData
+                            readonly property bool on: head.state[modelData] ?? false
+                            readonly property string purpose: (modelData === "locked" ? qsTr("Lock %1")
+                                : modelData === "muted" ? (head.state.picture ? qsTr("Hide %1") : qsTr("Mute %1"))
+                                : head.state.picture ? qsTr("Show only %1") : qsTr("Play only %1")).arg(head.name)
+                            objectName: modelData + head.index
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 22
+                            height: 24
+                            padding: 0
+                            focusPolicy: Qt.TabFocus
+                            enabled: !window.editor.readOnly
+                            onClicked: timeline.toggleTrack(head.index, modelData)
+                            contentItem: Label {
+                                text: button.modelData[0].toUpperCase()
+                                color: button.on ? "#17191d" : "#aebacd"
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                            background: Rectangle {
+                                radius: 3
+                                color: button.on ? "#ffbd66" : button.hovered ? "#3a434e" : "#2a313a"
+                                border { width: button.visualFocus ? 2 : 0; color: "#65c7ff" }
+                            }
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 600
+                            ToolTip.text: purpose
+                            Accessible.name: purpose
+                            Accessible.checkable: true
+                            Accessible.checked: on
+                        }
+                    }
                 }
             }
         }
