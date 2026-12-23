@@ -2,6 +2,7 @@
 #pragma once
 #include <QElapsedTimer>
 #include <QTimer>
+#include <QVariantList>
 #include <array>
 #include <atomic>
 #include <deque>
@@ -28,14 +29,18 @@ class Player : public QObject {
     Q_PROPERTY(qreal right READ right NOTIFY levelChanged)
     // Whether loud sound was lowered to stay below full scale in the last second.
     Q_PROPERTY(bool limited READ limited NOTIFY levelChanged)
+    // The id of the chosen sound device, empty for the default of Windows. Kept in
+    // the settings of this user, not in the project.
+    Q_PROPERTY(QString device READ device NOTIFY deviceChanged)
 
 public:
     explicit Player(QObject* parent = nullptr);
     ~Player() override;
 
+    using Devices = std::function<std::vector<SoundDevice>()>;
     // For tests, while nothing plays. A device that stops counting for longer than
     // the patience is replaced by the system clock.
-    static void setOutputs(SoundOutputs, std::chrono::milliseconds patience = std::chrono::seconds{2});
+    static void setOutputs(SoundOutputs, std::chrono::milliseconds patience = std::chrono::seconds{2}, Devices = {});
 
     Editor* editor() const { return editor_; }
     void setEditor(Editor*);
@@ -47,6 +52,10 @@ public:
     qreal left() const { return level_[0]; }
     qreal right() const { return level_[1]; }
     bool limited() const { return limited_; }
+    QString device() const { return device_; }
+    // The default, the devices that are connected and the chosen one: value and text.
+    Q_INVOKABLE QVariantList devices() const;
+    Q_INVOKABLE void setDevice(const QString& id);
     // Times that the sound queue ran empty since play(), for tests and diagnostics.
     int interruptions() const { return state_->interruptions; }
 
@@ -60,6 +69,7 @@ Q_SIGNALS:
     void playingChanged();
     void messageChanged();
     void levelChanged();
+    void deviceChanged();
 
 private:
     struct Block { // of queued sound
@@ -72,6 +82,7 @@ private:
         std::atomic<int> interruptions{0};
         std::atomic<bool> finished{false};
         std::atomic<bool> silent{false}; // no device
+        std::atomic<bool> instead{false}; // the default plays, because the chosen device is gone
         std::mutex mutex;
         std::set<std::filesystem::path> failed;
         std::deque<Block> blocks; // not heard yet
@@ -84,12 +95,13 @@ private:
     void quiet();
     void restart();
     void say(const QString&);
-    void work(std::stop_token, std::int64_t first, std::int64_t last);
+    void work(std::stop_token, std::int64_t first, std::int64_t last, std::string device);
 
     Editor* editor_ = nullptr;
     Timeline* timeline_ = nullptr;
     bool playing_ = false;
     QString message_;
+    QString device_, deviceName_;
     std::shared_ptr<const Sequence> sequence_; // that is playing
     std::uint64_t project_ = 0;
     std::int64_t end_ = 0;   // frame after the last clip

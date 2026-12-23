@@ -4,6 +4,7 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QWheelEvent>
@@ -89,6 +90,10 @@ int main(int argc, char** argv) {
     qmlRegisterType<Exporter>("LibreStory", 1, 0, "Exporter");
     qmlRegisterUncreatableType<Editor>("LibreStory", 1, 0, "Editor", QString());
     QTemporaryDir first, second, fourth, fifth; // outlive the editor, which locks its project
+    const QTemporaryDir own; // not the settings of the person who runs this
+    QGuiApplication::setOrganizationName(QStringLiteral("LibreStory"));
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, own.path());
     const auto files = std::make_shared<FullDisk>();
     Editor editor(files);
     QQmlApplicationEngine engine;
@@ -497,8 +502,8 @@ int main(int argc, char** argv) {
     wait([&] { return !editor.importing(); });
     CHECK(clips(editor, 0)[0].frames == (Range{0, 90}) && clips(editor, 1)[0].frames == (Range{0, 90}));
     Speaker speaker;
-    const auto fake = [&](int rate) {
-        CHECK(rate == 48000);
+    const auto fake = [&](int rate, const std::string& id) {
+        CHECK(rate == 48000 && id.empty());
         return std::make_unique<FakeOutput>(speaker);
     };
     Player::setOutputs(fake, std::chrono::minutes{5}); // the clock often stands still here
@@ -601,9 +606,52 @@ int main(int argc, char** argv) {
     player->pause();
     CHECK(QFile::rename(place.filePath(QStringLiteral("play/gone.mkv")), place.filePath(QStringLiteral("play/both.mkv"))));
 
+    // Another device: chosen in the window, kept for the next start, and replaced by the default one when it is gone.
+    {
+        std::vector<SoundDevice> connected{{"desk", "Speakers"}, {"head", "Headset été"}};
+        std::vector<std::string> asked; // only read while the worker waits
+        const auto open = [&](int, const std::string& id) -> std::unique_ptr<SoundOutput> {
+            asked.push_back(id);
+            if (!id.empty() && std::none_of(connected.begin(), connected.end(), [&](const SoundDevice& d) { return d.id == id; })) return nullptr;
+            return std::make_unique<FakeOutput>(speaker);
+        };
+        Player::setOutputs(open, std::chrono::milliseconds{300}, [&] { return connected; });
+        CHECK(editor.openProject(folder) && editor.openProject(url("played")) && goTo(0) == 0);
+        auto* choice = window->findChild<QQuickItem*>(QStringLiteral("soundDevice"));
+        CHECK(choice && choice->isVisible());
+        CHECK(choice->property("displayText") == QStringLiteral("Default sound device"));
+        CHECK(QMetaObject::invokeMethod(choice, "refresh") && choice->property("count") == 3);
+        CHECK(choice->setProperty("currentIndex", 2) && QMetaObject::invokeMethod(choice, "activated", Q_ARG(int, 2)));
+        CHECK(player->device() == QStringLiteral("head") && choice->property("displayText") == QStringLiteral("Headset été"));
+        CHECK(Player().device() == QStringLiteral("head")); // the next start
+        save("window-device.png");
+        player->play();
+        starts(10);
+        CHECK(asked == std::vector<std::string>{"head"} && player->message().isEmpty());
+        // A change while it plays goes on from the same place.
+        player->setDevice(QStringLiteral("desk"));
+        starts(11);
+        CHECK(asked.back() == "desk" && player->playing());
+        // Its clock stops: the default device goes on, and the window says so.
+        connected.erase(connected.begin());
+        starts(12);
+        wait([&] { return player->message().contains(QStringLiteral("Speakers is not available")); });
+        CHECK(asked.back().empty() && player->playing());
+        player->pause();
+        player->play();
+        starts(13);
+        CHECK(asked.size() == 5 && asked[3] == "desk" && asked[4].empty());
+        player->pause();
+        CHECK(QMetaObject::invokeMethod(choice, "refresh") && choice->property("displayText") == QStringLiteral("Speakers (not connected)"));
+        player->setDevice(QStringLiteral("nothing"));
+        CHECK(player->device() == QStringLiteral("desk"));
+        player->setDevice({});
+        CHECK(player->device().isEmpty() && Player().device().isEmpty() && QMetaObject::invokeMethod(choice, "refresh") && choice->property("count") == 2);
+    }
+
     // In real time without a device: every picture is shown, in order.
     CHECK(editor.openProject(folder) && editor.openProject(url("played")));
-    Player::setOutputs([](int) { return nullptr; });
+    Player::setOutputs([](int, const std::string&) { return nullptr; });
     CHECK(goTo(0) == 0);
     std::vector<qint64> order;
     int blank = 0;

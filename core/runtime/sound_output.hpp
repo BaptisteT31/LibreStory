@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
 
 namespace librestory {
 
@@ -21,7 +22,13 @@ public:
     virtual std::int64_t played() = 0;
 };
 
-// Null if there is no usable device.
-using SoundOutputs = std::function<std::unique_ptr<SoundOutput>(int rate)>;
+struct SoundDevice {
+    std::string id;   // the same after a restart
+    std::string name; // UTF-8, for people
+};
+
+// Opens the device with this id, or the default one if the id is empty. Null if
+// there is no usable device.
+using SoundOutputs = std::function<std::unique_ptr<SoundOutput>(int rate, const std::string& id)>;
 
 } // namespace librestory

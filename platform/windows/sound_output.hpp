@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <vector>
+
 #include "core/runtime/sound_output.hpp"
 
 namespace librestory {
 
-// The default Windows output. It never touches the system volume.
-std::unique_ptr<SoundOutput> openWindowsSound(int rate);
+// The outputs that are connected now, without the default as an entry of its own.
+std::vector<SoundDevice> windowsSounds();
+
+// An empty id is the default of Windows. It never touches the system volume.
+std::unique_ptr<SoundOutput> openWindowsSound(int rate, const std::string& id = {});
 
 // Registers the calling thread for multimedia scheduling until destroyed. The
 // one-hour trial of phase 1 needed it to stay on time.

@@ -3,15 +3,46 @@
 
 #include <windows.h>
 #include <mmsystem.h>
+#include <mmdeviceapi.h>
+#include <propsys.h>
 #include <avrt.h>
 #include <algorithm>
 #include <array>
+#include <optional>
 
 namespace librestory {
 namespace {
 
-// ponytail: waveOut, as measured in phase 1. WASAPI when a shorter queue or the
-// choice of a device is needed.
+std::string utf8(const wchar_t* text) {
+    const int size = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<std::size_t>(std::max(size, 1)), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text, -1, out.data(), size, nullptr, nullptr);
+    out.pop_back();
+    return out;
+}
+
+struct Release {
+    void operator()(IUnknown* object) const { object->Release(); }
+};
+template <class T>
+using Com = std::unique_ptr<T, Release>;
+
+// The number that waveOut has for a device now. It changes when others come and go.
+std::optional<UINT> number(const std::string& id) {
+    // From mmddk.h, which belongs to the driver kit.
+    constexpr UINT idText = 0x0800 + 17, idSize = 0x0800 + 18;
+    for (UINT i = 0; i < waveOutGetNumDevs(); ++i) {
+        const auto device = reinterpret_cast<HWAVEOUT>(static_cast<UINT_PTR>(i));
+        ULONG bytes = 0;
+        if (waveOutMessage(device, idSize, reinterpret_cast<DWORD_PTR>(&bytes), 0) != MMSYSERR_NOERROR || bytes < sizeof(wchar_t)) continue;
+        std::wstring text(bytes / sizeof(wchar_t) + 1, L'\0');
+        if (waveOutMessage(device, idText, reinterpret_cast<DWORD_PTR>(text.data()), bytes) != MMSYSERR_NOERROR) continue;
+        if (utf8(text.c_str()) == id) return i;
+    }
+    return std::nullopt;
+}
+
+// ponytail: waveOut, as measured in phase 1. WASAPI when a shorter queue is needed.
 class WaveOut : public SoundOutput {
 public:
     ~WaveOut() override {
@@ -22,7 +53,7 @@ public:
         waveOutClose(device_);
     }
 
-    bool open(int rate) {
+    bool open(int rate, UINT device) {
         WAVEFORMATEX format{};
         format.wFormatTag = WAVE_FORMAT_PCM;
         format.nChannels = 2;
@@ -30,7 +61,7 @@ public:
         format.wBitsPerSample = 16;
         format.nBlockAlign = 4;
         format.nAvgBytesPerSec = format.nSamplesPerSec * 4;
-        return waveOutOpen(&device_, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL) == MMSYSERR_NOERROR &&
+        return waveOutOpen(&device_, device, &format, 0, 0, CALLBACK_NULL) == MMSYSERR_NOERROR &&
                waveOutPause(device_) == MMSYSERR_NOERROR;
     }
 
@@ -89,9 +120,45 @@ private:
 
 } // namespace
 
-std::unique_ptr<SoundOutput> openWindowsSound(int rate) {
+std::vector<SoundDevice> windowsSounds() {
+    // Fails harmlessly on a thread that already uses COM in another way.
+    struct Apartment {
+        HRESULT result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        ~Apartment() { if (SUCCEEDED(result)) CoUninitialize(); }
+    } const apartment;
+    std::vector<SoundDevice> found;
+    IMMDeviceEnumerator* made = nullptr;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), reinterpret_cast<void**>(&made))))
+        return found;
+    const Com<IMMDeviceEnumerator> enumerator(made);
+    IMMDeviceCollection* list = nullptr;
+    if (FAILED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &list))) return found;
+    const Com<IMMDeviceCollection> devices(list);
+    UINT count = 0;
+    devices->GetCount(&count);
+    for (UINT i = 0; i < count; ++i) {
+        IMMDevice* item = nullptr;
+        if (FAILED(devices->Item(i, &item))) continue;
+        const Com<IMMDevice> device(item);
+        LPWSTR id = nullptr;
+        IPropertyStore* store = nullptr;
+        if (FAILED(device->GetId(&id))) continue;
+        const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> text(id, CoTaskMemFree);
+        if (FAILED(device->OpenPropertyStore(STGM_READ, &store))) continue;
+        const Com<IPropertyStore> properties(store);
+        // The full name, because waveOut cuts it after 31 letters.
+        const PROPERTYKEY friendlyName{{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
+        PROPVARIANT name{};
+        if (SUCCEEDED(properties->GetValue(friendlyName, &name)) && name.vt == VT_LPWSTR) found.push_back({utf8(id), utf8(name.pwszVal)});
+        PropVariantClear(&name);
+    }
+    return found;
+}
+
+std::unique_ptr<SoundOutput> openWindowsSound(int rate, const std::string& id) {
+    const auto device = id.empty() ? std::optional(WAVE_MAPPER) : number(id);
     auto output = std::make_unique<WaveOut>();
-    if (!output->open(rate)) return nullptr;
+    if (!device || !output->open(rate, *device)) return nullptr;
     return output;
 }
 

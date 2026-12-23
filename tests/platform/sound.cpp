@@ -12,7 +12,14 @@ int main() {
     using namespace librestory;
     using Clock = std::chrono::steady_clock;
     const PlaybackPriority priority;
+    const auto devices = windowsSounds();
+    for (const auto& device : devices) {
+        CHECK(!device.id.empty() && !device.name.empty());
+        CHECK(openWindowsSound(48000, device.id)); // every name leads to a device
+    }
+    CHECK(!openWindowsSound(48000, "{0.0.0.00000000}.{not-there}"));
     const auto output = openWindowsSound(48000);
+    CHECK(output || devices.empty());
     if (!output) return 77; // no sound device
     ShortWait wait;
     std::vector<std::int64_t> steps;
