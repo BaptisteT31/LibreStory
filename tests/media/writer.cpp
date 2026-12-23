@@ -100,6 +100,30 @@ int main() {
     roundTrip(folder / "whole.mp4", {640, 360, Rational{25}, 44100, false, false}, 60);
     roundTrip(folder / "one.mp4", {640, 360, Rational{30}, 48000, false, true}, 1);
 
+    { // Colors lie where players look for them: on the left pixel of each pair.
+        auto writer = std::move(MediaWriter::create(folder / "place.mp4", {640, 360, Rational{30}, 48000, false, false, 40'000'000})).value();
+        Image ramp{640, 360, Pixels(640 * 360)};
+        const auto red = [](int x) { return 60 + (x % 32 < 16 ? x % 32 : 31 - x % 32) * 8; };
+        for (std::size_t at = 0; at < ramp.pixels.size(); ++at) ramp.pixels[at] = 0xff003c3cu | static_cast<std::uint32_t>(red(static_cast<int>(at % 640))) << 16;
+        for (int i = 0; i < 10; ++i) CHECK(!writer.picture(ramp) && !writer.sound(std::vector<float>(3200)));
+        CHECK(!writer.finish());
+        auto reader = std::move(VideoReader::open(folder / "place.mp4", 0)).value();
+        const auto picture = reader.read(5);
+        CHECK(picture && (picture->format == "yuv420p" || picture->format == "nv12"));
+        const bool packed = picture->format == "nv12";
+        double rising = 0, falling = 0;
+        for (int y = 40; y < 140; ++y)
+            for (int x = 16; x < 304; ++x) {
+                const int part = 2 * x % 32;
+                if (part % 16 < 4 || part % 16 > 12) continue;
+                const double wanted = 128 + .5 * (red(2 * x) - 60) * 224 / 255;
+                (part < 16 ? rising : falling) += picture->planes[packed ? 1 : 2][y * picture->strides[packed ? 1 : 2] + (packed ? 2 * x + 1 : x)] - std::round(wanted);
+            }
+        const double shift = (rising - falling) / (2. * 100 * 18 * 5); // half a pixel is 1.75
+        std::printf("colors of an export: %.2f levels off to one side\n", shift);
+        CHECK(std::abs(shift) < .5);
+    }
+
     { // The bit rate is respected on moving detail. Pure noise does not compress enough for a low one.
         const auto size = [&](bool hardware, std::int64_t rate) {
             auto writer = std::move(MediaWriter::create(folder / "rate.mp4", {640, 360, Rational{30}, 48000, false, hardware, rate})).value();

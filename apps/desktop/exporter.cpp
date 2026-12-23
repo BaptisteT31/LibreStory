@@ -215,10 +215,6 @@ std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& enco
         default: return tr("this edit cannot be written to a file");
         }
     };
-    auto created = MediaWriter::create(job.partial, {size.width(), size.height(), sequence.rate, sequence.sampleRate, job.lossless, hardware, job.bitRate});
-    if (!created) return explain(created.error());
-    MediaWriter writer = std::move(created).value();
-
     Renderer renderer;
     MediaProcess media(mediaServices());
     Mixer mixer(soundFrom(media));
@@ -243,6 +239,10 @@ std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& enco
     }();
     Ahead<Made> pictures(job.frames.start, job.frames.end, make);
     const std::stop_callback forward(stop, [&] { pictures.stop(); });
+    // After the pictures have begun, because the encoder of a GPU opens slowly.
+    auto created = MediaWriter::create(job.partial, {size.width(), size.height(), sequence.rate, sequence.sampleRate, job.lossless, hardware, job.bitRate});
+    if (!created) return explain(created.error());
+    MediaWriter writer = std::move(created).value();
     int percent = 0;
     for (std::int64_t frame = job.frames.start; frame < job.frames.end; ++frame) {
         Made made = pictures.take();

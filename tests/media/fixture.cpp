@@ -24,8 +24,9 @@ void draw(AVFrame& frame, int value, const Fixture& fixture) {
         std::memset(frame.data[0] + y * frame.linesize[0], 128, static_cast<std::size_t>(frame.width));
     for (int plane : {1, 2})
         for (int y = 0; y < frame.height / 2; ++y)
-            std::memset(frame.data[plane] + y * frame.linesize[plane], plane == 1 ? fixture.blue : fixture.red,
-                        static_cast<std::size_t>(frame.width / 2));
+            for (int x = 0; x < frame.width / 2; ++x)
+                frame.data[plane][y * frame.linesize[plane] + x] =
+                    static_cast<std::uint8_t>(plane == 1 ? fixture.blue + x % 24 * fixture.ramp : fixture.red + y % 24 * fixture.ramp);
     for (int bit = 0; bit < 16; ++bit)
         for (int y = 0; y < 32; ++y)
             std::memset(frame.data[0] + (32 + bit / 8 * 64 + y) * frame.linesize[0] + 32 + bit % 8 * 32,
@@ -59,6 +60,7 @@ void write(const std::filesystem::path& path, const Fixture& fixture) {
     codec->framerate = {30, 1};
     codec->colorspace = static_cast<AVColorSpace>(fixture.matrix);
     codec->color_range = fixture.fullRange ? AVCOL_RANGE_JPEG : AVCOL_RANGE_UNSPECIFIED;
+    codec->chroma_sample_location = static_cast<AVChromaLocation>(fixture.place);
     codec->sample_aspect_ratio = {fixture.pixelWidth, 1};
     codec->gop_size = fixture.gop;
     codec->max_b_frames = fixture.bFrames;
@@ -85,6 +87,7 @@ void write(const std::filesystem::path& path, const Fixture& fixture) {
             frame->format = codec->pix_fmt;
             frame->colorspace = codec->colorspace;
             frame->color_range = codec->color_range;
+            frame->chroma_location = codec->chroma_sample_location;
             frame->width = codec->width;
             frame->height = codec->height;
             CHECK(av_frame_get_buffer(frame, 0) >= 0);

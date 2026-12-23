@@ -15,6 +15,13 @@ struct Size {
 Size fit(Size picture, const StreamInfo&, Size box);
 // The declared matrix, or the usual one for the size of the picture.
 int matrixOf(const AVFrame&);
+// Where a color sample lies in its group of pixels, in 1/256 of the distance between
+// two pixels. Undeclared is the usual place: on the left column, between the rows.
+struct ColorPlace {
+    int x = 0, y = 128;
+    bool operator==(const ColorPlace&) const = default;
+};
+ColorPlace colorPlaceOf(const AVFrame&);
 
 // Converts pictures that the GPU decoded, on the same GPU, so that only pixels of
 // the wanted size travel to the memory of the CPU. ImageConverter is the reference:

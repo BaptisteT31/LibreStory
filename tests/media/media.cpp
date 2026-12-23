@@ -234,6 +234,28 @@ void images(const fs::path& folder) {
                 std::exit(1);
             }
     }
+    // Where a file says that its colors lie. The middle of four pixels is at 0.5.
+    fixture.matrix = 1;
+    fixture.fullRange = false;
+    fixture.blue = fixture.red = 80; // the light stays between 0 and 255
+    fixture.ramp = 4;
+    struct Lies { int place; double x, y; };
+    for (const auto& [place, left, top] : {Lies{0, 0, .5}, {1, 0, .5}, {2, .5, .5}, {3, 0, 0}}) {
+        fixture.place = place;
+        const Image image = first(fixture, "place.mkv", 320, 176);
+        double blueOff = 0, redOff = 0;
+        int count = 0;
+        for (int y = 2; y < 30; ++y) // above the blocks, before the ramp starts again
+            for (int x = 50; x < 94; ++x, ++count) {
+                const std::uint32_t pixel = image.pixels[static_cast<std::size_t>(y * 320 + x)];
+                const double light = (128 - 16) * 255 / 219.;
+                const double b = 80 + 4 * ((x - left) / 2 - 24), r = 80 + 4 * ((y - top) / 2);
+                blueOff += (pixel & 255) - (light + 2 * (1 - .0722) * (b - 128) * 255 / 224);
+                redOff += (pixel >> 16 & 255) - (light + 2 * (1 - .2126) * (r - 128) * 255 / 224);
+            }
+        std::printf("colors at place %d: %.2f and %.2f levels off\n", place, blueOff / count, redOff / count);
+        CHECK(std::abs(blueOff / count) < .3 && std::abs(redOff / count) < .3); // half a pixel is 2 levels
+    }
     fixture = {};
     fixture.times = regular(10, 1001);
     const auto light = [](const Image& image, int x, int y) {

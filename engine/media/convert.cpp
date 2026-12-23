@@ -27,6 +27,12 @@ int matrixOf(const AVFrame& frame) {
                                                      : AVCOL_SPC_SMPTE170M;
 }
 
+ColorPlace colorPlaceOf(const AVFrame& frame) {
+    ColorPlace place;
+    if (av_chroma_location_enum_to_pos(&place.x, &place.y, frame.chroma_location) < 0) return {};
+    return place;
+}
+
 } // namespace media
 
 using namespace media;
@@ -52,6 +58,7 @@ Image rotated(Image image, int degrees) {
 struct Conversion {
     int width, height, format, outWidth, outHeight, matrix;
     bool full;
+    ColorPlace place;
     bool operator==(const Conversion&) const = default;
 };
 
@@ -79,6 +86,9 @@ struct ImageConverter::State {
         scaler->dst_w = wanted.outWidth;
         scaler->dst_h = wanted.outHeight;
         scaler->dst_format = AV_PIX_FMT_BGRA;
+        const auto* format = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(wanted.format));
+        if (format && format->log2_chroma_w == 1) scaler->src_h_chr_pos = wanted.place.x;
+        if (format && format->log2_chroma_h == 1) scaler->src_v_chr_pos = wanted.place.y;
         if (sws_init_context(scaler.get(), nullptr, nullptr) < 0) {
             scaler.reset();
             return nullptr;
@@ -113,7 +123,7 @@ Result<ImageConverter::View> ImageConverter::view(const Picture& picture, const 
     const auto format = static_cast<AVPixelFormat>(frame.format);
     const Size size = fit({picture.width, picture.height}, stream, {maximumWidth, maximumHeight});
     SwsContext* const scaler = state_->prepared({frame.width, frame.height, format, size.width, size.height, matrixOf(frame),
-                                         frame.color_range == AVCOL_RANGE_JPEG});
+                                         frame.color_range == AVCOL_RANGE_JPEG, colorPlaceOf(frame)});
     if (!scaler) return Error::UnsupportedMedia;
     Frame& target = state_->target;
     if (!target || target->width != size.width || target->height != size.height) {

@@ -17,6 +17,8 @@ struct Fixture {
     int red = 128;
     int matrix = 2;    // AVColorSpace, 2 is undeclared
     bool fullRange = false;
+    int place = 0;     // AVChromaLocation, 0 is undeclared
+    int ramp = 0;      // added to blue for each color sample to the right and to red for each one down, 24 times and again
     int pixelWidth = 1; // of an aspect pixelWidth:1
     int silent = -1; // I or B picture whose packet decodes to nothing, MPEG-4 only
     std::vector<std::int64_t> times; // presentation times in ticks
