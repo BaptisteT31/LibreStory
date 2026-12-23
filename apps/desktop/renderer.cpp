@@ -200,9 +200,10 @@ Renderer::Shared Renderer::write(const Target& target) {
         const QString content = QString::fromStdString(text.content);
         if (text.box) {
             const double border = font.pixelSize() / 4.;
+            const QRectF words = painter.boundingRect(room, layout, content); // empty without a pen
             painter.setPen(Qt::NoPen);
             painter.setBrush(QColor(0, 0, 0, 176));
-            painter.drawRoundedRect(painter.boundingRect(room, layout, content).adjusted(-border, -border / 2, border, border / 2), border / 2, border / 2);
+            painter.drawRoundedRect(words.adjusted(-border, -border / 2, border, border / 2), border / 2, border / 2);
         }
         painter.setPen(QColor::fromRgb(text.color));
         painter.drawText(room, layout, content);
