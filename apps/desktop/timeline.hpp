@@ -36,6 +36,9 @@ class Timeline : public QQuickItem {
     // Width, height and blur of the selected cover in percent of the canvas. The blur
     // is 0 for plain black. Empty for other clips.
     Q_PROPERTY(QVariantMap cover READ cover NOTIFY selectionChanged)
+    // The movement of the selected picture: how many points, whether one is at the
+    // playhead, and whether the playhead is on the clip. Empty for sound or no selection.
+    Q_PROPERTY(QVariantMap path READ path NOTIFY selectionChanged)
     // True if an empty part of a track is selected.
     Q_PROPERTY(bool gapSelected READ gapSelected NOTIFY selectionChanged)
 
@@ -64,6 +67,7 @@ public:
     QVariantMap levels() const;
     QVariantMap text() const;
     QVariantMap cover() const;
+    QVariantMap path() const;
     QPointF position(std::int64_t frame, std::size_t track) const;
 
     Q_INVOKABLE void splitAtPlayhead();
@@ -106,6 +110,12 @@ public:
     Q_INVOKABLE void setCover(const QString& field, double percent);
     // Place and size of the selected cover in one edit, for the mouse.
     Q_INVOKABLE void coverAt(double x, double y, double width, double height);
+    // With a path, each change of place or size makes a point at the playhead. Without
+    // one, the clip keeps the look that it has there.
+    Q_INVOKABLE void setMoving(bool);
+    Q_INVOKABLE void removePoint();
+    // The next point or, with a negative direction, the one before the playhead.
+    Q_INVOKABLE void goToPoint(int direction);
     Q_INVOKABLE void write(qlonglong clip, const QString& content);
     // Also of the linked clips, which keep their sync.
     Q_INVOKABLE void setReversed(bool);
@@ -145,6 +155,11 @@ private:
     static std::vector<std::size_t> lines(const Sequence&);
     std::int64_t frameAt(qreal x) const;
     std::optional<Hit> chosen() const;
+    // The selected clip as it looks at the playhead, or at its nearest frame.
+    std::optional<Clip> look() const;
+    bool onSelected() const; // the playhead
+    // Changes the whole clip or, with a path, its look at the playhead.
+    bool shape(const Placement&, const Cover&);
     struct Gap {
         std::size_t track;
         Range frames;

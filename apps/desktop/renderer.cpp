@@ -62,7 +62,7 @@ Renderer::Targets Renderer::targets(const Sequence& sequence, const Plan& plan, 
     Targets result;
     const auto& layers = plan.at(frame)->video;
     for (auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
-        const Clip& clip = layer->clip;
+        const Clip clip = posed(sequence, layer->clip, frame);
         // Half a frame later, so that a fade over one frame shows it at half.
         Placement placement = clip.placement;
         fade(placement, faded(clip, static_cast<double>(frame - clip.frames.start) + 0.5));
@@ -88,7 +88,10 @@ Renderer::Targets Renderer::targets(const Sequence& sequence, const Plan& plan, 
         const Rational length = interval.end - interval.start;
         const Rational into = clip.speed > Rational{1} ? length / clip.speed * Rational(3, 8) : length / Rational{2};
         target.time = clip.reversed ? interval.end - into : interval.start + into;
-        const double scale = static_cast<double>(clip.placement.scale.num()) / static_cast<double>(clip.placement.scale.den());
+        double scale = static_cast<double>(clip.placement.scale.num()) / static_cast<double>(clip.placement.scale.den());
+        // While the size changes, only a few sizes are read, so that the cache still helps.
+        if (std::ranges::any_of(layer->clip.path, [&](const Pose& pose) { return pose.placement.scale != layer->clip.placement.scale; }))
+            scale = std::exp2(std::ceil(std::log2(scale)));
         const auto side = [&](int pixels) { return std::clamp(static_cast<int>(pixels * scale + 0.5), 1, largestSide); };
         target.box = {side(size.width()), side(size.height())};
         result.push_back(std::move(target));

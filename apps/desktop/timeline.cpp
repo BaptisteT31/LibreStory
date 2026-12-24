@@ -289,33 +289,104 @@ std::optional<std::size_t> Timeline::dropTrack(qreal y) const {
     return track;
 }
 
+bool Timeline::onSelected() const {
+    const auto current = chosen();
+    return current && playhead_ >= current->clip.frames.start && playhead_ < current->clip.frames.end;
+}
+
+std::optional<Clip> Timeline::look() const {
+    const auto current = chosen();
+    if (!current) return std::nullopt;
+    const Range& frames = current->clip.frames;
+    return posed(*editor_->sequence(), current->clip, std::clamp(playhead_, frames.start, frames.end - 1));
+}
+
+bool Timeline::shape(const Placement& placement, const Cover& cover) {
+    const auto current = chosen();
+    if (!current) return false;
+    const Clip& clip = current->clip;
+    std::vector<Pose> path;
+    if (!clip.path.empty()) {
+        if (!onSelected()) {
+            editor_->tell(tr("Move the playhead onto the clip first. A change of a moving clip belongs to one moment"));
+            Q_EMIT selectionChanged(); // the field shows what is stored
+            return false;
+        }
+        path = withPose(*editor_->sequence(), clip, playhead_, placement, cover);
+    }
+    if (clip.cover) return bool(editor_->apply(CoverClip{selected_, placement, cover, path}));
+    return bool(editor_->apply(PlaceClip{selected_, placement, {}, path}));
+}
+
+QVariantMap Timeline::path() const {
+    const auto current = chosen();
+    const auto sequence = editor_ ? editor_->sequence() : nullptr;
+    if (!current || sequence->tracks[current->track]->kind != TrackKind::Video) return {};
+    const Clip& clip = current->clip;
+    const bool here = onSelected() && withoutPose(*sequence, clip, playhead_).size() != clip.path.size();
+    return {{QStringLiteral("points"), static_cast<int>(clip.path.size())}, {QStringLiteral("here"), here}, {QStringLiteral("inside"), onSelected()}};
+}
+
+void Timeline::setMoving(bool moving) {
+    const auto current = chosen();
+    const auto now = look();
+    if (current && moving == current->clip.path.empty() && onSelected()) {
+        const std::vector<Pose> path = moving ? withPose(*editor_->sequence(), current->clip, playhead_, now->placement, now->cover) : std::vector<Pose>{};
+        if (now->cover) editor_->apply(CoverClip{selected_, now->placement, now->cover, path});
+        else editor_->apply(PlaceClip{selected_, now->placement, {}, path});
+    }
+    Q_EMIT selectionChanged(); // the box shows what is stored
+}
+
+void Timeline::removePoint() {
+    const auto current = chosen();
+    if (!current || !onSelected()) return;
+    const std::vector<Pose> path = withoutPose(*editor_->sequence(), current->clip, playhead_);
+    if (path.size() == current->clip.path.size()) return;
+    if (path.empty()) return setMoving(false);
+    if (current->clip.cover) editor_->apply(CoverClip{selected_, current->clip.placement, current->clip.cover, path});
+    else editor_->apply(PlaceClip{selected_, current->clip.placement, {}, path});
+}
+
+void Timeline::goToPoint(int direction) {
+    const auto current = chosen();
+    if (!current) return;
+    std::optional<std::int64_t> nearest;
+    for (const Pose& pose : current->clip.path) {
+        const std::int64_t frame = frameOf(*editor_->sequence(), current->clip, pose);
+        if (frame < current->clip.frames.start || frame >= current->clip.frames.end) continue; // cut off
+        if (direction < 0 ? frame < playhead_ && (!nearest || frame > *nearest) : frame > playhead_ && (!nearest || frame < *nearest)) nearest = frame;
+    }
+    if (nearest) goTo(*nearest);
+}
+
 QVariantMap Timeline::placement() const {
     QVariantMap values;
-    const auto current = chosen();
-    if (!current || editor_->sequence()->tracks[current->track]->kind != TrackKind::Video) return values;
+    const auto current = look();
+    if (!current || editor_->sequence()->tracks[chosen()->track]->kind != TrackKind::Video) return values;
     for (const auto& [name, field] : fields) {
-        if (current->clip.cover && field != &Placement::x && field != &Placement::y && field != &Placement::opacity) continue;
-        const Rational& value = current->clip.placement.*field;
+        if (current->cover && field != &Placement::x && field != &Placement::y && field != &Placement::opacity) continue;
+        const Rational& value = current->placement.*field;
         values.insert(QLatin1String(name), 100. * static_cast<double>(value.num()) / static_cast<double>(value.den()));
     }
     return values;
 }
 
 void Timeline::place(const QString& name, double percent) {
-    const auto current = chosen();
+    const auto current = look();
     if (!current || !(std::abs(percent) <= 1e6)) return;
     for (const auto& [known, field] : fields)
         if (name == QLatin1String(known)) {
-            Placement placement = current->clip.placement;
+            Placement placement = current->placement;
             placement.*field = Rational(std::llround(percent * 10), 1000);
-            if (placement != current->clip.placement) editor_->apply(PlaceClip{selected_, placement});
+            if (placement != current->placement) shape(placement, current->cover);
         }
 }
 
 void Timeline::placeAt(double x, double y, double scale) {
-    const auto current = chosen();
+    const auto current = look();
     if (!current || !(std::abs(x) <= 1e6 && std::abs(y) <= 1e6 && std::abs(scale) <= 1e6)) return;
-    Placement placement = current->clip.placement;
+    Placement placement = current->placement;
     // A value that the mouse did not change keeps its exact fraction.
     const auto set = [](Rational& value, double percent) {
         const Rational rounded(std::llround(percent * 10), 1000);
@@ -324,7 +395,7 @@ void Timeline::placeAt(double x, double y, double scale) {
     set(placement.x, x);
     set(placement.y, y);
     set(placement.scale, scale);
-    if (placement != current->clip.placement) editor_->apply(PlaceClip{selected_, placement});
+    if (placement != current->placement) shape(placement, current->cover);
 }
 
 QVariantMap Timeline::levels() const {
@@ -383,7 +454,7 @@ void Timeline::setLevel(const QString& name, double value) {
         if (levels.crossfade) levels.fadeIn = 0;
         else if (frames) editor_->tell(tr("A crossfade needs a clip directly before this one, without a fade out and with more of its file after its end"));
     }
-    if (levels != clip.levels) editor_->apply(PlaceClip{selected_, clip.placement, levels});
+    if (levels != clip.levels) editor_->apply(PlaceClip{selected_, clip.placement, levels, clip.path});
     else Q_EMIT selectionChanged(); // the field shows what is stored
 }
 
@@ -467,33 +538,39 @@ void Timeline::addCover() {
 }
 
 QVariantMap Timeline::cover() const {
-    const auto current = chosen();
-    if (!current || !current->clip.cover) return {};
-    const Cover& cover = current->clip.cover;
+    const auto current = look();
+    if (!current || !current->cover) return {};
+    const Cover& cover = current->cover;
     const auto percent = [](const Rational& value) { return 100. * static_cast<double>(value.num()) / static_cast<double>(value.den()); };
     return {{QStringLiteral("width"), percent(cover.width)}, {QStringLiteral("height"), percent(cover.height)}, {QStringLiteral("blur"), percent(cover.blur)}};
 }
 
 void Timeline::setCover(const QString& field, double percent) {
-    const auto current = chosen();
-    if (!current || !current->clip.cover) return;
-    Cover cover = current->clip.cover;
+    const auto current = look();
+    if (!current || !current->cover) return;
+    Cover cover = current->cover;
     const auto part = [&](double most) { return Rational(std::llround(std::clamp(percent, .1, most) * 10), 1000); };
     if (field == QStringLiteral("width")) cover.width = part(200);
     else if (field == QStringLiteral("height")) cover.height = part(200);
     else if (field == QStringLiteral("blur")) cover.blur = percent <= 0 ? Rational{0} : part(50);
-    if (cover == current->clip.cover || !editor_->apply(CoverClip{selected_, current->clip.placement, cover})) Q_EMIT selectionChanged();
+    // The strength is the same all along the path.
+    if (cover.blur != current->cover.blur) {
+        const Clip whole = chosen()->clip;
+        cover.width = whole.cover.width;
+        cover.height = whole.cover.height;
+        if (!editor_->apply(CoverClip{selected_, whole.placement, cover, whole.path})) Q_EMIT selectionChanged();
+    } else if (cover == current->cover || !shape(current->placement, cover)) Q_EMIT selectionChanged();
 }
 
 void Timeline::coverAt(double x, double y, double width, double height) {
-    const auto current = chosen();
-    if (!current || !current->clip.cover || !(std::abs(x) <= 1e4 && std::abs(y) <= 1e4 && std::abs(width) <= 1e6 && std::abs(height) <= 1e6)) return;
+    const auto current = look();
+    if (!current || !current->cover || !(std::abs(x) <= 1e4 && std::abs(y) <= 1e4 && std::abs(width) <= 1e6 && std::abs(height) <= 1e6)) return;
     const auto part = [](double percent) { return Rational(std::llround(percent * 10), 1000); };
-    Placement placement = current->clip.placement;
+    Placement placement = current->placement;
     placement.x = part(x);
     placement.y = part(y);
-    const Cover cover{part(std::clamp(width, .1, 200.)), part(std::clamp(height, .1, 200.)), current->clip.cover.blur};
-    if (placement != current->clip.placement || cover != current->clip.cover) editor_->apply(CoverClip{selected_, placement, cover});
+    const Cover cover{part(std::clamp(width, .1, 200.)), part(std::clamp(height, .1, 200.)), current->cover.blur};
+    if (placement != current->placement || cover != current->cover) shape(placement, cover);
 }
 
 void Timeline::setText(const QString& field, const QVariant& value) {
@@ -513,7 +590,7 @@ void Timeline::styleTrack() {
     const auto same = [&](const Clip& clip) {
         Text text = current->clip.text;
         text.content = clip.text.content;
-        return clip.text.content.empty() || (clip.text == text && clip.placement == current->clip.placement);
+        return clip.text.content.empty() || (clip.text == text && clip.placement == current->clip.placement && clip.path == current->clip.path);
     };
     const auto changed = std::ranges::count_if(before->tracks[current->track]->clips, [&](const Clip& clip) { return !same(clip); });
     if (changed == 0) editor_->tell(tr("The other texts on this track already look like this one"));
@@ -539,13 +616,14 @@ void Timeline::setReversed(bool reversed) {
 }
 
 void Timeline::resetSelected() {
-    if (const auto current = chosen(); current && (current->clip.placement != Placement{} || current->clip.levels != Levels{}))
+    if (const auto current = chosen(); current && (current->clip.placement != Placement{} || current->clip.levels != Levels{} || !current->clip.path.empty()))
         editor_->apply(PlaceClip{selected_, {}, Levels{}});
 }
 
 void Timeline::setPlayhead(std::int64_t frame) {
     playhead_ = std::max<std::int64_t>(0, frame);
     Q_EMIT viewChanged();
+    if (const auto current = chosen(); current && !current->clip.path.empty()) Q_EMIT selectionChanged(); // it looks different here
     update();
 }
 
@@ -792,6 +870,17 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
                 const qreal low = std::max(left, 0.), high = std::min(right, (static_cast<qreal>(end) - origin_) * zoom_);
                 if (high > low + 4) boxes.push_back({{low + 2, top + 5, high - low - 4, row - 10}, QColor(0x5f, 0x8f, 0xb8)});
             }
+            // The points of a movement. More of them than pixels add nothing.
+            qreal point = left - row;
+            if (!drag_ || edge_ == Edge::None)
+                for (const Pose& pose : clip->path) {
+                    const std::int64_t at = frameOf(*sequence, *clip, pose);
+                    if (at < clip->frames.start || at >= clip->frames.end) continue;
+                    const qreal middle = (static_cast<qreal>(at) + .5 + shift - origin_) * zoom_;
+                    if (middle < left || middle > right || std::abs(middle - point) < 2) continue;
+                    point = middle;
+                    boxes.push_back({{middle - 2, top + row - 14, 5, 7}, QColor(0xf1, 0xf4, 0xf7)});
+                }
             // A line along the top shows how long a fade lasts.
             Clip shown = *clip;
             if (clip->id == selected_ && edge_ == Edge::FadeIn) shown.levels.fadeIn += drag_;

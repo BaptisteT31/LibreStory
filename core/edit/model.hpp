@@ -75,6 +75,15 @@ struct Cover {
     friend bool operator==(const Cover&, const Cover&) = default;
 };
 
+// One point of a movement. It belongs to a moment of the source, so it stays with what
+// the picture shows when the clip is cut, trimmed, reversed or played faster.
+struct Pose {
+    Rational at;
+    Placement placement = {};
+    Rational width = {}, height = {}; // of a cover, otherwise zero
+    friend bool operator==(const Pose&, const Pose&) = default;
+};
+
 struct Clip {
     ClipId id;
     LinkId link;
@@ -87,6 +96,9 @@ struct Clip {
     Levels levels = {};
     Text text = {}; // pictures only. The asset of such a clip only limits its length
     Cover cover = {}; // the same. Not together with text
+    // Sorted. Between two points every value changes evenly, and outside them it stands
+    // still. The placement and the size of a cover are those of the first point.
+    std::vector<Pose> path = {};
     friend bool operator==(const Clip&, const Clip&) = default;
 };
 
@@ -130,6 +142,14 @@ std::int64_t crossfade(const Sequence&, const Clip* before, const Clip&);
 // Share of a clip that is visible or audible, from 0 to 1, at a moment in frames
 // after its start.
 double faded(const Clip&, double moment);
+// The clip as it looks at a frame of the sequence, without a path.
+Clip posed(const Sequence&, const Clip&, std::int64_t frame);
+// The path of a clip after the look of a frame has become a point of it.
+std::vector<Pose> withPose(const Sequence&, const Clip&, std::int64_t frame, const Placement&, const Cover&);
+// The path without the point of a frame, if there is one.
+std::vector<Pose> withoutPose(const Sequence&, const Clip&, std::int64_t frame);
+// The frame of the sequence that shows a point. It can lie outside the clip.
+std::int64_t frameOf(const Sequence&, const Clip&, const Pose&);
 bool equal(const Sequence&, const Sequence&);
 // Stable across runs and platforms. Covers everything that defines the edit.
 std::uint64_t digest(const Sequence&);

@@ -195,12 +195,22 @@ std::string text(const Cover& cover) {
     return ",\"cover\":{\"width\":" + text(cover.width) + ",\"height\":" + text(cover.height) + ",\"blur\":" + text(cover.blur) + "}";
 }
 
+std::string text(const std::vector<Pose>& path) {
+    std::string out;
+    for (const Pose& pose : path) {
+        out += (out.empty() ? ",\"path\":[{\"at\":" : ",{\"at\":") + text(pose.at) + text(pose.placement);
+        if (pose.width != Rational{0}) out += ",\"width\":" + text(pose.width) + ",\"height\":" + text(pose.height);
+        out += "}";
+    }
+    return out.empty() ? out : out + "]";
+}
+
 std::string text(const Clip& clip) {
     return "{\"id\":" + std::to_string(clip.id.value) + ",\"link\":" + std::to_string(clip.link.value) +
            ",\"asset\":" + std::to_string(clip.asset.value) + ",\"start\":" + std::to_string(clip.frames.start) +
            ",\"end\":" + std::to_string(clip.frames.end) + ",\"in\":" + text(clip.sourceIn) +
            ",\"speed\":" + text(clip.speed) + ",\"reversed\":" + (clip.reversed ? "true" : "false") +
-           text(clip.placement) + text(clip.levels) + text(clip.text) + text(clip.cover) + "}";
+           text(clip.placement) + text(clip.levels) + text(clip.text) + text(clip.cover) + text(clip.path) + "}";
 }
 
 std::string text(const std::optional<Clip>& clip) { return clip ? text(*clip) : "null"; }
@@ -234,6 +244,18 @@ Cover cover(const Json& json) {
     return {found["width"].rational(), found["height"].rational(), found["blur"].rational()};
 }
 
+std::vector<Pose> path(const Json& json) {
+    std::vector<Pose> poses;
+    if (json.has("path"))
+        for (const Json& item : json["path"].as<Json::Array>()) {
+            poses.push_back({item["at"].rational(), placement(item)});
+            if (!item.has("width")) continue;
+            poses.back().width = item["width"].rational();
+            poses.back().height = item["height"].rational();
+        }
+    return poses;
+}
+
 Clip clip(const Json& json) {
     return {{json["id"].id()},
             {json["link"].id()},
@@ -245,7 +267,8 @@ Clip clip(const Json& json) {
             placement(json),
             levels(json),
             words(json),
-            cover(json)};
+            cover(json),
+            path(json)};
 }
 
 std::optional<Clip> optionalClip(const Json& json) {

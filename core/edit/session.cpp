@@ -2,6 +2,7 @@
 #include "core/edit/session.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <map>
 #include <set>
@@ -11,6 +12,7 @@ namespace librestory {
 namespace {
 
 constexpr std::size_t longestName = 1000; // of a marker, in bytes
+constexpr std::size_t longestPath = 10'000; // points
 
 // Thrown inside the core only. Session::apply converts it to a Result.
 struct Rejected { Error error; };
@@ -55,6 +57,17 @@ Clip trimmedTail(const Sequence& sequence, Clip clip, std::int64_t delta) {
     if (clip.reversed) clip.sourceIn = clip.sourceIn - sourceSpan(sequence, clip, delta);
     clip.frames.end = checkedAdd(clip.frames.end, delta);
     return fitted(clip);
+}
+
+// The first point of a path decides what the clip itself says.
+void follow(Clip& clip, const std::vector<Pose>& path) {
+    clip.path = path;
+    if (path.empty()) return;
+    clip.placement = path.front().placement;
+    if (clip.cover) {
+        clip.cover.width = path.front().width;
+        clip.cover.height = path.front().height;
+    }
 }
 
 struct Builder {
@@ -321,6 +334,7 @@ struct Builder {
             Clip clip = *member.clip;
             clip.placement = command.placement;
             if (command.levels) clip.levels = *command.levels;
+            follow(clip, command.path);
             change(member, clip);
         }
     }
@@ -346,6 +360,7 @@ struct Builder {
                 clip.text = like->text;
                 clip.text.content = other.text.content;
                 clip.placement = like->placement;
+                clip.path = like->path;
                 if (clip != other) change({track->id, &other}, clip);
             }
             if (changes.empty()) throw Rejected{Error::InvalidArgument}; // they already look the same
@@ -361,6 +376,7 @@ struct Builder {
             if (!clip.cover || !command.cover) throw Rejected{Error::InvalidArgument};
             clip.placement = command.placement;
             clip.cover = command.cover;
+            follow(clip, command.path);
             change(member, clip);
         }
     }
@@ -399,6 +415,23 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
         if (cover.width <= none || cover.width > Rational{2} || cover.height <= none || cover.height > Rational{2} ||
             cover.blur < none || cover.blur > Rational(1, 2))
             throw Rejected{Error::InvalidArgument};
+    }
+    if (!clip.path.empty()) {
+        const Pose& first = clip.path.front();
+        if (clip.path.size() > longestPath || first.placement != clip.placement) throw Rejected{Error::InvalidArgument};
+        for (const Pose& pose : clip.path) {
+            Clip still = clip;
+            still.path.clear();
+            still.placement = pose.placement;
+            still.cover.width = pose.width;
+            still.cover.height = pose.height;
+            if (&pose != &first && pose.at <= (&pose - 1)->at) throw Rejected{Error::InvalidArgument};
+            if (&pose == &first && still.cover != clip.cover) throw Rejected{Error::InvalidArgument};
+            if (bool(still.cover) != bool(clip.cover)) throw Rejected{Error::InvalidArgument};
+            validate(sequence, kind, still);
+            const Asset& asset = sequence.assets.at(clip.asset);
+            if (pose.at < asset.start || pose.at > asset.end) throw Rejected{Error::OutsideSource};
+        }
     }
     const Levels& levels = clip.levels;
     if (kind == TrackKind::Video && (levels.volume != Rational{1} || levels.balance != Rational{0})) throw Rejected{Error::InvalidArgument};
@@ -510,6 +543,10 @@ public:
         add(value.num());
         add(value.den());
     }
+    void add(const Placement& place) {
+        for (const Rational& value : {place.x, place.y, place.scale, place.left, place.top, place.right, place.bottom, place.opacity})
+            add(value);
+    }
     std::uint64_t value() const { return state_; }
 
 private:
@@ -551,6 +588,73 @@ double faded(const Clip& clip, double moment) {
     return std::max(0., share);
 }
 
+namespace {
+
+double real(const Rational& value) { return static_cast<double>(value.num()) / static_cast<double>(value.den()); }
+
+// Source time shown during a frame.
+std::pair<Rational, Rational> shownAt(const Sequence& sequence, const Clip& clip, std::int64_t frame) {
+    const std::int64_t index = clip.reversed ? checkedSub(clip.frames.end, frame) - 1 : checkedSub(frame, clip.frames.start);
+    const Rational start = clip.sourceIn + sourceSpan(sequence, clip, index);
+    return {start, start + sourceSpan(sequence, clip, 1)};
+}
+
+constexpr std::pair<Rational Pose::*, Rational Placement::*> moving[] = {
+    {nullptr, &Placement::x}, {nullptr, &Placement::y}, {nullptr, &Placement::scale}, {nullptr, &Placement::opacity},
+    {nullptr, &Placement::left}, {nullptr, &Placement::top}, {nullptr, &Placement::right}, {nullptr, &Placement::bottom},
+    {&Pose::width, nullptr}, {&Pose::height, nullptr}};
+
+} // namespace
+
+Clip posed(const Sequence& sequence, const Clip& clip, std::int64_t frame) {
+    Clip still = clip;
+    still.path.clear();
+    if (clip.path.empty()) return still;
+    const auto [from, to] = shownAt(sequence, clip, frame);
+    const Rational middle = (from + to) / Rational{2};
+    const auto after = std::partition_point(clip.path.begin(), clip.path.end(), [&](const Pose& pose) { return pose.at <= middle; });
+    Pose now = after == clip.path.begin() ? *after : *std::prev(after);
+    if (after != clip.path.begin() && after != clip.path.end() && now.at != middle) { // exact at a point
+        const double share = real(middle - now.at) / real(after->at - now.at);
+        for (const auto& [own, placed] : moving) {
+            Rational& value = own ? now.*own : now.placement.*placed;
+            const Rational& next = own ? (*after).*own : after->placement.*placed;
+            if (value == next) continue; // stays exact
+            // Downward, so that two crops never add up to the whole picture. Never zero
+            // for a size, which has to stay above it.
+            const double step = std::floor((real(value) + (real(next) - real(value)) * share) * (1 << 20));
+            const bool size = own || placed == &Placement::scale;
+            value = Rational(std::max<std::int64_t>(size ? 1 : std::numeric_limits<std::int64_t>::min(), static_cast<std::int64_t>(step)), 1 << 20);
+        }
+    }
+    still.placement = now.placement;
+    if (still.cover) {
+        still.cover.width = now.width;
+        still.cover.height = now.height;
+    }
+    return still;
+}
+
+std::vector<Pose> withoutPose(const Sequence& sequence, const Clip& clip, std::int64_t frame) {
+    const auto shown = shownAt(sequence, clip, frame);
+    std::vector<Pose> path = clip.path;
+    std::erase_if(path, [&](const Pose& pose) { return pose.at >= shown.first && pose.at < shown.second; });
+    return path;
+}
+
+std::vector<Pose> withPose(const Sequence& sequence, const Clip& clip, std::int64_t frame, const Placement& placement, const Cover& cover) {
+    const auto [from, to] = shownAt(sequence, clip, frame);
+    std::vector<Pose> path = withoutPose(sequence, clip, frame);
+    const Pose pose{(from + to) / Rational{2}, placement, cover.width, cover.height};
+    path.insert(std::partition_point(path.begin(), path.end(), [&](const Pose& other) { return other.at < pose.at; }), pose);
+    return path;
+}
+
+std::int64_t frameOf(const Sequence& sequence, const Clip& clip, const Pose& pose) {
+    const std::int64_t index = floor((pose.at - clip.sourceIn) * sequence.rate / clip.speed);
+    return clip.reversed ? clip.frames.end - 1 - index : clip.frames.start + index;
+}
+
 bool equal(const Sequence& a, const Sequence& b) {
     return a.rate == b.rate && a.sampleRate == b.sampleRate && a.width == b.width && a.height == b.height && a.assets == b.assets && a.markers == b.markers &&
            std::equal(a.tracks.begin(), a.tracks.end(), b.tracks.begin(), b.tracks.end(),
@@ -589,9 +693,7 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(clip.sourceIn);
             hash.add(clip.speed);
             hash.add(std::uint64_t{clip.reversed});
-            const Placement& place = clip.placement;
-            for (const Rational& value : {place.x, place.y, place.scale, place.left, place.top, place.right, place.bottom, place.opacity})
-                hash.add(value);
+            hash.add(clip.placement);
             hash.add(clip.levels.volume);
             hash.add(clip.levels.fadeIn);
             hash.add(clip.levels.fadeOut);
@@ -603,6 +705,13 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(std::uint64_t{clip.text.color});
             hash.add(std::uint64_t{clip.text.box});
             for (const Rational& value : {clip.cover.width, clip.cover.height, clip.cover.blur}) hash.add(value);
+            hash.add(std::uint64_t{clip.path.size()});
+            for (const Pose& pose : clip.path) {
+                hash.add(pose.at);
+                hash.add(pose.placement);
+                hash.add(pose.width);
+                hash.add(pose.height);
+            }
         }
     }
     for (const auto& [frame, name] : sequence.markers) {
