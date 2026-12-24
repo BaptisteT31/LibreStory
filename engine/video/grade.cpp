@@ -5,6 +5,8 @@
 #include <array>
 #include <cmath>
 
+#include "engine/video/rows.hpp"
+
 namespace librestory {
 
 Image graded(const Image& picture, const Grade& grade) {
@@ -34,24 +36,27 @@ Image graded(const Image& picture, const Grade& grade) {
     const auto greens = screen(grade.noGreen), blues = screen(grade.noBlue);
 
     Image out{picture.width, picture.height, Pixels(picture.pixels.size()), picture.transparent || keyed, picture.fullWidth, picture.fullHeight};
-    for (std::size_t i = 0; i < picture.pixels.size(); ++i) {
-        std::uint32_t pixel = picture.pixels[i];
-        if (keyed) {
-            const int red8 = pixel >> 16 & 255, green8 = pixel >> 8 & 255, blue8 = pixel & 255;
-            const int aboveGreen = noGreen ? std::max(0, green8 - std::max(red8, blue8)) : 0, aboveBlue = noBlue ? std::max(0, blue8 - std::max(red8, green8)) : 0;
-            // Only one of them can be above the others.
-            const int left = greens[static_cast<std::size_t>(aboveGreen)] * blues[static_cast<std::size_t>(aboveBlue)] / 255;
-            const auto opacity = (pixel >> 24) * static_cast<std::uint32_t>(left) / 255;
-            pixel = opacity << 24 | (pixel & 0xff0000) | static_cast<std::uint32_t>(green8 - aboveGreen) << 8 | static_cast<std::uint32_t>(blue8 - aboveBlue);
+    forRows(picture.height, workersFor(picture.pixels.size()), [&](int y, int) {
+        const auto width = static_cast<std::size_t>(picture.width), first = static_cast<std::size_t>(y) * width;
+        for (std::size_t i = first; i < first + width; ++i) {
+            std::uint32_t pixel = picture.pixels[i];
+            if (keyed) {
+                const int red8 = pixel >> 16 & 255, green8 = pixel >> 8 & 255, blue8 = pixel & 255;
+                const int aboveGreen = noGreen ? std::max(0, green8 - std::max(red8, blue8)) : 0, aboveBlue = noBlue ? std::max(0, blue8 - std::max(red8, green8)) : 0;
+                // Only one of them can be above the others.
+                const int left = greens[static_cast<std::size_t>(aboveGreen)] * blues[static_cast<std::size_t>(aboveBlue)] / 255;
+                const auto opacity = (pixel >> 24) * static_cast<std::uint32_t>(left) / 255;
+                pixel = opacity << 24 | (pixel & 0xff0000) | static_cast<std::uint32_t>(green8 - aboveGreen) << 8 | static_cast<std::uint32_t>(blue8 - aboveBlue);
+            }
+            const int r = red[pixel >> 16 & 255], g = green[pixel >> 8 & 255], b = blue[pixel & 255];
+            const int gray = (871 * r + 2929 * g + 296 * b + 2048) >> 12; // the weights add up to 4096
+            const auto code = [&](int value) {
+                const int moved = std::clamp(gray + (((value - gray) * saturation + one / 2) >> 14), 0, one);
+                return static_cast<std::uint32_t>((moved * 255 + one / 2) >> 14);
+            };
+            out.pixels[i] = (pixel & 0xff000000) | code(r) << 16 | code(g) << 8 | code(b);
         }
-        const int r = red[pixel >> 16 & 255], g = green[pixel >> 8 & 255], b = blue[pixel & 255];
-        const int gray = (871 * r + 2929 * g + 296 * b + 2048) >> 12; // the weights add up to 4096
-        const auto code = [&](int value) {
-            const int moved = std::clamp(gray + (((value - gray) * saturation + one / 2) >> 14), 0, one);
-            return static_cast<std::uint32_t>((moved * 255 + one / 2) >> 14);
-        };
-        out.pixels[i] = (pixel & 0xff000000) | code(r) << 16 | code(g) << 8 | code(b);
-    }
+    });
     return out;
 }
 

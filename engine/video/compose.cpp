@@ -3,11 +3,10 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <stdexcept>
-#include <system_error>
-#include <thread>
+
+#include "engine/video/rows.hpp"
 
 namespace librestory {
 namespace {
@@ -142,30 +141,6 @@ struct Ready {
         }
     }
 };
-
-// Calls work(row, worker) for every row, on several threads if that is worth it.
-// ponytail: starts its threads for each picture. Keep a pool when profiles show it.
-template <class Work>
-void forRows(int rows, int workers, const Work& work) {
-    constexpr int together = 16;
-    std::atomic<int> next = 0;
-    const auto run = [&](int worker) {
-        for (int from; (from = next.fetch_add(together)) < rows;)
-            for (int y = from; y < std::min(from + together, rows); ++y) work(y, worker);
-    };
-    std::vector<std::jthread> others;
-    others.reserve(static_cast<std::size_t>(workers));
-    try {
-        for (int i = 1; i < workers; ++i) others.emplace_back(run, i);
-    } catch (const std::system_error&) {
-        // Fewer threads do the same work.
-    }
-    run(0);
-}
-
-int workersFor(std::size_t pixels) {
-    return static_cast<int>(std::min<std::size_t>(pixels / 200'000 + 1, std::clamp(std::thread::hardware_concurrency(), 1u, 8u)));
-}
 
 using Light = std::array<float, 3>;
 
