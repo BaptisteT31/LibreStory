@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "core/project/store.hpp"
 
+#include <windows.h>
+
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <functional>
 #include <map>
+#include <thread>
 
 #include "core/project/format.hpp"
 #include "platform/windows/files.hpp"
@@ -446,6 +450,35 @@ void refusals() {
     CHECK(format::checksum("123456789") == 0x995dc9bbdf1939fa); // published CRC-64/XZ check value
 }
 
+// Virus scanners and search indexes open new files for a moment.
+void waitsForOtherPrograms() {
+    const auto from = root / "busy.tmp", to = root / "busy.json";
+    fs::create_directories(root);
+    const auto hold = [](const fs::path& path) { return CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); };
+    const auto during = [](HANDLE held, const auto& work) {
+        CHECK(held != INVALID_HANDLE_VALUE);
+        std::jthread later([held] {
+            std::this_thread::sleep_for(std::chrono::milliseconds{100});
+            CloseHandle(held);
+        });
+        return work();
+    };
+    CHECK(real->write(from, "one") && real->write(to, "old"));
+    CHECK(during(hold(from), [&] { return real->replace(from, to); }) && real->read(to, 10) == "one");
+    CHECK(real->write(from, "two") && during(hold(to), [&] { return real->replace(from, to); }) && real->read(to, 10) == "two");
+    CHECK(during(hold(to), [&] { return real->write(to, "three"); }) && real->read(to, 10) == "three");
+    CHECK(during(hold(to), [&] { return real->writeAt(to, 5, "!"); }) && real->read(to, 10) == "three!");
+    // But not for ever, and a second window learns at once that the project is in use.
+    const HANDLE kept = hold(to);
+    auto start = std::chrono::steady_clock::now();
+    CHECK(real->write(from, "four") && !real->replace(from, to) && std::chrono::steady_clock::now() - start < std::chrono::seconds{3});
+    CloseHandle(kept);
+    CHECK(real->read(to, 10) == "three!");
+    const auto lock = real->lock(root / "busy.lock");
+    start = std::chrono::steady_clock::now();
+    CHECK(lock && !real->lock(root / "busy.lock") && std::chrono::steady_clock::now() - start < std::chrono::milliseconds{200});
+}
+
 } // namespace
 
 int main() {
@@ -454,6 +487,7 @@ int main() {
     everyFullDisk(steps);
     const int cases = everyDamage();
     refusals();
+    waitsForOtherPrograms();
     fs::remove_all(root);
     std::printf("%d stops, %d full disks, %d damaged files\n", steps, steps, cases);
 }
