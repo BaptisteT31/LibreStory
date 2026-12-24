@@ -173,6 +173,31 @@ int main() {
         for (std::size_t i = 0; i < want.size(); ++i) CHECK((*got)[i] == want[i] / 2);
     }
 
+    { // Each part of the tone changes its frequencies, by exactly its decibels, and no others.
+        for (const int rate : {8000, 44100, 48000, 96000}) {
+            const Equalizer equalizer(rate);
+            const Tone tone_{-12, 6, -3};
+            for (const auto& [hz, decibels] : {std::pair{0., -12.}, {60., -12.}, {100., -12.}, {400., 0.}, {500., 0.}, {2000., 6.}, {2500., 6.}, {10000., -3.}, {16000., -3.}}) {
+                if (hz >= rate / 2) continue;
+                const std::int64_t first = 777, reach = equalizer.reach();
+                std::vector<float> input;
+                const auto value = [&, hz = hz](std::int64_t n) { return static_cast<float>(hz == 0 ? .25 : tone(static_cast<double>(n) / rate, hz)); };
+                for (std::int64_t n = first - reach; n < first + rate / 4 + reach; ++n) {
+                    input.push_back(value(n));
+                    input.push_back(-value(n));
+                }
+                const auto got = equalizer.apply(input.data(), first, rate / 4, tone_);
+                CHECK(got.size() == static_cast<std::size_t>(rate / 4) * 2);
+                double most = 0;
+                for (std::int64_t n = 0; n < rate / 4; ++n)
+                    for (std::size_t c = 0; c < 2; ++c)
+                        most = std::max(most, std::abs(static_cast<double>(got[static_cast<std::size_t>(n) * 2 + c]) - (c ? -1 : 1) * std::pow(10, decibels / 20) * static_cast<double>(value(first + n))));
+                if (rate == 48000) std::printf("Tone at %.0f Hz, %+.0f dB: off by at most %.5f\n", hz, decibels, most);
+                CHECK(most < .003);
+            }
+        }
+    }
+
     { // A noise that is always there gets lower, and a voice stays. Also across a cut, at the
       // ends of the file, and however it is read.
         for (const int rate : {48000, 44100, 16000}) {
@@ -244,11 +269,12 @@ int main() {
             levels.even = Rational(1, 2);
             levels.usual = Rational{-25};
             CHECK(e.apply(PlaceClip{head, {}, levels}));
-            for (const bool faster : {false, true}) {
-                if (faster) CHECK(e.apply(SpeedClip{head, Rational(5, 4), false, true}));
+            for (const int round : {0, 1, 2, 3}) {
+                const bool faster = round >= 2;
+                if (round == 2) CHECK(e.apply(SpeedClip{head, Rational(5, 4), false, true}));
                 Mixer changed = mixer(e, noisy);
                 CHECK(changed.read(0, rate));
-                CHECK(e.apply(SetDenoise{{head}, faster ? 9 : 30}));
+                CHECK(round % 2 ? e.apply(SetTone{{head}, {-6, round, 2}}) : e.apply(SetDenoise{{head}, faster ? 9 : 30}));
                 changed.load(e.session.snapshot(), {{e.asset, noisy}});
                 CHECK(*changed.read(0, rate) == *mixer(e, noisy).read(0, rate));
             }

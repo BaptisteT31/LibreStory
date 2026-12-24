@@ -9,6 +9,7 @@
 
 #include "core/plan/plan.hpp"
 #include "engine/audio/denoiser.hpp"
+#include "engine/audio/equalizer.hpp"
 #include "engine/audio/ducker.hpp"
 #include "engine/audio/leveler.hpp"
 #include "engine/audio/low_cut.hpp"
@@ -81,15 +82,17 @@ private:
         std::unique_ptr<SoundSource> reader;
         std::int64_t first = 0;     // of the kept samples
         std::vector<float> samples; // stereo, the end of the previous request
-        Leveler::Powers powers = {}; // behind the effects `powersFor`
-        std::pair<std::int64_t, std::int64_t> powersFor = {}; // low cut and less noise
+        using Parts = std::map<std::int64_t, std::vector<float>>; // of a fifth of a second
         Denoiser::Floors floors = {};
-        // With less noise, in parts of a fifth of a second. The other effects need them more than once.
-        std::map<std::int64_t, std::vector<float>> quiet = {};
+        Parts quiet = {}; // with less noise
         std::int64_t quietFor = 0; // decibels
+        // Behind less noise, the low cut and the tone. An even level needs them twice.
+        Parts treated = {};
+        Leveler::Powers powers = {}; // of the same
+        std::tuple<std::int64_t, std::int64_t, Tone> treatedFor = {}; // these three effects
         // At another speed with the same pitch, behind the effects, by block of a Stretcher.
         std::map<std::int64_t, std::vector<float>> stretched = {};
-        std::tuple<Rational, std::int64_t, Rational, Rational, std::int64_t> stretchedFor = {}; // speed and effects
+        std::tuple<Rational, std::int64_t, Rational, Rational, std::int64_t, Tone> stretchedFor = {}; // speed and effects
     };
     Source* open(TrackId, bool side, const Asset&, const std::filesystem::path&, std::stop_token);
     const float* window(Source&, std::int64_t first, std::int64_t last, std::stop_token);
@@ -108,6 +111,7 @@ private:
     std::set<std::filesystem::path> failed_;
     std::list<Source> sources_; // most recent first
     std::map<int, Denoiser> denoisers_; // by sample rate
+    std::map<int, Equalizer> equalizers_; // the same
     std::map<std::pair<int, std::int64_t>, LowCut> cuts_; // by sample rate and frequency
     Bus sum_;
     // Only if a clip goes lower under the others. They are mixed about a second ahead.

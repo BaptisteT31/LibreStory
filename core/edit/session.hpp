@@ -64,6 +64,7 @@ struct PlaceClip {
 struct SetVolume { std::vector<ClipId> clips; Rational volume; };
 struct SetLowCut { std::vector<ClipId> clips; std::int64_t hz = 0; }; // 0, or 10 to 500
 struct SetDenoise { std::vector<ClipId> clips; std::int64_t decibels = 0; }; // 0 to 40
+struct SetTone { std::vector<ClipId> clips; Tone tone; };
 struct SetEven { std::vector<ClipId> clips; Rational even, usual; };
 struct SetUnder { std::vector<ClipId> clips; std::int64_t decibels = 0; }; // 0 to 40
 // Of a clip that already shows text, and only of that one.
@@ -78,7 +79,7 @@ struct SmoothClip { ClipId clip; bool smooth = true; };
 // Of pictures that come from a file.
 struct SetGrade { std::vector<ClipId> clips; Grade grade; };
 using Command = std::variant<std::vector<InsertClip>, RemoveClip, CutParts, CloseGap, MoveClip, LinkClips, SplitClip,
-                             TrimHead, TrimTail, RollTail, SlideClip, SlipClip, SpeedClip, PlaceClip, SetVolume, SetLowCut, SetDenoise, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip, SetGrade>;
+                             TrimHead, TrimTail, RollTail, SlideClip, SlipClip, SpeedClip, PlaceClip, SetVolume, SetLowCut, SetDenoise, SetTone, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip, SetGrade>;
 
 // The frame after the last one of all clips.
 std::int64_t lengthOf(const Sequence&);

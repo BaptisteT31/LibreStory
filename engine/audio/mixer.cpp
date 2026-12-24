@@ -170,36 +170,56 @@ const float* Mixer::affected(Source& source, const Levels& levels, std::int64_t 
     const Denoiser* quieter = nullptr;
     const std::int64_t part = rate / 5;
     if (levels.denoise) quieter = &denoisers_.try_emplace(rate, rate).first->second;
+    const Equalizer* equal = nullptr;
+    if (levels.tone != Tone{}) equal = &equalizers_.try_emplace(rate, rate).first->second;
     const Leveler leveler(rate);
     const std::int64_t more = levels.even == Rational{0} ? 0 : leveler.reach();
-    const std::int64_t all = more + (filter ? filter->reach() : 0) + (quieter ? quieter->reach() + part : 0);
+    const std::int64_t extra = (filter ? filter->reach() : 0) + (equal ? equal->reach() : 0);
+    const bool treats = filter || equal || quieter;
+    const std::int64_t all = more + extra + (treats ? part : 0) + (quieter ? quieter->reach() + part : 0);
     // Everything at once, so that the reader only goes forward.
     const float* input = window(source, low - all, high + all, stop) + all * 2;
     if (!all) return input;
-    const auto heard = [&](std::int64_t from, std::int64_t to) {
-        const float* const begin = input + (from - low) * 2;
-        if (!quieter) return filter ? filter->apply(begin - filter->reach() * 2, from, to - from) : std::vector<float>(begin, begin + (to - from) * 2);
-        const std::int64_t extra = filter ? filter->reach() : 0;
+    if (std::exchange(source.quietFor, levels.denoise) != levels.denoise || source.quiet.size() > 64) source.quiet.clear();
+    if (source.floors.size() > 256) source.floors.clear();
+    const std::tuple wanted{levels.lowCut, levels.denoise, levels.tone};
+    if (std::exchange(source.treatedFor, wanted) != wanted) {
+        source.treated.clear();
+        source.powers.clear();
+    }
+    if (source.treated.size() > 64) source.treated.clear();
+    if (source.powers.size() > 256) source.powers.clear();
+
+    const auto raw = [&](std::int64_t from) { return input + (from - low) * 2; };
+    // From whole parts, which are made only once.
+    const auto joined = [&](Source::Parts& parts, std::int64_t from, std::int64_t to, const auto& make) {
         std::vector<float> sound;
-        for (std::int64_t at = from - extra; at < to + extra;) {
-            const std::int64_t index = floor(Rational{at} / Rational{part}), start = index * part, end = std::min(start + part, to + extra);
-            auto found = source.quiet.find(index);
-            if (found == source.quiet.end()) {
-                found = source.quiet.emplace(index, quieter->apply(input + (start - quieter->reach() - low) * 2, start, part, static_cast<double>(levels.denoise), source.floors)).first;
-            }
+        sound.reserve(static_cast<std::size_t>(to - from) * 2);
+        for (std::int64_t at = from; at < to;) {
+            const std::int64_t index = floor(Rational{at} / Rational{part}), start = index * part, end = std::min(start + part, to);
+            auto found = parts.find(index);
+            if (found == parts.end()) found = parts.emplace(index, make(start)).first;
             sound.insert(sound.end(), found->second.begin() + (at - start) * 2, found->second.begin() + (end - start) * 2);
             at = end;
         }
-        return filter ? filter->apply(sound.data(), from, to - from) : sound;
+        return sound;
     };
-    if (source.floors.size() > 256) source.floors.clear();
-    if (std::exchange(source.quietFor, levels.denoise) != levels.denoise || source.quiet.size() > 64) source.quiet.clear();
+    const auto treat = [&](std::int64_t start) {
+        const std::int64_t from = start - extra, to = start + part + extra;
+        std::vector<float> sound = quieter ? joined(source.quiet, from, to, [&](std::int64_t first) {
+            return quieter->apply(raw(first - quieter->reach()), first, part, static_cast<double>(levels.denoise), source.floors);
+        }) : std::vector<float>(raw(from), raw(to));
+        const std::int64_t beside = equal ? equal->reach() : 0;
+        if (filter) sound = filter->apply(sound.data(), start - beside, part + 2 * beside);
+        if (equal) sound = equal->apply(sound.data(), start, part, levels.tone);
+        return sound;
+    };
+    const auto heard = [&](std::int64_t from, std::int64_t to) {
+        return treats ? joined(source.treated, from, to, treat) : std::vector<float>(raw(from), raw(to));
+    };
     changed = heard(low, high);
     if (more) {
         const auto real = [](const Rational& value) { return static_cast<double>(value.num()) / static_cast<double>(value.den()); };
-        const std::pair wanted{levels.lowCut, levels.denoise};
-        if (source.powersFor != wanted || source.powers.size() > 256) source.powers.clear();
-        source.powersFor = wanted;
         const auto gains = leveler.gains(low, high - low, real(levels.even), real(levels.usual), source.powers, heard);
         for (std::size_t i = 0; i < changed.size(); ++i) changed[i] = static_cast<float>(static_cast<double>(changed[i]) * gains[i / 2]);
     }
@@ -207,6 +227,7 @@ const float* Mixer::affected(Source& source, const Levels& levels, std::int64_t 
         source.powers.clear();
         source.floors.clear();
         source.quiet.clear();
+        source.treated.clear();
     }
     return changed.data();
 }
@@ -244,7 +265,7 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
         input = affected(*source, clip.levels, low, high, changed, stop);
     } else {
         const Stretcher stretcher(source->reader->rate(), clip.speed);
-        const std::tuple wanted{clip.speed, clip.levels.lowCut, clip.levels.even, clip.levels.usual, clip.levels.denoise};
+        const std::tuple wanted{clip.speed, clip.levels.lowCut, clip.levels.even, clip.levels.usual, clip.levels.denoise, clip.levels.tone};
         if (source->stretchedFor != wanted || source->stretched.size() > 8) source->stretched.clear();
         source->stretchedFor = wanted;
         for (std::int64_t at = low; at < high;) {
