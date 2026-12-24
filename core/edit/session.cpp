@@ -595,13 +595,21 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
         }
     }
     const Levels& levels = clip.levels;
-    if (kind == TrackKind::Video && (levels.volume != Rational{1} || levels.balance != Rational{0} || levels.lowCut || levels.even != Rational{0} || levels.under || levels.keepPitch)) throw Rejected{Error::InvalidArgument};
+    if (kind == TrackKind::Video && (levels.volume != Rational{1} || levels.balance != Rational{0} || levels.lowCut || levels.even != Rational{0} || levels.under || levels.keepPitch || !levels.line.empty())) throw Rejected{Error::InvalidArgument};
     if (levels.volume < Rational{0} || levels.volume > Rational{10}) throw Rejected{Error::InvalidArgument};
     if (levels.balance < Rational{-1} || levels.balance > Rational{1}) throw Rejected{Error::InvalidArgument};
     if (levels.under < 0 || levels.under > 40) throw Rejected{Error::InvalidArgument};
     if (levels.lowCut && (levels.lowCut < 10 || levels.lowCut > 500)) throw Rejected{Error::InvalidArgument};
     if (levels.even < Rational{0} || levels.even > Rational{1} || levels.usual > Rational{0} || levels.usual < Rational{-70}) throw Rejected{Error::InvalidArgument};
     if (levels.even == Rational{0} && levels.usual != Rational{0}) throw Rejected{Error::InvalidArgument};
+    if (levels.line.size() > longestPath) throw Rejected{Error::InvalidArgument};
+    for (std::size_t i = 0; i < levels.line.size(); ++i) {
+        const auto& [at, volume] = levels.line[i];
+        if (volume < Rational{0} || volume > Rational{10} || (i && at <= levels.line[i - 1].at)) throw Rejected{Error::InvalidArgument};
+        const auto source = sequence.assets.find(clip.asset);
+        if (source == sequence.assets.end()) throw Rejected{Error::UnknownAsset};
+        if (at < source->second.start || at > source->second.end) throw Rejected{Error::OutsideSource};
+    }
     if (clip.frames.start < 0) throw Rejected{Error::BeforeStart};
     if (clip.frames.empty()) throw Rejected{Error::EmptyClip};
     const std::int64_t length = clip.frames.end - clip.frames.start;
@@ -824,9 +832,43 @@ std::vector<Pose> withPose(const Sequence& sequence, const Clip& clip, std::int6
     return path;
 }
 
-std::int64_t frameOf(const Sequence& sequence, const Clip& clip, const Pose& pose) {
-    const std::int64_t index = floor((pose.at - clip.sourceIn) * sequence.rate / clip.speed);
+std::int64_t frameOf(const Sequence& sequence, const Clip& clip, const Rational& at) {
+    const std::int64_t index = floor((at - clip.sourceIn) * sequence.rate / clip.speed);
     return clip.reversed ? clip.frames.end - 1 - index : clip.frames.start + index;
+}
+
+std::vector<VolumePoint> withoutVolume(const Sequence& sequence, const Clip& clip, std::int64_t frame) {
+    const auto shown = shownAt(sequence, clip, frame);
+    std::vector<VolumePoint> line = clip.levels.line;
+    std::erase_if(line, [&](const VolumePoint& point) { return point.at >= shown.first && point.at < shown.second; });
+    return line;
+}
+
+std::vector<VolumePoint> withVolume(const Sequence& sequence, const Clip& clip, std::int64_t frame, const Rational& volume) {
+    const auto [from, to] = shownAt(sequence, clip, frame);
+    std::vector<VolumePoint> line = withoutVolume(sequence, clip, frame);
+    const VolumePoint point{(from + to) / Rational{2}, volume};
+    line.insert(std::partition_point(line.begin(), line.end(), [&](const VolumePoint& other) { return other.at < point.at; }), point);
+    return line;
+}
+
+std::vector<std::pair<double, double>> volumeLine(const Sequence& sequence, const Clip& clip) {
+    std::vector<std::pair<double, double>> line;
+    for (const VolumePoint& point : clip.levels.line) {
+        const double moment = real((point.at - clip.sourceIn) * sequence.rate / clip.speed);
+        line.emplace_back(clip.reversed ? static_cast<double>(clip.frames.end - clip.frames.start) - moment : moment, real(point.volume));
+    }
+    if (clip.reversed) std::reverse(line.begin(), line.end());
+    return line;
+}
+
+double along(const std::vector<std::pair<double, double>>& line, double moment) {
+    if (line.empty()) return 1;
+    const auto after = std::partition_point(line.begin(), line.end(), [&](const auto& point) { return point.first <= moment; });
+    if (after == line.begin()) return after->second;
+    const auto before = std::prev(after);
+    if (after == line.end()) return before->second;
+    return before->second + (after->second - before->second) * (moment - before->first) / (after->first - before->first);
 }
 
 bool equal(const Sequence& a, const Sequence& b) {
@@ -878,6 +920,11 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(clip.levels.usual);
             hash.add(clip.levels.under);
             hash.add(std::uint64_t{clip.levels.keepPitch});
+            hash.add(std::uint64_t{clip.levels.line.size()});
+            for (const VolumePoint& point : clip.levels.line) {
+                hash.add(point.at);
+                hash.add(point.volume);
+            }
             hash.add(std::uint64_t{clip.text.content.size()});
             for (const char c : clip.text.content) hash.add(std::uint64_t{static_cast<unsigned char>(c)});
             hash.add(clip.text.size);

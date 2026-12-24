@@ -179,11 +179,15 @@ std::string text(const Placement& place) {
 
 std::string text(const Levels& levels) {
     if (levels == Levels{}) return {};
+    std::string line;
+    for (const VolumePoint& point : levels.line)
+        line += (line.empty() ? ",\"line\":[{\"at\":" : ",{\"at\":") + text(point.at) + ",\"volume\":" + text(point.volume) + "}";
+    if (!line.empty()) line += "]";
     return ",\"levels\":{\"volume\":" + text(levels.volume) + ",\"fadeIn\":" + std::to_string(levels.fadeIn) +
            ",\"fadeOut\":" + std::to_string(levels.fadeOut) + ",\"crossfade\":" + std::to_string(levels.crossfade) +
            ",\"balance\":" + text(levels.balance) + ",\"lowCut\":" + std::to_string(levels.lowCut) +
            ",\"even\":" + text(levels.even) + ",\"usual\":" + text(levels.usual) + ",\"under\":" + std::to_string(levels.under) +
-           ",\"keepPitch\":" + (levels.keepPitch ? "true" : "false") + "}";
+           ",\"keepPitch\":" + (levels.keepPitch ? "true" : "false") + line + "}";
 }
 
 std::string text(const Text& words) {
@@ -233,13 +237,16 @@ Placement placement(const Json& json) {
 Levels levels(const Json& json) {
     if (!json.has("levels")) return {};
     const Json& found = json["levels"];
+    std::vector<VolumePoint> line;
+    if (found.has("line"))
+        for (const Json& item : found["line"].as<Json::Array>()) line.push_back({item["at"].rational(), item["volume"].rational()});
     return {found["volume"].rational(), found["fadeIn"].as<std::int64_t>(), found["fadeOut"].as<std::int64_t>(),
             found.has("crossfade") ? found["crossfade"].as<std::int64_t>() : 0,
             found.has("balance") ? found["balance"].rational() : Rational{0},
             found.has("lowCut") ? found["lowCut"].as<std::int64_t>() : 0,
             found.has("even") ? found["even"].rational() : Rational{0}, found.has("even") ? found["usual"].rational() : Rational{0},
             found.has("under") ? found["under"].as<std::int64_t>() : 0,
-            found.has("keepPitch") && found["keepPitch"].as<bool>()};
+            found.has("keepPitch") && found["keepPitch"].as<bool>(), std::move(line)};
 }
 
 Text words(const Json& json) {

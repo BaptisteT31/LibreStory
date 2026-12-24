@@ -421,6 +421,43 @@ void rollKeepsBothSidesLinked() {
     rejected(f, RollTail{single->clips[0].after->id, 2}, Error::BrokenLink);
 }
 
+void volumeLines() {
+    Fixture f;
+    const ClipId picture = f.pair({10, 40}, Rational{2}), sound = f.clips(1)[0].id;
+    const auto clip = [&](std::size_t i = 0) -> const Clip& { return f.clips(1)[i]; };
+    const auto put = [&](std::int64_t frame, const Rational& volume) {
+        Levels levels = clip().levels;
+        levels.line = withVolume(*f.session.snapshot(), clip(), frame, volume);
+        return f.apply(PlaceClip{sound, {}, levels});
+    };
+    const auto at = [&](double frame, std::size_t i = 0) { return along(volumeLine(*f.session.snapshot(), clip(i)), frame - static_cast<double>(clip(i).frames.start)); };
+    const auto is = [](double a, double b) { return std::abs(a - b) < 1e-9; };
+    CHECK(at(12) == 1 && put(30, Rational{2}) && is(at(12), 2) && put(20, Rational(1, 2)));
+    // Points lie in the middle of a frame, and the volume stands still outside them.
+    CHECK(clip().levels.line.size() == 2 && is(at(20.5), .5) && is(at(25.5), 1.25) && is(at(30.5), 2) && is(at(10), .5) && is(at(40), 2));
+    CHECK(frameOf(*f.session.snapshot(), clip(), clip().levels.line[0].at) == 20 && clip().levels.volume == Rational{1});
+    CHECK(put(20, Rational{0}) && clip().levels.line.size() == 2 && is(at(20.5), 0) && f.session.undo(f.session.revision()));
+    CHECK(withoutVolume(*f.session.snapshot(), clip(), 20).size() == 1 && withoutVolume(*f.session.snapshot(), clip(), 21).size() == 2);
+    // It belongs to the file, so a cut, a trim and another speed keep it at the same words.
+    CHECK(f.apply(SplitClip{picture, 25}) && f.clips(1).size() == 2 && is(at(25.5, 1), 1.25) && is(at(24.5), 1.1) && f.session.undo(f.session.revision()));
+    CHECK(f.apply(TrimHead{picture, 5}) && is(at(20.5), .5) && f.session.undo(f.session.revision()));
+    CHECK(f.apply(SpeedClip{picture, Rational{2}}) && is(at(15.25), .5) && is(at(20.25), 2) && f.session.undo(f.session.revision()));
+    CHECK(f.apply(SpeedClip{picture, Rational{1}, true}) && is(at(29.5), .5) && is(at(19.5), 2) && is(at(24.5), 1.25));
+    CHECK(frameOf(*f.session.snapshot(), clip(), clip().levels.line[0].at) == 29 && f.session.undo(f.session.revision()));
+
+    const auto before = digest(*f.session.snapshot());
+    Levels wrong = clip().levels;
+    wrong.line[1].volume = Rational{3};
+    CHECK(f.apply(PlaceClip{sound, {}, wrong}) && digest(*f.session.snapshot()) != before);
+    rejected(f, PlaceClip{picture, {}, wrong}, Error::InvalidArgument); // a picture
+    wrong.line[1].volume = Rational{11};
+    rejected(f, PlaceClip{sound, {}, wrong}, Error::InvalidArgument);
+    wrong.line[1] = wrong.line[0];
+    rejected(f, PlaceClip{sound, {}, wrong}, Error::InvalidArgument);
+    wrong.line = {{Rational{1000}, Rational{1}}};
+    rejected(f, PlaceClip{sound, {}, wrong}, Error::OutsideSource);
+}
+
 void slideKeepsTheRest() {
     Fixture f;
     const ClipId first = f.pair({0, 50}, Rational{0}), middle = f.pair({50, 80}, Rational{20}), last = f.pair({80, 120}, Rational{10});
@@ -538,7 +575,7 @@ void pathsBelongToTheSource() {
     CHECK(half.x == Rational{0} && half.scale == Rational{2} && half.left == Rational(1, 4) && half.opacity == Rational{1} && half.y == Rational{0});
     // A second point on a frame replaces the first.
     CHECK(put(30, from) && clip().path.size() == 2 && look(20) == from && f.session.undo(f.session.revision()) && look(30) == to);
-    CHECK(frameOf(*f.session.snapshot(), clip(), clip().path[0]) == 10 && frameOf(*f.session.snapshot(), clip(), clip().path[1]) == 30);
+    CHECK(frameOf(*f.session.snapshot(), clip(), clip().path[0].at) == 10 && frameOf(*f.session.snapshot(), clip(), clip().path[1].at) == 30);
     std::vector<Placement> all;
     for (std::int64_t i = 0; i < 50; ++i) all.push_back(look(i));
     const auto moved = f.session.snapshot();
@@ -552,7 +589,7 @@ void pathsBelongToTheSource() {
     while (!equal(*f.session.snapshot(), *moved)) CHECK(f.session.undo(f.session.revision()));
     CHECK(f.apply(SpeedClip{id, Rational{1}, true}));
     for (std::int64_t i = 0; i < 50; ++i) CHECK(look(49 - i) == all[static_cast<std::size_t>(i)]);
-    CHECK(frameOf(*f.session.snapshot(), clip(), clip().path[0]) == 39 && put(39, to) && clip().path.size() == 2 && look(39) == to);
+    CHECK(frameOf(*f.session.snapshot(), clip(), clip().path[0].at) == 39 && put(39, to) && clip().path.size() == 2 && look(39) == to);
     CHECK(f.session.undo(f.session.revision()) && f.session.undo(f.session.revision()) && f.apply(SpeedClip{id, Rational{2}}));
     CHECK(clip().frames.end == 25 && look(4) == from && look(16) == to && look(10).x > from.x && look(10).x < to.x);
     CHECK(put(5, to) && clip().path.size() == 2 && f.session.undo(f.session.revision())); // the old point lies inside this frame
@@ -860,6 +897,7 @@ int main() {
     coversHide();
     rejectionsChangeNothing();
     rollKeepsBothSidesLinked();
+    volumeLines();
     slideKeepsTheRest();
     clipsChangeTracks();
     placementBelongsToOnePicture();

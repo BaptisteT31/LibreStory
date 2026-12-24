@@ -45,6 +45,7 @@ class Timeline : public QQuickItem {
     // The movement of the selected picture: how many points, whether one is at the
     // playhead, and whether the playhead is on the clip. Empty for sound or no selection.
     Q_PROPERTY(QVariantMap path READ path NOTIFY selectionChanged)
+    Q_PROPERTY(QVariantMap line READ line NOTIFY selectionChanged)
     // True if an empty part of a track is selected.
     // Their `count`, whether the user picked `several`, and whether they are `linkable`,
     // or `linked` and can be separated.
@@ -80,6 +81,7 @@ public:
     QVariantMap cover() const;
     QVariantMap grade() const;
     QVariantMap path() const;
+    QVariantMap line() const;
     QVariantMap selection() const;
     QPointF position(std::int64_t frame, std::size_t track) const;
 
@@ -167,6 +169,8 @@ public:
     // With a path, each change of place or size makes a point at the playhead. Without
     // one, the clip keeps the look that it has there.
     Q_INVOKABLE void setMoving(bool);
+    // The same for the volume of a sound. The level "here" is that of the playhead.
+    Q_INVOKABLE void setVarying(bool);
     Q_INVOKABLE void removePoint();
     // Whether the movement starts and stops gently at every point.
     Q_INVOKABLE void setSmooth(bool);
@@ -224,6 +228,7 @@ private:
     // The selected clip as it looks at the playhead, or at its nearest frame.
     std::optional<Clip> look() const;
     bool onSelected() const; // the playhead
+    bool vary(std::vector<VolumePoint>);
     // Changes the whole clip or, with a path, its look at the playhead.
     bool shape(const Placement&, const Cover&);
     struct Gap {
@@ -277,7 +282,7 @@ private:
     // Asks for the shapes of the sounds that are used.
     void listen();
     // Highest level of a sound clip between two frames of the sequence, from 0 to 1.
-    double loudness(const Sequence&, const Clip&, double from, double to) const;
+    double loudness(const Sequence&, const Clip&, double from, double to, double factor = 1) const;
 
     Editor* editor_ = nullptr;
     qreal origin_ = 0; // first visible frame

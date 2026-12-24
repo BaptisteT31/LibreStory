@@ -854,6 +854,7 @@ ApplicationWindow {
             Repeater {
                 model: [
                     { field: "volume", label: qsTr("Volume (%)"), from: 0, to: 1000 },
+                    { field: "here", label: qsTr("At playhead (%)"), from: 0, to: 1000, hint: qsTr("The volume of this moment, on top of the volume of the clip. It changes evenly from one point to the next") },
                     { field: "balance", label: qsTr("Balance (%)"), from: -100, to: 100, hint: qsTr("-100 is the left side only, 100 the right side only") },
                     { field: "lowCut", label: qsTr("Low cut (Hz)"), from: 0, to: 500, step: 100, hint: qsTr("Removes rumble below this frequency from every part of this recording on the track. 80 suits most voices, 0 is off") },
                     { field: "even", label: qsTr("Even level (%)"), from: 0, to: 100, step: 100, hint: qsTr("Raises quiet words and lowers loud ones, in every part of this recording on the track. Start with 50, 0 is off") },
@@ -885,7 +886,7 @@ ApplicationWindow {
                     Layout.leftMargin: 8
                     // Only what the selected clip has.
                     visible: (placing.file || modelData.field !== "speed") && placing.values[modelData.field] !== undefined && !(modelData.field === "blur" && placing.values.blur === 0)
-                             || (placing.values.fadeIn === undefined && !["volume", "balance", "lowCut", "even", "under", "blur", "width", "height"].includes(modelData.field))
+                             || (placing.values.fadeIn === undefined && !["volume", "here", "balance", "lowCut", "even", "under", "blur", "width", "height"].includes(modelData.field))
                     Label { text: line.modelData.label; Layout.preferredWidth: 92; opacity: placing.enabled ? 1 : 0.4 }
                     SpinBox {
                         id: box
@@ -987,6 +988,20 @@ ApplicationWindow {
                 onClicked: timeline.setReversed(!placing.values.reversed)
             }
             CheckBox {
+                objectName: "varying"
+                visible: timeline.line.points !== undefined
+                enabled: placing.enabled && (timeline.line.inside ?? false)
+                Layout.columnSpan: 2
+                Layout.leftMargin: 4
+                text: qsTr("Volume over time")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Adds a volume at the playhead. Each change of it then belongs to one moment")
+                checked: (timeline.line.points ?? 0) > 0
+                focusPolicy: Qt.TabFocus
+                nextCheckState: () => checkState // stays as stored until the edit is done
+                onClicked: timeline.setVarying(!checked)
+            }
+            CheckBox {
                 objectName: "moving"
                 visible: timeline.path.points !== undefined
                 enabled: placing.enabled && (timeline.path.inside ?? false)
@@ -1001,7 +1016,7 @@ ApplicationWindow {
                 onClicked: timeline.setMoving(!checked)
             }
             RowLayout {
-                visible: (timeline.path.points ?? 0) > 0
+                visible: (timeline.path.points ?? timeline.line.points ?? 0) > 0
                 Layout.columnSpan: 2
                 Layout.leftMargin: 8
                 Tool {
@@ -1023,7 +1038,7 @@ ApplicationWindow {
                 Tool {
                     objectName: "removePoint"
                     text: qsTr("Remove point")
-                    enabled: placing.enabled && (timeline.path.here ?? false)
+                    enabled: placing.enabled && (timeline.path.here ?? timeline.line.here ?? false)
                     onClicked: timeline.removePoint()
                 }
             }
