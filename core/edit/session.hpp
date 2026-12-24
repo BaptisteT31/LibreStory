@@ -58,6 +58,7 @@ struct PlaceClip {
 };
 // Of several sounds in one edit. Everything else about them stays.
 struct SetVolume { std::vector<ClipId> clips; Rational volume; };
+struct SetLowCut { std::vector<ClipId> clips; std::int64_t hz = 0; }; // 0, or 10 to 500
 // Of a clip that already shows text, and only of that one.
 struct WriteText { ClipId clip; Text text; };
 // Gives every other text on the track the look, the place and the path of this one. Their
@@ -66,7 +67,7 @@ struct StyleTexts { ClipId like; };
 // Moves or changes a clip that already is a cover.
 struct CoverClip { ClipId clip; Placement placement; Cover cover; std::vector<Pose> path = {}; };
 using Command = std::variant<std::vector<InsertClip>, RemoveClip, CutParts, CloseGap, MoveClip, LinkClips, SplitClip,
-                             TrimHead, TrimTail, RollTail, SlipClip, SpeedClip, PlaceClip, SetVolume, WriteText, StyleTexts, CoverClip>;
+                             TrimHead, TrimTail, RollTail, SlipClip, SpeedClip, PlaceClip, SetVolume, SetLowCut, WriteText, StyleTexts, CoverClip>;
 
 // The frame after the last one of all clips.
 std::int64_t lengthOf(const Sequence&);

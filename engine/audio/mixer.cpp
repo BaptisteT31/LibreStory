@@ -182,7 +182,15 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
     const std::int64_t low = checkedSub(std::min(floor(start), far), reach);
     const std::int64_t high = checkedAdd(std::max(floor(start), far), reach + 2);
     if (high - low > rate.num() * 60) throw std::overflow_error("speed");
-    const float* const input = window(*source, low, high, stop);
+    const float* input;
+    std::vector<float> cut;
+    if (const std::int64_t below = clip.levels.lowCut) {
+        const LowCut& filter = cuts_.try_emplace({source->reader->rate(), below}, source->reader->rate(), static_cast<int>(below)).first->second;
+        cut = filter.apply(window(*source, low - filter.reach(), high + filter.reach(), stop), low, high - low);
+        input = cut.data();
+    } else {
+        input = window(*source, low, high, stop);
+    }
 
     const auto& table = kernel();
     // Position as a whole sample and a fraction with one denominator for all.

@@ -10,13 +10,13 @@ LibreStory is an open-source desktop video editor for Windows. Its first goal is
 |---|---|
 | Timeline | Several picture and sound tracks, linked clips, several clips at once, split, trim, move with snapping, ripple delete, markers, undo, all of it also by keyboard |
 | Pictures | Position, scale, crop, opacity, movement over time, crossfades, fades, blurred or black areas, texts, SRT subtitles in and out, speed from 10 to 1000 percent, backwards |
-| Sound | Choice of the sound device, volume, balance, fades, waveforms, level meter, mute and solo, loudness for online video, finding and cutting silences |
+| Sound | Choice of the sound device, volume, balance, low cut, fades, waveforms, level meter, mute and solo, loudness for online video, finding and cutting silences |
 | Files | H.264, HEVC and other common formats, variable frame rates, search for missing media, [crash-safe projects](docs/PROJECT_FORMAT.md) |
 | Export | H.264 and AAC in MP4, or lossless FFV1 and FLAC in MKV, whole or between two marks |
 
 Media files are decoded in a separate process that runs in a sandbox. Decoding, color conversion and H.264 encoding use the GPU if possible, and the CPU otherwise.
 
-**Not there yet:** sound effects, color correction and HDR. The [roadmap](ROADMAP.md) has the order, and the [changelog](CHANGELOG.md) has the details.
+**Not there yet:** more sound effects, color correction and HDR. The [roadmap](ROADMAP.md) has the order, and the [changelog](CHANGELOG.md) has the details.
 
 ## How it is built
 

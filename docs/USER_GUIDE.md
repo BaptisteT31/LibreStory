@@ -44,6 +44,7 @@ A right click opens a menu with what is possible at that place.
 Click a sound clip. Its values are at the right.
 
 - **Loudness:** choose where the video will be shown and click **Set**. All parts of the same recording on the track get the same volume. The value is known once the file was read, which can take a moment for a long one.
+- **Rumble:** set **Low cut (Hz)** to 80 to remove hum from fans and knocks on the desk. Use less for a very deep voice.
 - **Silences:** click **Cut silences…**. The parts that would go are red on the timeline. Change the level until only the pauses are red, then click **Cut them**.
 - **Fades:** drag the two white handles at the top of the selected clip.
 
@@ -84,7 +85,7 @@ If the project folder contains the recordings, you can move it as a whole. Other
 
 ## What it cannot do yet
 
-- There are no sound effects, no color correction and no HDR.
+- The only sound effect is the low cut. There is no color correction and no HDR.
 - Files on network paths cannot be imported.
 - A change of speed also changes the pitch.
 - It has been tested on one Windows 11 computer. Keep copies of projects that matter to you.

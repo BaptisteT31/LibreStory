@@ -488,6 +488,7 @@ QVariantMap Timeline::levels() const {
     if (editor_->sequence()->tracks[current->track]->kind == TrackKind::Audio) {
         values.insert(QStringLiteral("volume"), 100. * static_cast<double>(levels.volume.num()) / static_cast<double>(levels.volume.den()));
         values.insert(QStringLiteral("balance"), 100. * static_cast<double>(levels.balance.num()) / static_cast<double>(levels.balance.den()));
+        values.insert(QStringLiteral("lowCut"), static_cast<double>(levels.lowCut));
     }
     if (const auto measured = takesLoudness(); measured && levels.volume > Rational{0})
         values.insert(QStringLiteral("loudness"), *measured + 20 * std::log10(static_cast<double>(levels.volume.num()) / static_cast<double>(levels.volume.den())));
@@ -572,6 +573,14 @@ void Timeline::setLevel(const QString& name, double value) {
     if (name == QStringLiteral("speed")) {
         const Rational speed(std::llround(value * 10), 1000);
         if (speed == clip.speed || !editor_->apply(SpeedClip{selected_, speed, clip.reversed})) Q_EMIT selectionChanged();
+        return;
+    }
+    if (name == QStringLiteral("lowCut")) {
+        // The whole recording, because silences cut it into many parts.
+        const std::int64_t hz = value < .5 ? 0 : std::clamp<std::int64_t>(std::llround(value), 10, 500);
+        const auto ids = takes();
+        const auto& all = editor_->sequence()->tracks[current->track]->clips;
+        if (ids.empty() || std::ranges::all_of(all, [&](const Clip& c) { return c.asset != clip.asset || c.levels.lowCut == hz; }) || !editor_->apply(SetLowCut{ids, hz})) Q_EMIT selectionChanged();
         return;
     }
     Levels levels = clip.levels;
