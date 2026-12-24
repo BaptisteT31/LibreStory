@@ -42,7 +42,7 @@ int main(int argc, char** argv) {
     fs::rename(folder / "plain.mkv", video);
     write(sound, noise);
     write(folder / "plain.mkv", picture);
-    mux(both, folder / "plain.mkv", sound);
+    mux(both, {folder / "plain.mkv", sound});
 
     { // The same answers as inside this process.
         MediaProcess media([&] { return startService(program); });
@@ -50,6 +50,15 @@ int main(int argc, char** argv) {
         CHECK(source && local && source->video && source->audio && source->frameRate == local->frameRate);
         CHECK(source->video->start == local->video->start && source->video->end == local->video->end);
         CHECK(source->audio->end == local->audio->end && source->audio->stream == local->audio->stream);
+        CHECK(source->others.empty() && source->skippedStreams == 0);
+        // More sounds, up to a limit, and only one picture.
+        std::vector<fs::path> parts{folder / "plain.mkv", folder / "plain.mkv"};
+        parts.insert(parts.end(), 9, sound);
+        mux(folder / "many.mkv", parts);
+        const auto many = media.inspect(folder / "many.mkv");
+        CHECK(many && many->video->stream == 0 && many->audio->stream == 2 && many->others.size() == mostSounds - 1 && many->skippedStreams == 2);
+        for (std::size_t i = 0; i < many->others.size(); ++i)
+            CHECK(many->others[i].stream == static_cast<int>(i) + 3 && many->others[i].start == many->audio->start && many->others[i].end == many->audio->end);
         auto remote = std::move(RemoteVideo::open(media, video, 0)).value();
         CHECK(remote.read(2, 10, 10)); // the shared memory grows after this
         CHECK(remote.read(2, 0, 10).error() == Error::InvalidArgument && remote.read(2, 9000, 9000).error() == Error::LimitReached);

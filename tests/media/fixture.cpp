@@ -189,13 +189,13 @@ void write(const std::filesystem::path& path, const AudioFixture& fixture) {
     avformat_free_context(file);
 }
 
-void mux(const std::filesystem::path& out, const std::filesystem::path& first, const std::filesystem::path& second) {
+void mux(const std::filesystem::path& out, const std::vector<std::filesystem::path>& parts) {
     AVFormatContext* target = nullptr;
     const std::string name = out.string();
     CHECK(avformat_alloc_output_context2(&target, nullptr, nullptr, name.c_str()) >= 0);
-    AVFormatContext* sources[2] = {};
-    for (int i = 0; i < 2; ++i) {
-        CHECK(avformat_open_input(&sources[i], (i ? second : first).string().c_str(), nullptr, nullptr) >= 0);
+    std::vector<AVFormatContext*> sources(parts.size());
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        CHECK(avformat_open_input(&sources[i], parts[i].string().c_str(), nullptr, nullptr) >= 0);
         CHECK(avformat_find_stream_info(sources[i], nullptr) >= 0);
         AVStream* stream = avformat_new_stream(target, nullptr);
         CHECK(stream && avcodec_parameters_copy(stream->codecpar, sources[i]->streams[0]->codecpar) >= 0);
@@ -206,10 +206,10 @@ void mux(const std::filesystem::path& out, const std::filesystem::path& first, c
     CHECK(avio_open(&target->pb, name.c_str(), AVIO_FLAG_WRITE) >= 0);
     CHECK(avformat_write_header(target, nullptr) >= 0);
     AVPacket* packet = av_packet_alloc();
-    for (int i = 0; i < 2; ++i)
+    for (std::size_t i = 0; i < parts.size(); ++i)
         while (av_read_frame(sources[i], packet) >= 0) {
             av_packet_rescale_ts(packet, sources[i]->streams[0]->time_base, target->streams[i]->time_base);
-            packet->stream_index = i;
+            packet->stream_index = static_cast<int>(i);
             packet->pos = -1;
             CHECK(av_interleaved_write_frame(target, packet) >= 0);
         }

@@ -80,12 +80,15 @@ struct MediaFile {
 // What an import needs: the first picture stream and the first sound stream.
 struct MediaSource {
     std::optional<StreamExtent> video;
-    std::optional<StreamExtent> audio;
+    std::optional<StreamExtent> audio;  // the first one
+    std::vector<StreamExtent> others;   // more sounds, for example a microphone apart from a game
     Rational frameRate{0};
     int width = 0; // of the picture as displayed, upright and with square pixels
     int height = 0;
-    int skippedStreams = 0; // other picture and sound streams
+    int skippedStreams = 0; // other pictures, and sounds that cannot be read or are too many
 };
+
+inline constexpr std::size_t mostSounds = 8; // of one file
 
 Result<MediaSource> inspect(const MediaFile&, std::stop_token = {}, const ReadLimits& = {});
 Result<MediaInfo> probe(const MediaFile&, std::stop_token = {}, const ReadLimits& = {});

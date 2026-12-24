@@ -378,7 +378,7 @@ int main(int argc, char** argv) {
     sound.samples.resize(2 * 48048); // one second of silence, shorter than the picture
     write(file("picture.mkv"), picture);
     write(file("sound.wav"), sound);
-    mux(file("project/media/both.mkv"), file("picture.mkv"), file("sound.wav"));
+    mux(file("project/media/both.mkv"), {file("picture.mkv"), file("sound.wav")});
     const QUrl both = QUrl::fromLocalFile(place.filePath(QStringLiteral("project/media/été 1.mkv")));
     CHECK(QFile::rename(place.filePath(QStringLiteral("project/media/both.mkv")), both.toLocalFile()));
 
@@ -496,7 +496,7 @@ int main(int argc, char** argv) {
     AudioFixture noise;
     for (std::int64_t i = 0; i < 2 * 144144; ++i) noise.samples.push_back(static_cast<float>(i * 7919 % 20011 - 10005) / 32768.f);
     write(file("noise.wav"), noise); // as long as the picture
-    mux(file("play/both.mkv"), file("picture.mkv"), file("noise.wav"));
+    mux(file("play/both.mkv"), {file("picture.mkv"), file("noise.wav")});
     CHECK(place.mkdir(QStringLiteral("played")) && editor.createProject(url("played")));
     CHECK(editor.importMedia({url("play/both.mkv")}));
     wait([&] { return !editor.importing(); });
@@ -963,6 +963,44 @@ int main(int argc, char** argv) {
             window->resize(size);
             wait([&] { return !list->isVisible(); });
         }
+        // A recording with a mix and two separate sounds: they wait on muted tracks.
+        {
+            mux(file("apart.mkv"), {file("picture.mkv"), file("noise.wav"), file("sound.wav"), file("noise.wav")});
+            CHECK(place.mkdir(QStringLiteral("apart")) && editor.createProject(url("apart")));
+            const auto take = [&] { CHECK(editor.importMedia({url("apart.mkv")})); wait([&] { return !editor.importing(); }); };
+            take();
+            CHECK(editor.message().contains(QStringLiteral("2 more sound")));
+            const auto states = [&] { std::string all; for (const auto& track : editor.sequence()->tracks) all += track->kind == TrackKind::Video ? 'V' : track->state.muted ? 'm' : 'A'; return all; };
+            CHECK(states() == "VAmm");
+            for (std::size_t t = 0; t < 4; ++t) {
+                const Clip& clip = clips(editor, t)[0];
+                CHECK(clip.link && clip.link == clips(editor, 0)[0].link && editor.sequence()->assets.at(clip.asset).stream == static_cast<int>(t));
+                CHECK(clip.frames == (t == 2 ? Range{0, 30} : Range{0, 90})); // one of them is short
+            }
+            // The same tracks again, and one move for all of them.
+            take();
+            CHECK(states() == "VAmm" && clips(editor, 2).size() == 2 && clips(editor, 2)[1].frames == (Range{90, 120}) && clips(editor, 3)[1].frames == (Range{90, 180}));
+            CHECK(editor.apply(MoveClip{clips(editor, 0)[1].id, 10}) && clips(editor, 3)[1].frames == (Range{100, 190}) && editor.undo());
+            // Another file has to bring the same sounds. One with a single sound does not.
+            const auto swap = [&](const char* name) {
+                CHECK(editor.openProject(folder)); // closes the files, a moment later
+                wait([&] { return QFile::rename(place.filePath(QStringLiteral("apart.mkv")), place.filePath(QStringLiteral("hidden-apart.mkv"))); });
+                CHECK(editor.openProject(url("apart")));
+                CHECK(editor.missing().size() == 1 && editor.replaceMedia(url(name)));
+                wait([&] { return !editor.importing(); });
+                CHECK(QFile::rename(place.filePath(QStringLiteral("hidden-apart.mkv")), place.filePath(QStringLiteral("apart.mkv"))));
+                return editor.missing().isEmpty();
+            };
+            CHECK(!swap("play/both.mkv"));
+            CHECK(editor.message().contains(QStringLiteral("does not fit")));
+            CHECK(QFile::copy(place.filePath(QStringLiteral("apart.mkv")), place.filePath(QStringLiteral("apart2.mkv"))) && swap("apart2.mkv"));
+            for (std::size_t t = 0; t < 4; ++t) CHECK(editor.sequence()->assets.at(clips(editor, t)[0].asset).stream == static_cast<int>(t));
+            // At the playhead, the first sound never lands on a muted track, although one has room.
+            goTo(130);
+            CHECK(editor.addMedia(editor.media()[0].toMap()[QStringLiteral("file")].toString(), 130));
+            wait([&] { return !editor.importing(); });
+            CHECK(states() == "VAmmVAm" && clips(editor, 5)[0].frames == (Range{130, 220}) && clips(editor, 2)[2].frames == (Range{130, 160}));
+        }
         // Subtitles, read after the picture that sets the frame rate.
         const auto put = [&](const char* name, const QByteArray& content) {
             QFile target(place.filePath(QLatin1String(name)));
@@ -1017,7 +1055,7 @@ int main(int argc, char** argv) {
             const auto rename = [&](const char* old, const char* now) { wait([&] { return QFile::rename(place.filePath(QLatin1String(old)), place.filePath(QLatin1String(now))); }); };
             auto* bar = named(window->contentItem(), QStringLiteral("missing"));
             CHECK(place.mkdir(QStringLiteral("lost")) && place.mkdir(QStringLiteral("drive")) && place.mkdir(QStringLiteral("drive/a")) && place.mkdir(QStringLiteral("drive/b")));
-            mux(file("lost/film.mkv"), file("picture.mkv"), file("sound.wav"));
+            mux(file("lost/film.mkv"), {file("picture.mkv"), file("sound.wav")});
             CHECK(QFile::copy(place.filePath(QStringLiteral("sound.wav")), place.filePath(QStringLiteral("lost/voice.wav"))));
             CHECK(editor.createProject(url("lost")));
             load({url("lost/film.mkv"), url("lost/voice.wav")});

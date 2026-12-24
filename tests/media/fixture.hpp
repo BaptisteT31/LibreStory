@@ -39,6 +39,6 @@ struct AudioFixture {
 
 void write(const std::filesystem::path&, const AudioFixture&);
 // Copies the first stream of both files into a new one.
-void mux(const std::filesystem::path& out, const std::filesystem::path& first, const std::filesystem::path& second);
+void mux(const std::filesystem::path& out, const std::vector<std::filesystem::path>& parts);
 // The number drawn as sixteen gray blocks in the first plane, or -1.
 int number(const std::uint8_t* plane, int stride, int bytesPerSample = 1, int maximum = 255);

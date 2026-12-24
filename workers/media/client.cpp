@@ -101,18 +101,22 @@ Result<std::string> MediaProcess::ask(std::uint32_t kind, const std::string& bod
 Result<MediaSource> MediaProcess::inspect(const std::filesystem::path& file, std::stop_token stop, const ReadLimits& limits) {
     const auto lent = lend(file, stop);
     if (!lent) return lent.error();
-    const auto answer = ask(code(Request::Inspect), describe(file, *lent, limits), file, limits.open * 3, stop);
+    const auto answer = ask(code(Request::Inspect), describe(file, *lent, limits), file, limits.open * static_cast<int>(2 + mostSounds), stop);
     if (!answer) return answer.error();
     try {
         Reader in(*answer);
         MediaSource source;
-        for (auto* extent : {&source.video, &source.audio}) {
-            if (!in.flag()) continue;
+        const auto extent = [&] {
             const int stream = in.get<std::int32_t>();
             const Rational start = in.rational(), end = in.rational();
             if (stream < 0 || end <= start) throw Malformed();
-            *extent = StreamExtent{stream, start, end};
-        }
+            return StreamExtent{stream, start, end};
+        };
+        if (in.flag()) source.video = extent();
+        if (in.flag()) source.audio = extent();
+        const std::size_t others = in.get<std::uint8_t>();
+        if (others >= mostSounds || (others && !source.audio)) throw Malformed();
+        for (std::size_t i = 0; i < others; ++i) source.others.push_back(extent());
         source.frameRate = in.rational();
         source.width = in.get<std::int32_t>();
         source.height = in.get<std::int32_t>();
