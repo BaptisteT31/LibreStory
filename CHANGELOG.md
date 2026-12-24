@@ -29,6 +29,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - A sound level meter. Sound that would exceed full scale is lowered smoothly instead of being cut off.
 - Volume for each sound, and fades for sounds and pictures.
 - Balance between the left and the right side for each sound.
+- Panels that can be resized. The sizes are kept for the next start.
 - Pictures, texts and covers that move and change size over time, for example a blur that follows a face.
 - Import of every sound in a file, up to eight. The first one plays, and the others are on muted tracks.
 - A list of the media files of the project, to use one again at the playhead.
