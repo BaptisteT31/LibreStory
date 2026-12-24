@@ -121,6 +121,8 @@ public:
     // Shows the whole edit.
     Q_INVOKABLE void zoomToFit();
     Q_INVOKABLE void splitAtPlayhead();
+    // Shows the picture at the playhead for two seconds before the clip goes on.
+    Q_INVOKABLE void freezeAtPlayhead();
     // Turns one value of trackStates() on or off.
     Q_INVOKABLE void toggleTrack(int line, const QString& field);
     // Marks the playhead. The frame under it is part of the range. A mark on the

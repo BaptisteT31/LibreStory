@@ -32,6 +32,7 @@ Video tracks are above, sound tracks below. A video track covers the ones under 
 | Move a cut and leave the rest in place | Drag the cut with `Alt`, or press `E` to bring it to the playhead |
 | Move a clip between its neighbors without leaving a gap | Press `D` or `F` |
 | Show another part of the file in the same place | Drag the clip with `Alt`, or press `X` or `C` |
+| Hold a picture | Select the clip and press `H` at that moment. Then set **Stands still (s)** |
 | Close a gap | Click the gap and press `Delete` |
 | Edit picture and sound apart | Right-click the clip and choose **Unlink** |
 | Link them again | Select both and choose **Link** |

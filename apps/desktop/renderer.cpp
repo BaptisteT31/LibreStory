@@ -83,13 +83,7 @@ Renderer::Targets Renderer::targets(const Sequence& sequence, const Plan& plan, 
         if (target.empty())
             target.problem = asset.file.empty() ? tr("This clip has no media file")
                                                 : tr("The media file is on a network path, which is not supported");
-        const auto interval = plan.source(clip, frame);
-        // The middle of the frame, because containers round timestamps. Of a faster
-        // clip, near the edge that comes first: at double speed the middle lies
-        // exactly between two pictures, and the rounding would choose one of them.
-        const Rational length = interval.end - interval.start;
-        const Rational into = clip.speed > Rational{1} ? length / clip.speed * Rational(3, 8) : length / Rational{2};
-        target.time = clip.reversed ? interval.end - into : interval.start + into;
+        target.time = pictureTime(sequence, clip, frame);
         double scale = static_cast<double>(clip.placement.scale.num()) / static_cast<double>(clip.placement.scale.den());
         // While the size changes, only a few sizes are read, so that the cache still helps.
         if (std::ranges::any_of(layer->clip.path, [&](const Pose& pose) { return pose.placement.scale != layer->clip.placement.scale; }))

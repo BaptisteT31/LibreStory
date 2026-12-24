@@ -96,6 +96,8 @@ void follow(Clip& clip, const std::vector<Pose>& path) {
     }
 }
 
+const Rational heldSpeed{1, 1'000'000};
+
 struct Builder {
     const Sequence& sequence;
     std::uint64_t& nextId;
@@ -433,6 +435,58 @@ struct Builder {
         shift(withLinks(follow, own), push);
     }
 
+    void operator()(const FreezeFrame& command) {
+        if (command.frames <= 0) throw Rejected{Error::InvalidArgument};
+        const auto members = group(sequence, command.clip);
+        std::vector<ClipChange> stills;
+        for (const auto& member : members) {
+            const Clip& clip = *member.clip;
+            if (track(member.track).kind != TrackKind::Video || command.at <= clip.frames.start || command.at >= clip.frames.end) continue;
+            Clip still = posed(sequence, clip, command.at);
+            still.link = {};
+            still.levels = {};
+            still.sourceIn = pictureTime(sequence, clip, command.at);
+            still.speed = heldSpeed;
+            still.reversed = false;
+            still.frames = {command.at, checkedAdd(command.at, command.frames)};
+            stills.push_back({member.track, std::nullopt, still});
+        }
+        if (stills.empty()) throw Rejected{Error::NoEditPoint};
+        (*this)(SplitClip{command.clip, command.at});
+        std::set<std::uint64_t> own, follow;
+        for (const auto& member : members) {
+            own.insert(member.clip->id.value);
+            for (const auto& other : track(member.track).clips)
+                if (other.frames.start >= command.at) follow.insert(other.id.value);
+        }
+        for (auto& made : changes)
+            if (made.after && made.after->frames.start >= command.at)
+                made.after->frames = {checkedAdd(made.after->frames.start, command.frames), checkedAdd(made.after->frames.end, command.frames)};
+        for (auto& still : stills) {
+            still.after->id = {nextId++};
+            changes.push_back(still);
+        }
+        shift(withLinks(follow, own), command.frames);
+    }
+
+    void operator()(const HoldClip& command) {
+        const auto members = group(sequence, command.clip);
+        if (command.frames <= 0) throw Rejected{Error::InvalidArgument};
+        std::set<std::uint64_t> own, follow;
+        std::int64_t more = 0;
+        for (const auto& member : members) {
+            if (!held(*member.clip)) throw Rejected{Error::InvalidArgument};
+            own.insert(member.clip->id.value);
+            if (member.clip->id == command.clip) more = checkedSub(command.frames, member.clip->frames.end - member.clip->frames.start);
+        }
+        for (const auto& member : members) {
+            change(member, trimmedTail(sequence, *member.clip, more));
+            for (const auto& other : track(member.track).clips)
+                if (other.frames.start >= member.clip->frames.end) follow.insert(other.id.value);
+        }
+        shift(withLinks(follow, own), more);
+    }
+
     void operator()(const PlaceClip& command) {
         for (const auto& member : group(sequence, command.clip)) {
             if (member.clip->id != command.clip) continue;
@@ -763,6 +817,18 @@ bool active(const Sequence& sequence, const Track& track) {
 Rational sourceSpan(const Sequence& sequence, const Clip& clip, std::int64_t frames) {
     return Rational{frames} / sequence.rate * clip.speed;
 }
+
+Rational pictureTime(const Sequence& sequence, const Clip& clip, std::int64_t frame) {
+    const Rational start = clip.sourceIn + sourceSpan(sequence, clip, clip.reversed ? clip.frames.end - 1 - frame : frame - clip.frames.start);
+    // The middle of the frame, because containers round timestamps. Of a faster
+    // clip, near the edge that comes first: at double speed the middle lies
+    // exactly between two pictures, and the rounding would choose one of them.
+    const Rational length = sourceSpan(sequence, clip, 1);
+    const Rational into = clip.speed > Rational{1} ? length / clip.speed * Rational(3, 8) : length / Rational{2};
+    return clip.reversed ? start + length - into : start + into;
+}
+
+bool held(const Clip& clip) { return clip.speed < Rational(1, 1000); }
 
 std::int64_t crossfade(const Sequence& sequence, const Clip* before, const Clip& clip) {
     if (!clip.levels.crossfade || !before || before->frames.end != clip.frames.start || before->levels.fadeOut) return 0;
