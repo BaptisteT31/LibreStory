@@ -601,6 +601,7 @@ QVariantMap Timeline::levels() const {
         values.insert(QStringLiteral("balance"), 100. * static_cast<double>(levels.balance.num()) / static_cast<double>(levels.balance.den()));
         values.insert(QStringLiteral("under"), static_cast<double>(levels.under));
         values.insert(QStringLiteral("lowCut"), static_cast<double>(levels.lowCut));
+        values.insert(QStringLiteral("denoise"), static_cast<double>(levels.denoise));
         values.insert(QStringLiteral("even"), 100. * static_cast<double>(levels.even.num()) / static_cast<double>(levels.even.den()));
     }
     if (const auto measured = takesLoudness(); measured && levels.volume > Rational{0})
@@ -744,6 +745,13 @@ void Timeline::setLevel(const QString& name, double value) {
         const auto ids = takes();
         const auto& all = editor_->sequence()->tracks[current->track]->clips;
         if (ids.empty() || std::ranges::all_of(all, [&](const Clip& c) { return c.asset != clip.asset || c.levels.lowCut == hz; }) || !editor_->apply(SetLowCut{ids, hz})) Q_EMIT selectionChanged();
+        return;
+    }
+    if (name == QStringLiteral("denoise")) {
+        const std::int64_t decibels = std::clamp<std::int64_t>(std::llround(value), 0, 40);
+        const auto ids = takes();
+        const auto& all = editor_->sequence()->tracks[current->track]->clips;
+        if (ids.empty() || std::ranges::all_of(all, [&](const Clip& c) { return c.asset != clip.asset || c.levels.denoise == decibels; }) || !editor_->apply(SetDenoise{ids, decibels})) Q_EMIT selectionChanged();
         return;
     }
     if (name == QStringLiteral("under")) {

@@ -167,23 +167,46 @@ const float* Mixer::affected(Source& source, const Levels& levels, std::int64_t 
     const int rate = source.reader->rate();
     const LowCut* filter = nullptr;
     if (levels.lowCut) filter = &cuts_.try_emplace({rate, levels.lowCut}, rate, static_cast<int>(levels.lowCut)).first->second;
+    const Denoiser* quieter = nullptr;
+    const std::int64_t part = rate / 5;
+    if (levels.denoise) quieter = &denoisers_.try_emplace(rate, rate).first->second;
     const Leveler leveler(rate);
-    const std::int64_t more = levels.even == Rational{0} ? 0 : leveler.reach(), all = more + (filter ? filter->reach() : 0);
+    const std::int64_t more = levels.even == Rational{0} ? 0 : leveler.reach();
+    const std::int64_t all = more + (filter ? filter->reach() : 0) + (quieter ? quieter->reach() + part : 0);
     // Everything at once, so that the reader only goes forward.
     const float* input = window(source, low - all, high + all, stop) + all * 2;
     if (!all) return input;
     const auto heard = [&](std::int64_t from, std::int64_t to) {
         const float* const begin = input + (from - low) * 2;
-        return filter ? filter->apply(begin - filter->reach() * 2, from, to - from) : std::vector<float>(begin, begin + (to - from) * 2);
+        if (!quieter) return filter ? filter->apply(begin - filter->reach() * 2, from, to - from) : std::vector<float>(begin, begin + (to - from) * 2);
+        const std::int64_t extra = filter ? filter->reach() : 0;
+        std::vector<float> sound;
+        for (std::int64_t at = from - extra; at < to + extra;) {
+            const std::int64_t index = floor(Rational{at} / Rational{part}), start = index * part, end = std::min(start + part, to + extra);
+            auto found = source.quiet.find(index);
+            if (found == source.quiet.end()) {
+                found = source.quiet.emplace(index, quieter->apply(input + (start - quieter->reach() - low) * 2, start, part, static_cast<double>(levels.denoise), source.floors)).first;
+            }
+            sound.insert(sound.end(), found->second.begin() + (at - start) * 2, found->second.begin() + (end - start) * 2);
+            at = end;
+        }
+        return filter ? filter->apply(sound.data(), from, to - from) : sound;
     };
+    if (source.floors.size() > 256) source.floors.clear();
+    if (std::exchange(source.quietFor, levels.denoise) != levels.denoise || source.quiet.size() > 64) source.quiet.clear();
     changed = heard(low, high);
     if (more) {
         const auto real = [](const Rational& value) { return static_cast<double>(value.num()) / static_cast<double>(value.den()); };
-        if (source.powersCut != levels.lowCut || source.powers.size() > 256) source.powers.clear();
-        source.powersCut = levels.lowCut;
+        const std::pair wanted{levels.lowCut, levels.denoise};
+        if (source.powersFor != wanted || source.powers.size() > 256) source.powers.clear();
+        source.powersFor = wanted;
         const auto gains = leveler.gains(low, high - low, real(levels.even), real(levels.usual), source.powers, heard);
         for (std::size_t i = 0; i < changed.size(); ++i) changed[i] = static_cast<float>(static_cast<double>(changed[i]) * gains[i / 2]);
-        if (source.first == unknown) source.powers.clear(); // the read was not complete
+    }
+    if (source.first == unknown) { // the read was not complete
+        source.powers.clear();
+        source.floors.clear();
+        source.quiet.clear();
     }
     return changed.data();
 }
@@ -221,7 +244,7 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
         input = affected(*source, clip.levels, low, high, changed, stop);
     } else {
         const Stretcher stretcher(source->reader->rate(), clip.speed);
-        const std::tuple wanted{clip.speed, clip.levels.lowCut, clip.levels.even, clip.levels.usual};
+        const std::tuple wanted{clip.speed, clip.levels.lowCut, clip.levels.even, clip.levels.usual, clip.levels.denoise};
         if (source->stretchedFor != wanted || source->stretched.size() > 8) source->stretched.clear();
         source->stretchedFor = wanted;
         for (std::int64_t at = low; at < high;) {

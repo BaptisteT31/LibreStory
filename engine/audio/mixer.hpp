@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "core/plan/plan.hpp"
+#include "engine/audio/denoiser.hpp"
 #include "engine/audio/ducker.hpp"
 #include "engine/audio/leveler.hpp"
 #include "engine/audio/low_cut.hpp"
@@ -78,11 +79,15 @@ private:
         std::unique_ptr<SoundSource> reader;
         std::int64_t first = 0;     // of the kept samples
         std::vector<float> samples; // stereo, the end of the previous request
-        Leveler::Powers powers = {}; // behind the low cut `powersCut`
-        std::int64_t powersCut = 0;
+        Leveler::Powers powers = {}; // behind the effects `powersFor`
+        std::pair<std::int64_t, std::int64_t> powersFor = {}; // low cut and less noise
+        Denoiser::Floors floors = {};
+        // With less noise, in parts of a fifth of a second. The other effects need them more than once.
+        std::map<std::int64_t, std::vector<float>> quiet = {};
+        std::int64_t quietFor = 0; // decibels
         // At another speed with the same pitch, behind the effects, by block of a Stretcher.
         std::map<std::int64_t, std::vector<float>> stretched = {};
-        std::tuple<Rational, std::int64_t, Rational, Rational> stretchedFor = {}; // speed and effects
+        std::tuple<Rational, std::int64_t, Rational, Rational, std::int64_t> stretchedFor = {}; // speed and effects
     };
     Source* open(TrackId, bool side, const Asset&, const std::filesystem::path&, std::stop_token);
     const float* window(Source&, std::int64_t first, std::int64_t last, std::stop_token);
@@ -100,6 +105,7 @@ private:
     Paths paths_;
     std::set<std::filesystem::path> failed_;
     std::list<Source> sources_; // most recent first
+    std::map<int, Denoiser> denoisers_; // by sample rate
     std::map<std::pair<int, std::int64_t>, LowCut> cuts_; // by sample rate and frequency
     Bus sum_;
     // Only if a clip goes lower under the others. They are mixed about a second ahead.

@@ -138,8 +138,8 @@ void write(const std::filesystem::path& path, const AudioFixture& fixture) {
                         : fixture.codec == "pcm_f32le"  ? AV_SAMPLE_FMT_FLT
                         : fixture.codec == "pcm_s24le"  ? AV_SAMPLE_FMT_S32
                                                         : AV_SAMPLE_FMT_S16;
-    codec->sample_rate = 48000;
-    codec->time_base = {1, 48000};
+    codec->sample_rate = fixture.rate;
+    codec->time_base = {1, fixture.rate};
     codec->bit_rate = 256000;
     av_channel_layout_default(&codec->ch_layout, 2);
     if (file->oformat->flags & AVFMT_GLOBALHEADER) codec->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
@@ -159,7 +159,7 @@ void write(const std::filesystem::path& path, const AudioFixture& fixture) {
             const std::size_t count = std::min(step, total - at);
             frame->format = codec->sample_fmt;
             frame->nb_samples = static_cast<int>(count);
-            frame->sample_rate = 48000;
+            frame->sample_rate = fixture.rate;
             CHECK(av_channel_layout_copy(&frame->ch_layout, &codec->ch_layout) >= 0);
             CHECK(av_frame_get_buffer(frame, 0) >= 0);
             for (std::size_t i = 0; i < count * 2; ++i) {

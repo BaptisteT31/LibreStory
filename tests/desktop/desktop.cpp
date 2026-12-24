@@ -1646,6 +1646,11 @@ int main(int argc, char** argv) {
             CHECK(parts(10) && low->property("value") == 100);
             timeline->setLevel(QStringLiteral("lowCut"), 900);
             CHECK(parts(500));
+            // So does less noise.
+            auto* denoise = named(window->contentItem(), QStringLiteral("denoise"));
+            timeline->setLevel(QStringLiteral("denoise"), 12);
+            CHECK(denoise && denoise->isVisible() && denoise->property("value") == 120 && std::ranges::all_of(clips(editor, 2), [](const Clip& c) { return c.levels.denoise == 12; }));
+            CHECK(editor.undo() && denoise->property("value") == 0);
             // So does the way music goes under a voice.
             auto* under = named(window->contentItem(), QStringLiteral("under"));
             timeline->setLevel(QStringLiteral("under"), 12);
