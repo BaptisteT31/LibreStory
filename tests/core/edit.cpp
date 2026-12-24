@@ -149,7 +149,7 @@ void textsShareAStyle() {
     CHECK(f.apply(StyleTexts{film}).error() == Error::InvalidArgument && f.apply(StyleTexts{{999}}).error() == Error::UnknownClip);
     Placement low;
     low.y = Rational(1, 3);
-    CHECK(f.apply(PlaceClip{second, low}));
+    CHECK(f.apply(PlaceClip{second, low, {}, {{Rational{1}, low}, {Rational{2}, {}}}}) && f.apply(SmoothClip{second}));
     const auto before = f.session.snapshot();
     const auto changed = f.apply(StyleTexts{second});
     CHECK(changed && changed->clips.size() == 2);
@@ -158,6 +158,8 @@ void textsShareAStyle() {
         Clip expected = before->tracks[0]->clips[i];
         expected.text = {words[i], Rational(1, 5), 0xff8000, true};
         expected.placement = low;
+        expected.path = before->tracks[0]->clips[1].path;
+        expected.smooth = true;
         CHECK(f.clips(0)[i] == expected);
     }
     CHECK(f.clips(0)[3] == before->tracks[0]->clips[3]); // the film
@@ -528,6 +530,16 @@ void pathsBelongToTheSource() {
     CHECK(withoutPose(*moved, clip(), 11).size() == 2 && withoutPose(*moved, clip(), 10).size() == 1);
     CHECK(f.apply(PlaceClip{id, to}) && clip().path.empty() && look(10) == to && f.session.undo(f.session.revision()));
     CHECK(digest(*moved) != digest(*before));
+    // A smooth one leaves and arrives gently, with the same points and the same middle.
+    CHECK(f.apply(SmoothClip{id}) && clip().smooth && look(10) == from && look(20) == half && look(30) == to && look(0) == from);
+    // Values between points are rounded down to a multiple of this step.
+    const auto close = [](const Rational& value, const Rational& want) { return value <= want && want - value <= Rational(1, 1 << 20); };
+    CHECK(close(look(15).x, Rational(-11, 64)) && close(look(25).x, Rational(11, 64)) && digest(*f.session.snapshot()) != digest(*moved));
+    CHECK(f.apply(SplitClip{id, 15}) && close(look(15, 1).x, Rational(-11, 64)) && f.session.undo(f.session.revision()));
+    CHECK(put(40, from) && clip().smooth && f.session.undo(f.session.revision())); // another point changes nothing
+    CHECK(f.apply(PlaceClip{id, to}) && !clip().smooth && f.session.undo(f.session.revision()) && f.apply(SmoothClip{id, false}));
+    CHECK(close(look(15).x, Rational(-1, 8)) && f.session.undo(f.session.revision()) && f.session.undo(f.session.revision()));
+    CHECK(!f.apply(SmoothClip{f.clips(1)[0].id}) && equal(*f.session.snapshot(), *moved)); // no path
 
     const auto refused = [&](auto change) {
         std::vector<Pose> bad = clip().path;

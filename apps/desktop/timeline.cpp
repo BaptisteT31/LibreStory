@@ -407,7 +407,7 @@ QVariantMap Timeline::path() const {
     if (!current || sequence->tracks[current->track]->kind != TrackKind::Video) return {};
     const Clip& clip = current->clip;
     const bool here = onSelected() && withoutPose(*sequence, clip, playhead_).size() != clip.path.size();
-    return {{QStringLiteral("points"), static_cast<int>(clip.path.size())}, {QStringLiteral("here"), here}, {QStringLiteral("inside"), onSelected()}};
+    return {{QStringLiteral("points"), static_cast<int>(clip.path.size())}, {QStringLiteral("here"), here}, {QStringLiteral("smooth"), clip.smooth}, {QStringLiteral("inside"), onSelected()}};
 }
 
 void Timeline::setMoving(bool moving) {
@@ -429,6 +429,11 @@ void Timeline::removePoint() {
     if (path.empty()) return setMoving(false);
     if (current->clip.cover) editor_->apply(CoverClip{selected_, current->clip.placement, current->clip.cover, path});
     else editor_->apply(PlaceClip{selected_, current->clip.placement, {}, path});
+}
+
+void Timeline::setSmooth(bool smooth) {
+    if (const auto current = chosen(); current && !current->clip.path.empty()) editor_->apply(SmoothClip{selected_, smooth});
+    Q_EMIT selectionChanged(); // the box shows what is stored
 }
 
 void Timeline::goToPoint(int direction) {
@@ -779,7 +784,7 @@ void Timeline::styleTrack() {
     const auto same = [&](const Clip& clip) {
         Text text = current->clip.text;
         text.content = clip.text.content;
-        return clip.text.content.empty() || (clip.text == text && clip.placement == current->clip.placement && clip.path == current->clip.path);
+        return clip.text.content.empty() || (clip.text == text && clip.placement == current->clip.placement && clip.path == current->clip.path && clip.smooth == current->clip.smooth);
     };
     const auto changed = std::ranges::count_if(before->tracks[current->track]->clips, [&](const Clip& clip) { return !same(clip); });
     if (changed == 0) editor_->tell(tr("The other texts on this track already look like this one"));

@@ -60,7 +60,7 @@ Click a picture clip, then drag the picture or one of its corners in the preview
 - **Text:** `T` adds five seconds of text at the playhead. Write at the right.
 - **Subtitles:** import an `.srt` file like any other file. To write one, export and choose **SRT, only the texts**.
 - **Hide something:** `B` adds a blurred area. Choose **Plain black** for passwords and names, because a weak blur can sometimes be read.
-- **Follow something that moves:** check **Move over time**, go to another moment and drag the area there. It moves from one place to the next.
+- **Follow something that moves:** check **Move over time**, go to another moment and drag the area there. It moves from one place to the next. **Start and stop gently** makes the movement softer.
 - **Crossfade:** put two clips next to each other and set **Crossfade (s)** on the second one. The first one needs more material after its cut in its file, and no fade out.
 
 ## Export

@@ -909,6 +909,18 @@ int main(int argc, char** argv) {
             outline->setOpacity(1);
             CHECK(std::ranges::count(shown, -1) == 0);
             CHECK(std::ranges::is_partitioned(shown, [](int number) { return number == 0; }) && std::ranges::count(shown, 0) > 5 && std::ranges::count(shown, 0) < 28);
+            // Gently, it covers less of the way at first and gets to the same places.
+            goTo(17);
+            const double evenly = centre();
+            auto* smooth = field("smooth");
+            CHECK(smooth && smooth->isVisible() && !smooth->property("checked").toBool() && QMetaObject::invokeMethod(smooth, "click"));
+            CHECK(smooth->property("checked").toBool() && cover().smooth && editor.message().isEmpty());
+            goTo(17);
+            CHECK(centre() < evenly - 2 && centre() > begun);
+            goTo(25);
+            CHECK(std::abs(centre() - (begun + ended) / 2) < 1);
+            goTo(40);
+            CHECK(std::abs(centre() - ended) < 1 && QMetaObject::invokeMethod(smooth, "click") && !cover().smooth && !smooth->property("checked").toBool());
             // The points are reached with the buttons, and a field makes a new one.
             const auto press = [&](const char* name) { CHECK(QMetaObject::invokeMethod(field(name), "click")); };
             goTo(25);
@@ -1145,6 +1157,12 @@ int main(int argc, char** argv) {
         CHECK(clips(editor, 1)[1].text == (Text{"two\nlines", Rational(3, 25), lines[0].text.color, lines[0].text.box}) && clips(editor, 1)[1].placement.y == Rational(3, 10));
         CHECK(editor.message().contains(QStringLiteral("1 text")) && clips(editor, 1)[1].frames == lines[1].frames);
         CHECK(QMetaObject::invokeMethod(look, "click") && editor.message().contains(QStringLiteral("already")));
+        // A movement that differs only in how it starts and stops is copied too.
+        timeline->setMoving(true);
+        CHECK(QMetaObject::invokeMethod(look, "click") && clips(editor, 1)[1].path.size() == 1);
+        timeline->setSmooth(true);
+        CHECK(clips(editor, 1)[0].smooth && QMetaObject::invokeMethod(look, "click") && clips(editor, 1)[1].smooth);
+        for (int i = 0; i < 4; ++i) CHECK(editor.undo());
         CHECK(editor.undo() && clips(editor, 1)[1] == lines[1] && editor.undo() && editor.undo() && digest(*editor.sequence()) == subtitles);
         CHECK(editor.exportSubtitles(url("b.srt")) && !editor.exportSubtitles(url("b.txt")) && !editor.exportSubtitles(QUrl(QStringLiteral("file://server/share/a.srt"))));
         const auto content = files->read(file("b.srt"), 10'000);

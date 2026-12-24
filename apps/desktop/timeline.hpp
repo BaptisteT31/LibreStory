@@ -160,6 +160,8 @@ public:
     // one, the clip keeps the look that it has there.
     Q_INVOKABLE void setMoving(bool);
     Q_INVOKABLE void removePoint();
+    // Whether the movement starts and stops gently at every point.
+    Q_INVOKABLE void setSmooth(bool);
     // The next point or, with a negative direction, the one before the playhead.
     Q_INVOKABLE void goToPoint(int direction);
     Q_INVOKABLE void write(qlonglong clip, const QString& content);

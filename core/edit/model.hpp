@@ -104,6 +104,8 @@ struct Clip {
     // Sorted. Between two points every value changes evenly, and outside them it stands
     // still. The placement and the size of a cover are those of the first point.
     std::vector<Pose> path = {};
+    // Starts and stops gently at every point instead of changing evenly. Only with a path.
+    bool smooth = false;
     friend bool operator==(const Clip&, const Clip&) = default;
 };
 
