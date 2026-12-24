@@ -97,6 +97,8 @@ struct Cover {
 // Other colors, each from -1 to 1. Zero changes nothing. graded() explains them.
 struct Grade {
     Rational brightness, contrast, saturation, warmth;
+    // From 0 to 1, how much of a green or blue screen behind the picture becomes transparent.
+    Rational noGreen = {}, noBlue = {};
     friend bool operator==(const Grade&, const Grade&) = default;
 };
 

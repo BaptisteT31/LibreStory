@@ -572,8 +572,9 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
     }
     if (clip.grade != Grade{}) {
         if (kind != TrackKind::Video || !clip.text.content.empty() || clip.cover) throw Rejected{Error::InvalidArgument};
-        for (const Rational& value : {clip.grade.brightness, clip.grade.contrast, clip.grade.saturation, clip.grade.warmth})
+        for (const Rational& value : {clip.grade.brightness, clip.grade.contrast, clip.grade.saturation, clip.grade.warmth, clip.grade.noGreen, clip.grade.noBlue})
             if (value < Rational{-1} || value > Rational{1}) throw Rejected{Error::InvalidArgument};
+        if (clip.grade.noGreen < Rational{0} || clip.grade.noBlue < Rational{0}) throw Rejected{Error::InvalidArgument};
     }
     if (clip.smooth && clip.path.empty()) throw Rejected{Error::InvalidArgument};
     if (!clip.path.empty()) {
@@ -932,7 +933,7 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(std::uint64_t{clip.text.box});
             for (const Rational& value : {clip.cover.width, clip.cover.height, clip.cover.blur}) hash.add(value);
             hash.add(std::uint64_t{clip.smooth});
-            for (const Rational& value : {clip.grade.brightness, clip.grade.contrast, clip.grade.saturation, clip.grade.warmth}) hash.add(value);
+            for (const Rational& value : {clip.grade.brightness, clip.grade.contrast, clip.grade.saturation, clip.grade.warmth, clip.grade.noGreen, clip.grade.noBlue}) hash.add(value);
             hash.add(std::uint64_t{clip.path.size()});
             for (const Pose& pose : clip.path) {
                 hash.add(pose.at);

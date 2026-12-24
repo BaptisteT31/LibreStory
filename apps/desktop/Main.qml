@@ -874,6 +874,8 @@ ApplicationWindow {
                     { field: "contrast", label: qsTr("Contrast (%)"), from: -100, to: 100, step: 50, hint: qsTr("More or less difference between dark and light, in every part of this recording on the track. 0 changes nothing") },
                     { field: "saturation", label: qsTr("Saturation (%)"), from: -100, to: 100, step: 50, hint: qsTr("Stronger or weaker colors, -100 is gray, in every part of this recording on the track. 0 changes nothing") },
                     { field: "warmth", label: qsTr("Warmth (%)"), from: -100, to: 100, step: 50, hint: qsTr("More orange or more blue, in every part of this recording on the track. 0 changes nothing") },
+                    { field: "noGreen", label: qsTr("No green (%)"), from: 0, to: 100, step: 50, hint: qsTr("Makes a green screen transparent, in every part of this recording on the track. Start with 50. Green clothes go too, 0 is off") },
+                    { field: "noBlue", label: qsTr("No blue (%)"), from: 0, to: 100, step: 50, hint: qsTr("Makes a blue screen transparent, in every part of this recording on the track. Start with 50. Blue clothes go too, 0 is off") },
                     { field: "left", label: qsTr("Crop left (%)"), from: 0, to: 99.9 },
                     { field: "right", label: qsTr("Crop right (%)"), from: 0, to: 99.9 },
                     { field: "top", label: qsTr("Crop top (%)"), from: 0, to: 99.9 },

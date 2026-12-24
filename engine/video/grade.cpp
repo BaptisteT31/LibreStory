@@ -22,9 +22,28 @@ Image graded(const Image& picture, const Grade& grade) {
     const auto red = table(1 + warmth), green = table(1), blue = table(1 - warmth);
     const int saturation = static_cast<int>(std::lround((1 + real(grade.saturation)) * one));
 
-    Image out{picture.width, picture.height, Pixels(picture.pixels.size()), picture.transparent, picture.fullWidth, picture.fullHeight};
+    // Opacity in 255ths by how much green or blue is above the other two.
+    const auto screen = [&](const Rational& removed) {
+        std::array<int, 256> opacity{};
+        const double none = .42 - .4 * real(removed);
+        for (std::size_t i = 0; i < opacity.size(); ++i)
+            opacity[i] = removed == Rational{0} ? 255 : static_cast<int>(std::lround(std::clamp((none - static_cast<double>(i) / 255) / (none * .75), 0., 1.) * 255));
+        return opacity;
+    };
+    const bool noGreen = grade.noGreen != Rational{0}, noBlue = grade.noBlue != Rational{0}, keyed = noGreen || noBlue;
+    const auto greens = screen(grade.noGreen), blues = screen(grade.noBlue);
+
+    Image out{picture.width, picture.height, Pixels(picture.pixels.size()), picture.transparent || keyed, picture.fullWidth, picture.fullHeight};
     for (std::size_t i = 0; i < picture.pixels.size(); ++i) {
-        const std::uint32_t pixel = picture.pixels[i];
+        std::uint32_t pixel = picture.pixels[i];
+        if (keyed) {
+            const int red8 = pixel >> 16 & 255, green8 = pixel >> 8 & 255, blue8 = pixel & 255;
+            const int aboveGreen = noGreen ? std::max(0, green8 - std::max(red8, blue8)) : 0, aboveBlue = noBlue ? std::max(0, blue8 - std::max(red8, green8)) : 0;
+            // Only one of them can be above the others.
+            const int left = greens[static_cast<std::size_t>(aboveGreen)] * blues[static_cast<std::size_t>(aboveBlue)] / 255;
+            const auto opacity = (pixel >> 24) * static_cast<std::uint32_t>(left) / 255;
+            pixel = opacity << 24 | (pixel & 0xff0000) | static_cast<std::uint32_t>(green8 - aboveGreen) << 8 | static_cast<std::uint32_t>(blue8 - aboveBlue);
+        }
         const int r = red[pixel >> 16 & 255], g = green[pixel >> 8 & 255], b = blue[pixel & 255];
         const int gray = (871 * r + 2929 * g + 296 * b + 2048) >> 12; // the weights add up to 4096
         const auto code = [&](int value) {
