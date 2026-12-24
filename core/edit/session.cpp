@@ -38,6 +38,31 @@ std::vector<Member> group(const Sequence& sequence, ClipId id) {
     return members;
 }
 
+// Several clips and all that is linked to them, each once.
+std::vector<Member> group(const Sequence& sequence, const std::vector<ClipId>& wanted) {
+    if (wanted.size() == 1) return group(sequence, wanted.front());
+    std::set<std::uint64_t> ids, links;
+    for (const ClipId id : wanted) ids.insert(id.value);
+    std::size_t found = 0;
+    for (const auto& track : sequence.tracks)
+        for (const auto& clip : track->clips)
+            if (ids.contains(clip.id.value)) {
+                ++found;
+                if (clip.link) links.insert(clip.link.value);
+            }
+    if (found == 0 || found != ids.size()) throw Rejected{Error::UnknownClip};
+    std::vector<Member> members;
+    for (const auto& track : sequence.tracks)
+        for (const auto& clip : track->clips)
+            if (ids.contains(clip.id.value) || (clip.link && links.contains(clip.link.value))) members.push_back({track->id, &clip});
+    return members;
+}
+
+std::vector<ClipId> with(ClipId first, std::vector<ClipId> others) {
+    others.insert(others.begin(), first);
+    return others;
+}
+
 // A shorter clip keeps as much of its fades as fits.
 Clip fitted(Clip clip) {
     const std::int64_t length = std::max<std::int64_t>(0, clip.frames.end - clip.frames.start);
@@ -75,6 +100,8 @@ struct Builder {
     std::uint64_t& nextId;
     std::vector<ClipChange> changes;
 
+    using Shifts = std::map<std::uint64_t, std::int64_t>; // by clip
+
     void change(const Member& member, std::optional<Clip> after) {
         changes.push_back({member.track, *member.clip, std::move(after)});
     }
@@ -89,19 +116,53 @@ struct Builder {
     }
 
     void operator()(const RemoveClip& command) {
-        const auto members = group(sequence, command.clip);
+        const auto named = with(command.clip, command.others);
+        const auto members = group(sequence, named);
         for (const auto& member : members) change(member, std::nullopt);
         if (!command.close) return;
-        std::set<std::uint64_t> gone, follow;
-        std::int64_t length = 0;
+        std::set<std::uint64_t> gone;
+        std::vector<Range> parts;
         for (const auto& member : members) {
             gone.insert(member.clip->id.value);
-            if (member.clip->id == command.clip) length = member.clip->frames.end - member.clip->frames.start;
+            if (std::ranges::find(named, member.clip->id) != named.end()) parts.push_back(member.clip->frames);
         }
-        for (const auto& member : members)
-            for (const auto& clip : track(member.track).clips)
-                if (clip.frames.start >= member.clip->frames.end) follow.insert(clip.id.value);
-        moveBack(follow, gone, length);
+        std::ranges::sort(parts, {}, &Range::start);
+        std::vector<Range> joined;
+        for (const Range& part : parts) {
+            if (joined.empty() || part.start > joined.back().end) joined.push_back(part);
+            else joined.back().end = std::max(joined.back().end, part.end);
+        }
+        // From the last one, so that the earlier ones find everything in its place.
+        Shifts shifts;
+        for (std::size_t i = joined.size(); i-- > 0;) {
+            std::set<std::uint64_t> follow;
+            for (const auto& member : members) {
+                std::size_t own = 0; // a linked clip can lie beside the part
+                while (own + 1 < joined.size() && member.clip->frames.end > joined[own + 1].start) ++own;
+                if (own != i) continue;
+                for (const auto& clip : track(member.track).clips)
+                    if (clip.frames.start >= member.clip->frames.end) follow.insert(clip.id.value);
+            }
+            moveBack(follow, gone, joined[i].end - joined[i].start, shifts);
+        }
+        shift(shifts);
+    }
+
+    void operator()(const LinkClips& command) {
+        const auto members = group(sequence, command.clips);
+        std::set<std::uint64_t> links, tracks;
+        for (const auto& member : members) {
+            links.insert(member.clip->link.value);
+            tracks.insert(member.track.value);
+        }
+        const bool none = links.size() == 1 && links.contains(0), one = links.size() == 1 && !none;
+        if (command.linked ? one || members.size() < 2 || tracks.size() < members.size() : none) throw Rejected{Error::InvalidArgument};
+        const LinkId link = command.linked ? LinkId{nextId++} : LinkId{};
+        for (const auto& member : members) {
+            Clip clip = *member.clip;
+            clip.link = link;
+            if (clip != *member.clip) change(member, clip);
+        }
     }
 
     void operator()(const CutParts& command) {
@@ -173,6 +234,18 @@ struct Builder {
     // Moves clips and all that is linked to them, by the wanted length or as far as
     // there is room. Returns the distance.
     std::int64_t moveBack(const std::set<std::uint64_t>& follow, const std::set<std::uint64_t>& gone, std::int64_t room) {
+        Shifts shifts;
+        room = moveBack(follow, gone, room, shifts);
+        shift(shifts);
+        return room;
+    }
+
+    // The same after earlier moves, which are not changes yet.
+    std::int64_t moveBack(const std::set<std::uint64_t>& follow, const std::set<std::uint64_t>& gone, std::int64_t room, Shifts& shifts) {
+        const auto moved = [&](const Clip& clip) {
+            const auto found = shifts.find(clip.id.value);
+            return found == shifts.end() ? 0 : found->second;
+        };
         const auto ids = withLinks(follow, gone);
         const auto moves = [&](const Clip& clip) { return ids.contains(clip.id.value); };
         // A clip that stays stops the ones after it, and so does the start.
@@ -181,11 +254,11 @@ struct Builder {
             for (const auto& clip : shared->clips) {
                 if (gone.contains(clip.id.value)) continue;
                 const bool moving = moves(clip);
-                if (moving && end) room = std::min(room, clip.frames.start - *end);
-                end = moving ? std::nullopt : std::optional{clip.frames.end};
+                if (moving && end) room = std::min(room, clip.frames.start + moved(clip) - *end);
+                end = moving ? std::nullopt : std::optional{clip.frames.end + moved(clip)};
             }
         }
-        shift(ids, -room);
+        for (const auto id : ids) shifts[id] -= room;
         return room;
     }
 
@@ -202,19 +275,24 @@ struct Builder {
         return ids;
     }
 
-    void shift(const std::set<std::uint64_t>& ids, std::int64_t delta) {
-        if (delta == 0) return;
+    void shift(const Shifts& shifts) {
         for (const auto& shared : sequence.tracks)
             for (const auto& clip : shared->clips)
-                if (ids.contains(clip.id.value)) {
+                if (const auto found = shifts.find(clip.id.value); found != shifts.end() && found->second) {
                     Clip moved = clip;
-                    moved.frames = {checkedAdd(clip.frames.start, delta), checkedAdd(clip.frames.end, delta)};
+                    moved.frames = {checkedAdd(clip.frames.start, found->second), checkedAdd(clip.frames.end, found->second)};
                     change({shared->id, &clip}, moved);
                 }
     }
 
+    void shift(const std::set<std::uint64_t>& ids, std::int64_t delta) {
+        Shifts shifts;
+        for (const auto id : ids) shifts[id] = delta;
+        shift(shifts);
+    }
+
     void operator()(const MoveClip& command) {
-        for (const auto& member : group(sequence, command.clip)) {
+        for (const auto& member : group(sequence, with(command.clip, command.others))) {
             Clip clip = *member.clip;
             clip.frames = {checkedAdd(clip.frames.start, command.delta),
                            checkedAdd(clip.frames.end, command.delta)};

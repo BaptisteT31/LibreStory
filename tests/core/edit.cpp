@@ -563,6 +563,62 @@ void pathsBelongToTheSource() {
     CHECK(!grow(95, {Rational{1}, Rational{0}, {}}, {}) && !grow(95, {Rational{3}, Rational{1}, {}}, {}) && !grow(95, box.cover, to));
 }
 
+void severalClipsMoveTogether() {
+    Fixture f;
+    for (std::int64_t i = 0; i < 5; ++i) f.pair({i * 20, i * 20 + 20}, Rational{0});
+    const auto before = f.session.snapshot();
+    const auto id = [&](std::size_t track, std::size_t n) { return before->tracks[track]->clips[n].id; };
+    const auto frames = [&](std::size_t track) {
+        std::vector<Range> all;
+        for (const Clip& clip : f.clips(track)) all.push_back(clip.frames);
+        return all;
+    };
+    using Ranges = std::vector<Range>;
+    // Neighbors do not block each other, a sound stands for its picture, and naming
+    // both of a pair moves them once.
+    CHECK(f.apply(MoveClip{id(0, 3), 7, {}, {id(1, 4), id(1, 3)}}));
+    for (const std::size_t track : {0u, 1u}) CHECK(frames(track) == (Ranges{{0, 20}, {20, 40}, {40, 60}, {67, 87}, {87, 107}}));
+    CHECK(f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *before));
+    rejected(f, MoveClip{id(0, 1), 5, {}, {id(0, 3)}}, Error::Overlap);
+    rejected(f, MoveClip{id(0, 1), 5, {}, {{999}}}, Error::UnknownClip);
+    // Without closing, the gaps stay. Closing takes each of them.
+    CHECK(f.apply(RemoveClip{id(0, 1), false, {id(0, 3)}}) && frames(1) == (Ranges{{0, 20}, {40, 60}, {80, 100}}));
+    CHECK(f.session.undo(f.session.revision()));
+    CHECK(f.apply(RemoveClip{id(0, 3), true, {id(1, 1)}}));
+    for (const std::size_t track : {0u, 1u}) CHECK(frames(track) == (Ranges{{0, 20}, {20, 40}, {40, 60}}));
+    CHECK(f.clips(0)[1].id == id(0, 2) && f.clips(0)[2].id == id(0, 4));
+    CHECK(f.session.undo(f.session.revision()));
+    CHECK(f.apply(RemoveClip{id(0, 0), true, {id(0, 1), id(0, 2)}}) && frames(0) == (Ranges{{0, 20}, {20, 40}}));
+    CHECK(f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *before));
+    // A clip that stays on another track limits what is linked to the one after it.
+    CHECK(f.apply(RemoveClip{id(0, 1), true}) && f.apply(MoveClip{id(0, 4), 30}));
+    const TrackId more = f.session.addTrack(TrackKind::Audio);
+    const Clip music{{}, {}, f.asset, {60, 85}, {}, Rational{1}, false}, voice{{}, {}, f.asset, {90, 110}, {}, Rational{1}, false};
+    CHECK(f.apply(std::vector<InsertClip>{{more, music}, {more, voice}}) && f.apply(LinkClips{{f.clips(2)[1].id, id(0, 4)}}));
+    CHECK(f.apply(RemoveClip{id(0, 0), true, {id(0, 3)}}));
+    CHECK(frames(0) == (Ranges{{20, 40}, {85, 105}}) && frames(1) == frames(0) && frames(2) == (Ranges{{60, 85}, {85, 105}}));
+}
+
+void linksCanChange() {
+    Fixture f;
+    const ClipId first = f.pair({0, 20}, Rational{0}), second = f.pair({20, 40}, Rational{0});
+    const auto before = f.session.snapshot();
+    const TrackId more = f.session.addTrack(TrackKind::Audio);
+    CHECK(f.apply(std::vector<InsertClip>{{more, {{}, {}, f.asset, {5, 30}, {}, Rational{1}, false}}}));
+    const ClipId voice = f.clips(2)[0].id;
+    rejected(f, LinkClips{{first}}, Error::InvalidArgument);         // is linked already
+    rejected(f, LinkClips{{voice}}, Error::InvalidArgument);         // alone
+    rejected(f, LinkClips{{first, second}}, Error::InvalidArgument); // on one track
+    rejected(f, LinkClips{{voice}, false}, Error::InvalidArgument);
+    rejected(f, LinkClips{{}}, Error::UnknownClip);
+    CHECK(f.apply(LinkClips{{voice, first}}));
+    CHECK(f.clips(2)[0].link && f.clips(2)[0].link == f.clips(0)[0].link && f.clips(0)[0].link == f.clips(1)[0].link && f.clips(0)[1] == before->tracks[0]->clips[1]);
+    CHECK(f.apply(LinkClips{{f.clips(1)[0].id}, false}));
+    for (std::size_t track = 0; track < 3; ++track) CHECK(!f.clips(track)[0].link);
+    CHECK(f.apply(RemoveClip{voice}) && f.clips(0).size() == 2);
+    CHECK(f.apply(LinkClips{{first, f.clips(1)[0].id}}) && f.apply(MoveClip{second, 5}) && f.apply(MoveClip{first, 3}) && f.clips(1)[0].frames == (Range{3, 23}));
+}
+
 void severalSoundsGetOneVolume() {
     Fixture f;
     for (std::int64_t i = 0; i < 3; ++i) f.pair({i * 50, i * 50 + 50}, Rational{0});
@@ -731,6 +787,8 @@ int main() {
     placementBelongsToOnePicture();
     pathsBelongToTheSource();
     severalSoundsGetOneVolume();
+    severalClipsMoveTogether();
+    linksCanChange();
     levelsBelongToOneClip();
     crossfadeUsesWhatIsLeft();
     canvasIsChecked();

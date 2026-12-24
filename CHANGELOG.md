@@ -31,6 +31,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Balance between the left and the right side for each sound.
 - The loudness of a recording in LUFS, and a button that sets its volume for online video, podcasts or television.
 - A whole edit with the keyboard: select, move, trim, go from cut to cut and zoom. F1 lists the keys.
+- Several clips can be selected with Ctrl and a click, then moved or deleted together. Pictures and sounds can be linked and separated.
 - A menu for the right button on the timeline.
 - Panels that can be resized. The sizes are kept for the next start.
 - Pictures, texts and covers that move and change size over time, for example a blur that follows a face.
