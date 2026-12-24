@@ -317,6 +317,7 @@ ApplicationWindow {
                 [qsTr("M"), qsTr("Add or remove a marker at the playhead")],
                 [qsTr("I, O"), qsTr("Mark the first or the last frame to export. Escape removes the marks")],
                 [qsTr("+, -"), qsTr("Zoom in or out on the timeline")],
+                [qsTr("Shift and the wheel"), qsTr("Show other tracks, if they do not all fit")],
                 [qsTr("Z"), qsTr("Show the whole edit")],
                 [qsTr("Menu, Shift+F10"), qsTr("Open the menu of the selected clip")],
                 [qsTr("Ctrl+N, Ctrl+O, Ctrl+S"), qsTr("New project, open, save")],
@@ -1040,8 +1041,7 @@ ApplicationWindow {
     RowLayout {
         id: editing
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        // Room for every track, up to 60 % of the window. It never takes less than that,
-        // because the tracks do not scroll.
+        // Room for every track, up to 60 % of the window. More of them scroll.
         readonly property real least: Math.min(parent.height * 0.6, 40 + timeline.trackNames.length * timeline.rowHeight)
         readonly property real most: parent.height * 0.75
         height: Math.max(least, Math.min(most, panels.tracks || Math.max(172, least)))
@@ -1064,60 +1064,72 @@ ApplicationWindow {
                 ToolTip.visible: overTime.hovered
                 ToolTip.text: qsTr("frame %1").arg(timeline.playhead)
             }
-            Repeater {
-                // A number, so that an edit does not create the buttons again.
-                model: timeline.trackNames.length
-                Row {
-                    id: head
-                    required property int index
-                    readonly property string name: timeline.trackNames[index] ?? ""
-                    readonly property var state: timeline.trackStates[index] ?? ({})
-                    height: timeline.rowHeight
-                    spacing: 2
-                    Label {
-                        width: 34
-                        height: parent.height
-                        text: head.name
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
+            // The names scroll with their tracks.
+            Item {
+                objectName: "heads"
+                width: 108
+                height: editing.height - 28
+                clip: true
+                Column {
+                    y: -timeline.scroll
                     Repeater {
-                        model: ["muted", "solo", "locked"]
-                        Button {
-                            id: button
-                            required property string modelData
-                            readonly property bool on: head.state[modelData] ?? false
-                            readonly property string purpose: (modelData === "locked" ? qsTr("Lock %1")
-                                : modelData === "muted" ? (head.state.picture ? qsTr("Hide %1") : qsTr("Mute %1"))
-                                : head.state.picture ? qsTr("Show only %1") : qsTr("Play only %1")).arg(head.name)
-                            objectName: modelData + head.index
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 22
-                            height: 24
-                            padding: 0
-                            focusPolicy: Qt.TabFocus
-                            enabled: !window.editor.readOnly
-                            onClicked: timeline.toggleTrack(head.index, modelData)
-                            contentItem: Label {
-                                text: button.modelData[0].toUpperCase()
-                                color: button.on ? "#17191d" : "#aebacd"
+                        // A number, so that an edit does not create the buttons again.
+                        model: timeline.trackNames.length
+                        Row {
+                            id: head
+                            required property int index
+                            readonly property string name: timeline.trackNames[index] ?? ""
+                            readonly property var state: timeline.trackStates[index] ?? ({})
+                            height: timeline.rowHeight
+                            spacing: 2
+                            Label {
+                                width: 34
+                                height: parent.height
+                                text: head.name
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
                             }
-                            background: Rectangle {
-                                radius: 3
-                                color: button.on ? "#ffbd66" : button.hovered ? "#3a434e" : "#2a313a"
-                                border { width: button.visualFocus ? 2 : 0; color: "#65c7ff" }
+                            Repeater {
+                                model: ["muted", "solo", "locked"]
+                                Button {
+                                    id: button
+                                    required property string modelData
+                                    readonly property bool on: head.state[modelData] ?? false
+                                    readonly property string purpose: (modelData === "locked" ? qsTr("Lock %1")
+                                        : modelData === "muted" ? (head.state.picture ? qsTr("Hide %1") : qsTr("Mute %1"))
+                                        : head.state.picture ? qsTr("Show only %1") : qsTr("Play only %1")).arg(head.name)
+                                    objectName: modelData + head.index
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 22
+                                    height: 24
+                                    padding: 0
+                                    focusPolicy: Qt.TabFocus
+                                    enabled: !window.editor.readOnly
+                                    onClicked: timeline.toggleTrack(head.index, modelData)
+                                    onVisualFocusChanged: if (visualFocus) timeline.reveal(head.index)
+                                    contentItem: Label {
+                                        text: button.modelData[0].toUpperCase()
+                                        color: button.on ? "#17191d" : "#aebacd"
+                                        horizontalAlignment: Text.AlignHCenter
+                                        verticalAlignment: Text.AlignVCenter
+                                    }
+                                    background: Rectangle {
+                                        radius: 3
+                                        color: button.on ? "#ffbd66" : button.hovered ? "#3a434e" : "#2a313a"
+                                        border { width: button.visualFocus ? 2 : 0; color: "#65c7ff" }
+                                    }
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 600
+                                    ToolTip.text: purpose
+                                    Accessible.name: purpose
+                                    Accessible.checkable: true
+                                    Accessible.checked: on
+                                }
                             }
-                            ToolTip.visible: hovered
-                            ToolTip.delay: 600
-                            ToolTip.text: purpose
-                            Accessible.name: purpose
-                            Accessible.checkable: true
-                            Accessible.checked: on
                         }
                     }
                 }
+                WheelHandler { onWheel: event => { timeline.scroll -= event.angleDelta.y / 120 * timeline.rowHeight; } }
             }
         }
         ColumnLayout {
@@ -1228,6 +1240,18 @@ ApplicationWindow {
                 focus: true
                 Accessible.role: Accessible.Pane
                 Accessible.name: qsTr("Timeline")
+                clip: true
+                ScrollBar {
+                    id: down
+                    objectName: "down"
+                    readonly property real all: timeline.trackNames.length * timeline.rowHeight
+                    anchors { top: parent.top; right: parent.right; bottom: parent.bottom }
+                    policy: ScrollBar.AlwaysOn
+                    visible: all > timeline.height + 1
+                    size: all > 0 ? Math.min(1, timeline.height / all) : 1
+                    onPositionChanged: if (pressed) timeline.scroll = position * all
+                    Binding { down.position: timeline.scroll / Math.max(1, down.all); when: !down.pressed }
+                }
                 function type() { addText(); content.forceActiveFocus(); content.selectAll(); }
                 function offer(x, y) {
                     forceActiveFocus();

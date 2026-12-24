@@ -26,6 +26,7 @@ Video tracks are above, sound tracks below. A video track covers the ones under 
 | Zoom | `Ctrl` and the mouse wheel, or `+` and `-`. `Z` shows the whole edit |
 | Move a clip | Drag it. It jumps to nearby cuts, and `Shift` stops that |
 | Shorten or extend a clip | Drag its left or right edge, or press `Q` or `W` to bring that edge to the playhead |
+| Show other tracks, if they do not all fit | `Shift` and the mouse wheel, or the bar at the right |
 | Select several clips | `Ctrl` and a click on each. `Ctrl+A` selects all |
 | Close a gap | Click the gap and press `Delete` |
 | Edit picture and sound apart | Right-click the clip and choose **Unlink** |
@@ -83,7 +84,6 @@ If the project folder contains the recordings, you can move it as a whole. Other
 - There are no sound effects, no color correction and no HDR.
 - Files on network paths cannot be imported.
 - A change of speed also changes the pitch.
-- The tracks do not scroll, so many tracks need a large window.
 - It has been tested on one Windows 11 computer. Keep copies of projects that matter to you.
 
 The [roadmap](../ROADMAP.md) has the order of what comes next. Report problems in an [issue](https://github.com/BaptisteT31/LibreStory/issues), without private recordings.

@@ -2079,6 +2079,82 @@ int main(int argc, char** argv) {
         wait([&] { return !menu->property("visible").toBool(); });
     }
 
+    // More tracks than fit: they scroll, and their names with them.
+    {
+        Session tall = *Session::create({25}, 48000);
+        const AssetId any = *tall.addAsset({Rational{0}, Rational{40}});
+        std::vector<InsertClip> parts;
+        std::vector<TrackId> rows;
+        for (int i = 0; i < 14; ++i) rows.push_back(tall.addTrack(i < 7 ? TrackKind::Video : TrackKind::Audio));
+        for (const std::size_t i : {0u, 6u, 13u}) parts.push_back({rows[i], {{}, {}, any, {0, 100}, Rational{0}, Rational{1}, false}});
+        CHECK(tall.apply(tall.revision(), parts));
+        CHECK(place.mkdir(QStringLiteral("tall")) && ProjectStore::create(files, file("tall"), tall));
+        CHECK(editor.openProject(url("tall")));
+        timeline->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Z);
+        QTest::qWait(50);
+        const double line = timeline->rowHeight(), most = 14 * line - timeline->height();
+        CHECK(most > 3 * line && timeline->scroll() == 0);
+        const auto aligned = [&](int row, std::size_t track) {
+            const auto* head = named(window->contentItem(), QStringLiteral("muted%1").arg(row));
+            const double a = head->mapToScene({0, head->height() / 2}).y(), b = timeline->mapToScene(timeline->position(0, track)).y();
+            return std::abs(a - b) <= 1;
+        };
+        const auto shows = [&](std::size_t track) {
+            const double y = timeline->position(0, track).y();
+            return y >= line / 2 && y <= timeline->height() - line / 2;
+        };
+        const auto roll = [&](const QQuickItem* over, int notches, Qt::KeyboardModifiers with) {
+            const QPointF spot = over->mapToScene({20, 60});
+            QWheelEvent turn(spot, window->mapToGlobal(spot), {}, {0, notches * 120}, Qt::NoButton, with, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(window, &turn);
+        };
+        // Lines: the seven pictures from the top one, then the sounds.
+        CHECK(aligned(0, 6) && shows(6) && !shows(13));
+        roll(timeline, -1, Qt::ShiftModifier);
+        CHECK(timeline->scroll() == line && timeline->origin() == 0 && aligned(3, 3));
+        roll(named(window->contentItem(), QStringLiteral("heads")), -1, {});
+        CHECK(timeline->scroll() == 2 * line);
+        roll(timeline, -40, Qt::ShiftModifier);
+        CHECK(timeline->scroll() == most && shows(13) && aligned(13, 13));
+        save("window-scrolled.png");
+        // What is clicked is what is shown there.
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(50, 13));
+        CHECK(timeline->selected() == clips(editor, 13)[0].id && timeline->scroll() == most);
+        // A drag beyond the edge brings hidden tracks into view.
+        const QPoint grab = at(50, 13);
+        QTest::mousePress(window, Qt::LeftButton, {}, grab);
+        for (int i = 0; i < 8; ++i) QTest::mouseMove(window, timeline->mapToScene({timeline->position(50, 13).x(), -5. - i % 2}).toPoint(), 5);
+        CHECK(timeline->scroll() < most);
+        QTest::mouseMove(window, at(50, 9));
+        QTest::mouseRelease(window, Qt::LeftButton, {}, at(50, 9));
+        CHECK(clips(editor, 13).empty() && clips(editor, 9).size() == 1 && editor.undo());
+        // Keys show the line that they select.
+        timeline->goTo(10);
+        for (int i = 0; i < 14; ++i) QTest::keyClick(window, Qt::Key_Up);
+        CHECK(timeline->selected() == clips(editor, 6)[0].id && shows(6) && timeline->scroll() == 0);
+        // The bar, and a taller window.
+        auto* bar = window->findChild<QQuickItem*>(QStringLiteral("down"));
+        const auto along = [&](double y) { return bar->mapToScene({bar->width() / 2, y}).toPoint(); };
+        CHECK(bar->isVisible());
+        QTest::mousePress(window, Qt::LeftButton, {}, along(20));
+        QTest::mouseMove(window, along(60));
+        QTest::mouseMove(window, along(bar->height()));
+        QTest::mouseRelease(window, Qt::LeftButton, {}, along(bar->height()));
+        CHECK(std::abs(timeline->scroll() - most) < 1);
+        window->resize(1100, 1200);
+        wait([&] { return timeline->height() >= 14 * line && timeline->scroll() == 0; });
+        CHECK(!bar->isVisible());
+        window->resize(1100, 640);
+        wait([&] { return bar->isVisible(); });
+        // Another project starts at the top.
+        roll(timeline, -40, Qt::ShiftModifier);
+        CHECK(timeline->scroll() > line);
+        CHECK(place.mkdir(QStringLiteral("tall too")) && ProjectStore::create(files, file("tall too"), tall));
+        CHECK(editor.openProject(url("tall too")) && timeline->scroll() == 0);
+        CHECK(editor.openProject(url("many")));
+    }
+
     // The edges between the panels.
     {
         wait([&] { return window->width() == 1100; });

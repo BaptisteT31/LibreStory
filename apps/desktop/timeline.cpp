@@ -54,6 +54,7 @@ void Timeline::refresh() {
         project_ = editor_->project();
         markIn_ = markOut_ = -1;
         gapTrack_ = {};
+        scroll_ = 0;
         waveforms_.clear();
     }
     listen();
@@ -78,6 +79,8 @@ void Timeline::refresh() {
     }
     refreshOthers();
     Q_EMIT tracksChanged();
+    Q_EMIT scrollChanged();
+    setScroll(scroll_); // a track can be gone
     Q_EMIT selectionChanged();
     Q_EMIT viewChanged();
     update();
@@ -166,7 +169,7 @@ std::int64_t Timeline::frameAt(qreal x) const { return static_cast<std::int64_t>
 QPointF Timeline::position(std::int64_t frame, std::size_t track) const {
     const auto order = lines(*editor_->sequence());
     const auto line = std::find(order.begin(), order.end(), track) - order.begin();
-    return {(static_cast<qreal>(frame) - origin_) * zoom_, (static_cast<qreal>(line) + .5) * row};
+    return {(static_cast<qreal>(frame) - origin_) * zoom_, (static_cast<qreal>(line) + .5) * row - scroll_};
 }
 
 std::optional<Timeline::Hit> Timeline::hit(QPointF point) const {
@@ -180,7 +183,7 @@ std::optional<Timeline::Hit> Timeline::hit(QPointF point) const {
 std::optional<std::size_t> Timeline::trackAt(qreal y) const {
     const auto sequence = editor_ ? editor_->sequence() : nullptr;
     if (!sequence || y < 0) return std::nullopt;
-    const auto line = static_cast<std::size_t>(y / row);
+    const auto line = static_cast<std::size_t>((y + scroll_) / row);
     if (line >= sequence->tracks.size()) return std::nullopt;
     return lines(*sequence)[line];
 }
@@ -201,7 +204,7 @@ Timeline::Edge Timeline::edgeAt(const Clip& clip, QPointF point) const {
         // On top of each other, only the fade that is there can be made shorter.
         const bool in = clip.levels.fadeIn > 0;
         for (const Edge fade : {in ? Edge::FadeIn : Edge::FadeOut, in ? Edge::FadeOut : Edge::FadeIn})
-            if (const QRectF box = handle(clip, fade); !box.isEmpty() && box.adjusted(-2, -4, 2, 3).contains(x, std::fmod(point.y(), row))) return fade;
+            if (const QRectF box = handle(clip, fade); !box.isEmpty() && box.adjusted(-2, -4, 2, 3).contains(x, std::fmod(point.y() + scroll_, row))) return fade;
     }
     const qreal left = (static_cast<qreal>(clip.frames.start) - origin_) * zoom_, right = (static_cast<qreal>(clip.frames.end) - origin_) * zoom_;
     const qreal reach = std::min(grip, (right - left) / 4);
@@ -299,7 +302,7 @@ std::optional<std::size_t> Timeline::dropTrack(qreal y) const {
     const auto current = chosen();
     if (!current || !others_.empty()) return std::nullopt; // several stay on their tracks
     const auto sequence = editor_->sequence();
-    const auto line = static_cast<std::size_t>(std::clamp(y / row, 0., static_cast<qreal>(sequence->tracks.size() - 1)));
+    const auto line = static_cast<std::size_t>(std::clamp((y + scroll_) / row, 0., static_cast<qreal>(sequence->tracks.size() - 1)));
     const std::size_t track = lines(*sequence)[line];
     if (track == current->track || sequence->tracks[track]->kind != sequence->tracks[current->track]->kind) return std::nullopt;
     return track;
@@ -602,12 +605,18 @@ void Timeline::select(ClipId clip) {
 
 void Timeline::addText() {
     if (!editor_) return;
-    if (const auto added = editor_->addText(playhead_, tr("Text"))) select(*added);
+    if (const auto added = editor_->addText(playhead_, tr("Text"))) {
+        select(*added);
+        revealSelected();
+    }
 }
 
 void Timeline::addCover() {
     if (!editor_) return;
-    if (const auto added = editor_->addCover(playhead_)) select(*added);
+    if (const auto added = editor_->addCover(playhead_)) {
+        select(*added);
+        revealSelected();
+    }
 }
 
 QVariantMap Timeline::cover() const {
@@ -705,6 +714,29 @@ void Timeline::setView(qreal origin, qreal zoom) {
     origin_ = std::max(0., origin);
     Q_EMIT viewChanged();
     update();
+}
+
+void Timeline::setScroll(qreal scroll) {
+    const auto sequence = editor_ ? editor_->sequence() : nullptr;
+    const qreal all = sequence ? static_cast<qreal>(sequence->tracks.size()) * row : 0;
+    scroll = std::clamp(scroll, 0., std::max(0., all - height()));
+    if (scroll == scroll_) return;
+    scroll_ = scroll;
+    Q_EMIT scrollChanged();
+    update();
+}
+
+void Timeline::reveal(int line) {
+    const qreal top = line * row;
+    setScroll(std::min(top, std::max(scroll_, top + row - height())));
+}
+
+void Timeline::revealSelected() {
+    const auto current = chosen();
+    const auto gap = chosenGap();
+    if (!current && !gap) return;
+    const auto order = lines(*editor_->sequence());
+    reveal(static_cast<int>(std::find(order.begin(), order.end(), current ? current->track : gap->track) - order.begin()));
 }
 
 void Timeline::step(qint64 frames) { goTo(playhead_ + frames); }
@@ -925,6 +957,7 @@ void Timeline::pickLine(int direction, bool add) {
             gapFrame_ = playhead_;
         }
         Q_EMIT selectionChanged();
+        revealSelected();
         return update();
     }
 }
@@ -942,7 +975,10 @@ void Timeline::moveSelectedLine(int direction) {
     const auto line = std::find(order.begin(), order.end(), current->track) - order.begin() + direction;
     if (line < 0 || line >= static_cast<std::ptrdiff_t>(order.size())) return;
     const Track& track = *sequence->tracks[order[static_cast<std::size_t>(line)]];
-    if (track.kind == sequence->tracks[current->track]->kind) editor_->apply(MoveClip{selected_, 0, track.id});
+    if (track.kind == sequence->tracks[current->track]->kind) {
+        editor_->apply(MoveClip{selected_, 0, track.id});
+        revealSelected();
+    }
 }
 
 void Timeline::trimToPlayhead(bool head) {
@@ -999,6 +1035,8 @@ void Timeline::mouseMoveEvent(QMouseEvent* event) {
     // A click that shakes a little is not a move.
     const qreal distance = x - grabbed_->x(), y = event->position().y();
     const int shake = QGuiApplication::styleHints()->startDragDistance();
+    // Hidden tracks come into view when a clip is dragged beyond the edge.
+    if (edge_ == Edge::None && others_.empty() && (y < 0 || y > height())) setScroll(scroll_ + (y < 0 ? -row : row) / 4);
     dragTrack_ = edge_ != Edge::None || std::abs(y - grabbed_->y()) < shake ? std::nullopt : dropTrack(y);
     snapped_.reset();
     // A click moves the playhead. A drag leaves it, so that clips can be brought to it.
@@ -1070,6 +1108,8 @@ void Timeline::wheelEvent(QWheelEvent* event) {
         const qreal anchor = origin_ + x / zoom_;
         const qreal zoom = std::clamp(zoom_ * std::pow(1.2, steps), .02, 40.);
         setView(anchor - x / zoom, zoom);
+    } else if (event->modifiers() & Qt::ShiftModifier) {
+        setScroll(scroll_ - steps * row);
     } else {
         setView(origin_ - steps * 60 / zoom_, zoom_);
     }
@@ -1077,6 +1117,7 @@ void Timeline::wheelEvent(QWheelEvent* event) {
 
 void Timeline::geometryChange(const QRectF& now, const QRectF& before) {
     QQuickItem::geometryChange(now, before);
+    setScroll(scroll_);
     update();
 }
 
@@ -1090,7 +1131,8 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
     const std::int64_t first = frameAt(0) - reach, last = frameAt(width()) + 1 + reach;
     for (std::size_t line = 0; line < order.size(); ++line) {
         const Track& track = *sequence->tracks[order[line]];
-        const qreal top = static_cast<qreal>(line) * row;
+        const qreal top = static_cast<qreal>(line) * row - scroll_;
+        if (top + row <= 0 || top >= height()) continue;
         boxes.push_back({{0, top + 1, width(), row - 2}, QColor(0x20, 0x26, 0x2e)});
         if (gap && gap->track == order[line]) {
             const qreal left = std::max(-2., (static_cast<qreal>(gap->frames.start) - origin_) * zoom_);
@@ -1169,12 +1211,12 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
         const auto line = std::find(order.begin(), order.end(), *dragTrack_) - order.begin();
         const qreal left = std::max(-2., (static_cast<qreal>(moved->clip.frames.start + drag_) - origin_) * zoom_);
         const qreal right = std::min(width() + 2, (static_cast<qreal>(moved->clip.frames.end + drag_) - origin_) * zoom_);
-        if (right > left) boxes.push_back({{left, static_cast<qreal>(line) * row + 3, std::max(1., right - left), row - 6}, QColor(0xff, 0xb3, 0x63)});
+        if (right > left) boxes.push_back({{left, static_cast<qreal>(line) * row - scroll_ + 3, std::max(1., right - left), row - 6}, QColor(0xff, 0xb3, 0x63)});
     }
     const qreal x = (static_cast<qreal>(playhead_) - origin_) * zoom_;
-    if (!order.empty()) boxes.push_back({{x, 0, 2, static_cast<qreal>(order.size()) * row}, QColor(0xf1, 0xf4, 0xf7)});
+    if (!order.empty()) boxes.push_back({{x, 0, 2, std::min(height(), static_cast<qreal>(order.size()) * row)}, QColor(0xf1, 0xf4, 0xf7)});
 
-    if (snapped_) boxes.push_back({{(static_cast<qreal>(*snapped_) - origin_) * zoom_, 0, 2, static_cast<qreal>(order.size()) * row}, QColor(0x65, 0xc7, 0xff)});
+    if (snapped_) boxes.push_back({{(static_cast<qreal>(*snapped_) - origin_) * zoom_, 0, 2, std::min(height(), static_cast<qreal>(order.size()) * row)}, QColor(0x65, 0xc7, 0xff)});
 
     // Plain rectangles, because the software renderer ignores custom geometry.
     // That renderer also loses the position of children under a plain QSGNode.

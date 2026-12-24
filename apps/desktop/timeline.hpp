@@ -15,6 +15,8 @@ class Timeline : public QQuickItem {
     Q_PROPERTY(qreal origin READ origin NOTIFY viewChanged)
     Q_PROPERTY(qreal zoom READ zoom NOTIFY viewChanged)
     Q_PROPERTY(qreal rowHeight READ rowHeight CONSTANT)
+    // Height of the tracks above the visible part, if they do not all fit.
+    Q_PROPERTY(qreal scroll READ scroll WRITE setScroll NOTIFY scrollChanged)
     Q_PROPERTY(qint64 playhead READ playhead NOTIFY viewChanged)
     Q_PROPERTY(qreal seconds READ seconds NOTIFY viewChanged)
     Q_PROPERTY(qreal framesPerSecond READ framesPerSecond NOTIFY viewChanged)
@@ -55,6 +57,8 @@ public:
     qreal origin() const { return origin_; }
     qreal zoom() const { return zoom_; }
     qreal rowHeight() const { return row; }
+    qreal scroll() const { return scroll_; }
+    void setScroll(qreal);
     qint64 playhead() const { return playhead_; }
     qreal framesPerSecond() const;
     qreal seconds() const { return static_cast<qreal>(playhead_) / framesPerSecond(); }
@@ -76,6 +80,8 @@ public:
     QVariantMap selection() const;
     QPointF position(std::int64_t frame, std::size_t track) const;
 
+    // Scrolls as little as possible to show a whole line.
+    Q_INVOKABLE void reveal(int line);
     // Selects what is at a place, a clip or a gap, and moves the playhead there. A clip
     // that is one of several selected ones leaves the others selected.
     Q_INVOKABLE void pick(qreal x, qreal y);
@@ -161,6 +167,7 @@ public:
 Q_SIGNALS:
     void editorChanged();
     void viewChanged();
+    void scrollChanged();
     void tracksChanged();
     void selectionChanged();
 
@@ -231,6 +238,7 @@ private:
     void setPlayhead(std::int64_t);
     std::int64_t shownCrossfade(std::size_t track, const Clip&) const;
     void setView(qreal origin, qreal zoom);
+    void revealSelected();
     void refresh();
     // Asks for the shapes of the sounds that are used.
     void listen();
@@ -240,6 +248,7 @@ private:
     Editor* editor_ = nullptr;
     qreal origin_ = 0; // first visible frame
     qreal zoom_ = 1;   // pixels per frame
+    qreal scroll_ = 0;
     std::int64_t playhead_ = 0;
     std::int64_t markIn_ = -1, markOut_ = -1;
     ClipId silent_; // the clip that has the silences
