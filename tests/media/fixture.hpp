@@ -35,6 +35,7 @@ struct AudioFixture {
     std::vector<float> samples;
     std::int64_t gapAt = 0;
     std::int64_t gap = 0;
+    int rate = 48000;
 };
 
 void write(const std::filesystem::path&, const AudioFixture&);

@@ -73,6 +73,8 @@ struct Levels {
     // Sounds only, sorted. Another factor, which changes evenly between two points and
     // stands still outside them.
     std::vector<VolumePoint> line = {};
+    // Sounds only. By how many decibels a noise that is always there gets lower.
+    std::int64_t denoise = 0;
     friend bool operator==(const Levels&, const Levels&) = default;
 };
 

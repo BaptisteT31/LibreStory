@@ -173,6 +173,99 @@ int main() {
         for (std::size_t i = 0; i < want.size(); ++i) CHECK((*got)[i] == want[i] / 2);
     }
 
+    { // A noise that is always there gets lower, and a voice stays. Also across a cut, at the
+      // ends of the file, and however it is read.
+        for (const int rate : {48000, 44100, 16000}) {
+            AudioFixture room;
+            room.codec = "pcm_f32le";
+            room.rate = rate;
+            std::normal_distribution<double> hiss;
+            std::vector<double> voice;
+            for (int i = 0; i < 10 * rate; ++i) {
+                const double at = static_cast<double>(i) / rate;
+                double says = 0; // three syllables a second and a pause every two seconds
+                if (std::fmod(at, 2) < 1.3)
+                    for (int h = 1; h <= 10; ++h) says += .1 / h * std::sin(2 * std::numbers::pi * 150 * h * at) * std::max(0., std::sin(2 * std::numbers::pi * 3 * at));
+                voice.push_back(says);
+                for (int c = 0; c < 2; ++c) room.samples.push_back(static_cast<float>(says + (c ? .5 : 1) * .01 * hiss(random)));
+            }
+            const fs::path noisy = folder / ("noisy" + std::to_string(rate) + ".wav");
+            write(noisy, room);
+            Edit e = edit(Rational{25}, rate, Rational{10});
+            Clip clip{{}, {}, e.asset, {0, 250}, Rational{0}, Rational{1}, false};
+            clip.levels.denoise = 12;
+            CHECK(e.apply(InsertClip{e.track, clip}));
+            const auto listen = [&](int count) {
+                Mixer m = mixer(e, noisy);
+                std::vector<float> all;
+                for (int at = 0; at < 10 * rate; at += count) {
+                    const auto part = m.read(at, std::min(count, 10 * rate - at));
+                    CHECK(part);
+                    all.insert(all.end(), part->begin(), part->end());
+                }
+                return all;
+            };
+            const auto quiet = listen(rate);
+            const auto lower = [&](double seconds, std::size_t c) { // in dB, over .3 s
+                double before = 0, after = 0;
+                for (auto i = static_cast<std::size_t>(seconds * rate); i < static_cast<std::size_t>((seconds + .3) * rate); ++i) {
+                    const auto was = static_cast<double>(room.samples[i * 2 + c]), is = static_cast<double>(quiet[i * 2 + c]);
+                    before += was * was;
+                    after += is * is;
+                }
+                return 10 * std::log10(before / after);
+            };
+            for (const double at : {1.5, 3.5, 5.5, 7.5, 9.68}) // the last one until the end
+                for (const std::size_t c : {0u, 1u}) CHECK(std::abs(lower(at, c) - 12) < .5);
+            // What remains beside the voice is less than half as loud, and the voice as loud as before.
+            double was = 0, is = 0, both = 0, own = 0;
+            for (std::size_t i = 0; i < voice.size(); ++i) {
+                if (std::fmod(static_cast<double>(i) / rate, 2) >= 1.3) continue;
+                was += std::pow(static_cast<double>(room.samples[i * 2]) - voice[i], 2);
+                is += std::pow(static_cast<double>(quiet[i * 2]) - voice[i], 2);
+                both += voice[i] * static_cast<double>(quiet[i * 2]);
+                own += voice[i] * voice[i];
+            }
+            std::printf("Less noise at %d Hz: %.1f dB lower beside the voice, which keeps %.3f of its level\n", rate, 10 * std::log10(was / is), both / own);
+            CHECK(10 * std::log10(was / is) > 6 && std::abs(both / own - 1) < .01);
+            CHECK(listen(rate / 7) == quiet);
+            CHECK(e.apply(SplitClip{e.session.snapshot()->tracks[0]->clips[0].id, 77}) && listen(rate / 3) == quiet);
+            // Another strength starts from the same noise.
+            Mixer kept = mixer(e, noisy);
+            CHECK(kept.read(0, rate));
+            CHECK(e.apply(SetDenoise{{e.session.snapshot()->tracks[0]->clips[0].id, e.session.snapshot()->tracks[0]->clips[1].id}, 24}));
+            kept.load(e.session.snapshot(), {{e.asset, noisy}});
+            CHECK(*kept.read(0, rate) == *mixer(e, noisy).read(0, rate));
+            // With the other effects, at another speed too, their old results are not used again.
+            if (rate != 48000) continue;
+            const ClipId head = e.session.snapshot()->tracks[0]->clips[0].id;
+            Levels levels = clip.levels;
+            levels.lowCut = 80;
+            levels.even = Rational(1, 2);
+            levels.usual = Rational{-25};
+            CHECK(e.apply(PlaceClip{head, {}, levels}));
+            for (const bool faster : {false, true}) {
+                if (faster) CHECK(e.apply(SpeedClip{head, Rational(5, 4), false, true}));
+                Mixer changed = mixer(e, noisy);
+                CHECK(changed.read(0, rate));
+                CHECK(e.apply(SetDenoise{{head}, faster ? 9 : 30}));
+                changed.load(e.session.snapshot(), {{e.asset, noisy}});
+                CHECK(*changed.read(0, rate) == *mixer(e, noisy).read(0, rate));
+            }
+            Mixer timed = mixer(e, noisy);
+            timed.prepare(0); // as playback does
+            double longest = 0, begun = 0, whole = 0;
+            for (int at = 0; at < 2 * rate; at += rate / 50) {
+                const auto before = std::chrono::steady_clock::now();
+                CHECK(timed.read(at, rate / 50));
+                const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before).count();
+                (at ? longest : begun) = std::max(at ? longest : 0, took);
+                whole += took;
+            }
+            std::printf("2 s with all effects at another speed: %.1f ms, the first 20 ms in %.1f ms, the longest later in %.1f ms\n", whole, begun, longest);
+        }
+    }
+
     { // Steady tones: how far each level is from the usual one, and what becomes of it.
         for (const int rate : {8000, 44100, 48000}) {
             const Leveler leveler(rate);
