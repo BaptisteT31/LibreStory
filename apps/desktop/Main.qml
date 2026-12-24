@@ -792,6 +792,37 @@ ApplicationWindow {
                     }
                 }
             }
+            Label {
+                objectName: "loudness"
+                visible: placing.values.volume !== undefined
+                Layout.columnSpan: 2
+                Layout.leftMargin: 8
+                Layout.topMargin: 4
+                text: placing.values.loudness === undefined ? qsTr("Loudness: not known") : qsTr("Loudness: %1 LUFS").arg(Number(placing.values.loudness).toLocaleString(Qt.locale(), "f", 1))
+            }
+            RowLayout {
+                visible: placing.values.volume !== undefined
+                Layout.columnSpan: 2
+                Layout.leftMargin: 8
+                ComboBox {
+                    id: target
+                    objectName: "target"
+                    Layout.preferredWidth: 160
+                    Layout.preferredHeight: 28
+                    textRole: "text"
+                    valueRole: "value"
+                    model: [{ text: qsTr("Online video, -14"), value: -14 }, { text: qsTr("Podcast, -16"), value: -16 }, { text: qsTr("Television, -23"), value: -23 }]
+                    Accessible.name: qsTr("Wanted loudness")
+                }
+                Tool {
+                    objectName: "setLoudness"
+                    text: qsTr("Set")
+                    enabled: placing.enabled && placing.values.loudness !== undefined
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Give every part of this recording on the track the volume that reaches this loudness")
+                    onClicked: timeline.setLoudness(target.currentValue)
+                }
+            }
             CheckBox {
                 objectName: "solid"
                 visible: placing.cover

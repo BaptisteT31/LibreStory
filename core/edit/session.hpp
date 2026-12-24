@@ -50,6 +50,8 @@ struct PlaceClip {
     std::optional<Levels> levels = {}; // unchanged if absent
     std::vector<Pose> path = {}; // replaces the old one. Its first point sets the placement
 };
+// Of several sounds in one edit. Everything else about them stays.
+struct SetVolume { std::vector<ClipId> clips; Rational volume; };
 // Of a clip that already shows text, and only of that one.
 struct WriteText { ClipId clip; Text text; };
 // Gives every other text on the track the look, the place and the path of this one. Their
@@ -58,7 +60,7 @@ struct StyleTexts { ClipId like; };
 // Moves or changes a clip that already is a cover.
 struct CoverClip { ClipId clip; Placement placement; Cover cover; std::vector<Pose> path = {}; };
 using Command = std::variant<std::vector<InsertClip>, RemoveClip, CutParts, CloseGap, MoveClip, SplitClip,
-                             TrimHead, TrimTail, RollTail, SlipClip, SpeedClip, PlaceClip, WriteText, StyleTexts, CoverClip>;
+                             TrimHead, TrimTail, RollTail, SlipClip, SpeedClip, PlaceClip, SetVolume, WriteText, StyleTexts, CoverClip>;
 
 // The empty part of a track around a frame, if a clip follows it.
 std::optional<Range> gapAt(const Track&, std::int64_t frame);

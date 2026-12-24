@@ -339,6 +339,20 @@ struct Builder {
         }
     }
 
+    void operator()(const SetVolume& command) {
+        std::set<ClipId> wanted(command.clips.begin(), command.clips.end());
+        if (wanted.empty()) throw Rejected{Error::InvalidArgument};
+        for (const auto& track : sequence.tracks)
+            for (const auto& found : track->clips) {
+                if (!wanted.erase(found.id)) continue;
+                Clip clip = found;
+                clip.levels.volume = command.volume;
+                if (clip != found) change({track->id, &found}, clip);
+            }
+        if (!wanted.empty()) throw Rejected{Error::UnknownClip};
+        if (changes.empty()) throw Rejected{Error::InvalidArgument}; // they already have it
+    }
+
     void operator()(const WriteText& command) {
         for (const auto& member : group(sequence, command.clip)) {
             if (member.clip->id != command.clip) continue;

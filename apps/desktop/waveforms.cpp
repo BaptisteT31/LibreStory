@@ -3,8 +3,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 #include "apps/desktop/media_service.hpp"
+#include "engine/audio/loudness.hpp"
 
 namespace librestory {
 
@@ -81,20 +83,34 @@ void Waveforms::work(std::stop_token end) {
             // Counted from a whole second before the start, so that no division rounds up.
             const std::int64_t second = floor(Rational{start} / Rational{rate}), origin = second * rate, offset = shape.first - second * perSecond;
             const std::int64_t most = rate * 10;
+            constexpr int each = perSecond / 10;
+            shape.firstTenth = floor(Rational{shape.first} / Rational{each});
+            std::vector<std::pair<double, double>> squares(static_cast<std::size_t>(floor(Rational{place(start + length - 1)} / Rational{each}) - shape.firstTenth + 1));
+            const auto lead = static_cast<std::size_t>(shape.first - shape.firstTenth * each);
+            std::optional<LoudnessFilter> filter;
             for (std::int64_t at = start; at < start + length && !job.stop.stop_requested();) {
                 const auto count = static_cast<int>(std::min(most, start + length - at));
                 const auto block = sound.read(at, count, job.stop);
                 if (!block) break;
                 const float* sample = block->samples.data();
+                if (!filter) filter.emplace(static_cast<int>(rate), block->channels);
                 for (int i = 0; i < count; ++i) {
+                    const auto [left, right] = filter->next(sample);
                     float peak = 0;
                     for (int c = 0; c < block->channels; ++c) peak = std::max(peak, std::abs(*sample++));
-                    auto& value = shape.values[static_cast<std::size_t>(((at + i - origin) * perSecond) / rate - offset)];
+                    const auto index = static_cast<std::size_t>(((at + i - origin) * perSecond) / rate - offset);
+                    auto& [sumLeft, sumRight] = squares[(index + lead) / each];
+                    sumLeft += left;
+                    sumRight += right;
+                    auto& value = shape.values[index];
                     value = std::max(value, static_cast<std::uint8_t>(std::lround(255 * std::sqrt(std::min(peak, 1.f)))));
                 }
                 at += count;
                 // The last value can still grow, so it waits for the next part.
                 const bool whole = at == start + length;
+                if (whole)
+                    for (const auto& [left, right] : squares)
+                        shape.tenths.emplace_back(static_cast<float>(left * 10 / static_cast<double>(rate)), static_cast<float>(right * 10 / static_cast<double>(rate)));
                 shape.ready.store(whole ? shape.values.size() : static_cast<std::size_t>(place(at) - shape.first), std::memory_order_release);
                 Q_EMIT grown();
             }
