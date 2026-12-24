@@ -563,6 +563,25 @@ void pathsBelongToTheSource() {
     CHECK(!grow(95, {Rational{1}, Rational{0}, {}}, {}) && !grow(95, {Rational{3}, Rational{1}, {}}, {}) && !grow(95, box.cover, to));
 }
 
+void severalSoundsGetOneVolume() {
+    Fixture f;
+    for (std::int64_t i = 0; i < 3; ++i) f.pair({i * 50, i * 50 + 50}, Rational{0});
+    const auto before = f.session.snapshot();
+    const ClipId first = f.clips(1)[0].id, third = f.clips(1)[2].id;
+    CHECK(f.apply(PlaceClip{first, {}, Levels{Rational{1}, 5, 7}}));
+    const auto changed = f.apply(SetVolume{{third, first}, Rational(3, 2)});
+    CHECK(changed && changed->clips.size() == 2 && f.clips(1)[0].levels == (Levels{Rational(3, 2), 5, 7}) && f.clips(1)[2].levels.volume == Rational(3, 2));
+    CHECK(f.clips(1)[1] == before->tracks[1]->clips[1] && f.clips(0) == before->tracks[0]->clips);
+    rejected(f, SetVolume{{first, third}, Rational(3, 2)}, Error::InvalidArgument); // nothing to change
+    rejected(f, SetVolume{{}, Rational{1}}, Error::InvalidArgument);
+    rejected(f, SetVolume{{first, {999}}, Rational{1}}, Error::UnknownClip);
+    rejected(f, SetVolume{{first}, Rational{11}}, Error::InvalidArgument);
+    rejected(f, SetVolume{{f.clips(0)[0].id}, Rational{2}}, Error::InvalidArgument); // a picture
+    CHECK(f.session.undo(f.session.revision()) && f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *before));
+    CHECK(f.session.setState(f.audio, {.locked = true}));
+    rejected(f, SetVolume{{first}, Rational{2}}, Error::LockedTrack);
+}
+
 void levelsBelongToOneClip() {
     Fixture f;
     const ClipId id = f.pair({0, 50}, Rational{0});
@@ -711,6 +730,7 @@ int main() {
     clipsChangeTracks();
     placementBelongsToOnePicture();
     pathsBelongToTheSource();
+    severalSoundsGetOneVolume();
     levelsBelongToOneClip();
     crossfadeUsesWhatIsLeft();
     canvasIsChecked();

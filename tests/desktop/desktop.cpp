@@ -9,6 +9,7 @@
 #include <QTest>
 #include <QWheelEvent>
 #include <cmath>
+#include <numbers>
 #include <mutex>
 #include <source_location>
 
@@ -1663,6 +1664,8 @@ int main(int argc, char** argv) {
         CHECK(is(998, 0) && is(999, 1) && is(1000, 0) && is(1198, 0) && is(1199, .2) && is(1200, 0) && is(-1, 0));
         CHECK(shape->peak(5, 11) == 1 && shape->peak(-1e12, 1) == 0 && shape->peak(12, 1e12) == 0);
         CHECK(missing->peak(0, 100) == 0);
+        // The loudness is kept for each side and each tenth.
+        CHECK(shape->firstTenth == 0 && shape->tenths.size() == 120 && shape->tenths[25].first < 1e-9 && shape->tenths[25].second > .01 && shape->tenths[15].second < 1e-9);
 
         // Silences of the same sound, with a text that is linked to it.
         {
@@ -1709,6 +1712,57 @@ int main(int argc, char** argv) {
             CHECK(editor.apply(PlaceClip{talker, {}, Levels{Rational(1, 100), 0, 0}}) && timeline->findSilences(-35, .5, .1).contains(QStringLiteral("problem")));
             window->resize(small);
             QTest::qWait(100);
+        }
+
+        // Loudness: a recording in two parts, the second one 10 dB louder and cut in two.
+        // Its left side is alone, so the balance counts.
+        {
+            AudioFixture tone;
+            tone.samples.resize(2 * 10 * 48000);
+            for (std::size_t i = 0; i < 10 * 48000; ++i)
+                for (std::size_t c = 0; c < 2; ++c)
+                    tone.samples[2 * i + c] = static_cast<float>((i < 5 * 48000 ? .01 : .0316228) * std::sin(2 * std::numbers::pi * 1000 * static_cast<double>(i) / 48000));
+            write(file("tone.wav"), tone);
+            Session loud = *Session::create({25}, 48000);
+            const AssetId take = *loud.addAsset({Rational{0}, Rational{10}, file("tone.wav").generic_string(), 0});
+            const AssetId other = *loud.addAsset({Rational{0}, Rational{12}, file("steps.wav").generic_string(), 0});
+            const TrackId line = loud.addTrack(TrackKind::Audio);
+            const Rational one{1};
+            CHECK(loud.apply(loud.revision(), std::vector<InsertClip>{{line, {{}, {}, take, {0, 125}, Rational{0}, one, false}},
+                                                                      {line, {{}, {}, take, {125, 200}, Rational{5}, one, false}},
+                                                                      {line, {{}, {}, take, {200, 250}, Rational{8}, one, false, {}, Levels{Rational(1, 2)}}},
+                                                                      {line, {{}, {}, other, {300, 350}, Rational{0}, one, false}}}));
+            CHECK(place.mkdir(QStringLiteral("loud")) && ProjectStore::create(files, file("loud"), loud));
+            const auto field = [&](const char* name) { return named(window->contentItem(), QLatin1String(name)); };
+            const auto lufs = [&] { return timeline->levels()[QStringLiteral("loudness")].toDouble(); };
+            CHECK(editor.openProject(url("loud")));
+            timeline->goTo(349);
+            QTest::mouseClick(window, Qt::LeftButton, {}, at(20, 0));
+            CHECK(field("loudness")->isVisible());
+            // The field follows when the file is read. The quiet half counts too, because
+            // it is not 10 below the mean: -40 and -30 together are -32.6.
+            wait([&] { return field("setLoudness")->isEnabled(); });
+            CHECK(std::abs(lufs() + 32.6) < .1);
+            CHECK(QMetaObject::invokeMethod(field("setLoudness"), "click") && std::abs(lufs() + 14) < .05 && editor.canUndo());
+            const Rational raised = clips(editor, 0)[0].levels.volume;
+            CHECK(raised > Rational{8} && clips(editor, 0)[1].levels.volume == raised && clips(editor, 0)[2].levels.volume == raised);
+            CHECK(clips(editor, 0)[3].levels.volume == one && editor.undo() && !editor.canUndo() && clips(editor, 0)[2].levels.volume == Rational(1, 2));
+            // What is exported has that loudness.
+            timeline->setLoudness(-23);
+            save("window-loudness.png");
+            CHECK(exporter->start(url("loud.mkv"), 0, 1, 0, 250));
+            wait([&] { return !exporter->running(); });
+            CHECK(exporter->succeeded() && editor.apply(SetVolume{{clips(editor, 0)[0].id}, Rational{0}}) && !timeline->levels().contains(QStringLiteral("loudness")));
+            // Too quiet for the target: the limit, and it says so.
+            timeline->setLoudness(0);
+            CHECK(clips(editor, 0)[0].levels.volume == Rational{10} && editor.message().contains(QStringLiteral("limit")));
+            CHECK(place.mkdir(QStringLiteral("loud-heard")) && editor.createProject(url("loud-heard")) && editor.importMedia({url("loud.mkv")}));
+            wait([&] { return !editor.importing(); });
+            QTest::mouseClick(window, Qt::LeftButton, {}, at(20, editor.sequence()->tracks.size() - 1));
+            wait([&] { return timeline->levels().contains(QStringLiteral("loudness")); });
+            CHECK(std::abs(lufs() + 23) < .1);
+            // One side alone is 3 dB less.
+            CHECK(editor.apply(PlaceClip{timeline->selected(), {}, Levels{one, 0, 0, 0, Rational{-1}}}) && std::abs(lufs() + 26) < .1);
         }
 
         Session spoken = *Session::create({25}, 48000);

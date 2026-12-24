@@ -8,6 +8,8 @@
 #include <stdexcept>
 #include <utility>
 
+#include "engine/audio/loudness.hpp"
+
 namespace librestory {
 namespace {
 
@@ -36,23 +38,6 @@ std::int64_t boundary(std::int64_t frame, const Sequence& sequence) {
     const auto sample = sampleBoundary(frame, sequence.rate, sequence.sampleRate);
     if (!sample) throw std::overflow_error("sample");
     return *sample;
-}
-
-// Weight of each channel in the left output. The right one mirrors it.
-// ponytail: the reader gives a channel count, not a layout. Six and eight
-// channels are taken in the usual order, others keep their first two.
-std::pair<double, double> weights(int channel, int channels) {
-    if (channels == 1) return {1, 1};
-    if (channels != 6 && channels != 8) return {channel == 0, channel == 1};
-    constexpr double side = std::numbers::sqrt2 / 2;
-    const double scale = 1 / (1 + side * (channels == 6 ? 2 : 3)); // cannot clip
-    switch (channel) {
-    case 0: return {scale, 0};
-    case 1: return {0, scale};
-    case 2: return {side * scale, side * scale};
-    case 3: return {0, 0}; // low frequency effects
-    default: return channel % 2 ? std::pair{0., side * scale} : std::pair{side * scale, 0.};
-    }
 }
 
 } // namespace
@@ -155,7 +140,7 @@ const float* Mixer::window(Source& source, std::int64_t first, std::int64_t last
             break;
         }
         for (int c = 0; c < block->channels; ++c) {
-            const auto [left, right] = weights(c, block->channels);
+            const auto [left, right] = stereoWeights(c, block->channels);
             if (left == 0 && right == 0) continue;
             for (std::int64_t i = 0; i < count; ++i) {
                 const float value = block->samples[static_cast<std::size_t>(i * block->channels + c)];

@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "engine/audio/loudness.hpp"
+
 namespace librestory {
 namespace {
 
@@ -29,7 +31,12 @@ Timeline::Timeline(QQuickItem* parent) : QQuickItem(parent) {
     setAcceptedMouseButtons(Qt::LeftButton);
     setClip(true);
     setActiveFocusOnTab(true);
-    connect(&waveforms_, &Waveforms::grown, this, [this] { update(); });
+    connect(&waveforms_, &Waveforms::grown, this, [this] {
+        update();
+        const auto current = chosen();
+        const auto shape = current ? shapes_.find(current->clip.asset) : shapes_.end();
+        if (shape != shapes_.end() && shape->second && shape->second->whole()) Q_EMIT selectionChanged(); // its loudness is known now
+    });
 }
 
 void Timeline::setEditor(Editor* editor) {
@@ -407,6 +414,8 @@ QVariantMap Timeline::levels() const {
         values.insert(QStringLiteral("volume"), 100. * static_cast<double>(levels.volume.num()) / static_cast<double>(levels.volume.den()));
         values.insert(QStringLiteral("balance"), 100. * static_cast<double>(levels.balance.num()) / static_cast<double>(levels.balance.den()));
     }
+    if (const auto measured = takesLoudness(); measured && levels.volume > Rational{0})
+        values.insert(QStringLiteral("loudness"), *measured + 20 * std::log10(static_cast<double>(levels.volume.num()) / static_cast<double>(levels.volume.den())));
     const Rational& speed = current->clip.speed;
     values.insert(QStringLiteral("speed"), 100. * static_cast<double>(speed.num()) / static_cast<double>(speed.den()));
     values.insert(QStringLiteral("reversed"), current->clip.reversed);
@@ -426,6 +435,59 @@ std::int64_t Timeline::shownCrossfade(std::size_t track, const Clip& clip) const
     } catch (const std::overflow_error&) {
         return 0;
     }
+}
+
+std::vector<ClipId> Timeline::takes() const {
+    std::vector<ClipId> ids;
+    const auto current = chosen();
+    if (!current || editor_->sequence()->tracks[current->track]->kind != TrackKind::Audio) return ids;
+    for (const Clip& clip : editor_->sequence()->tracks[current->track]->clips)
+        if (clip.asset == current->clip.asset) ids.push_back(clip.id);
+    return ids;
+}
+
+std::optional<double> Timeline::takesLoudness() const {
+    const auto ids = takes();
+    if (ids.empty()) return std::nullopt;
+    const auto current = chosen();
+    const auto found = shapes_.find(current->clip.asset);
+    if (found == shapes_.end() || !found->second || !found->second->whole()) return std::nullopt;
+    const Waveforms::Shape& shape = *found->second;
+    const auto real = [](const Rational& value) { return static_cast<double>(value.num()) / static_cast<double>(value.den()); };
+    const auto sequence = editor_->sequence();
+    std::vector<double> tenths;
+    for (const Clip& clip : sequence->tracks[current->track]->clips) {
+        if (clip.asset != current->clip.asset) continue;
+        // The tenths whose middle is inside the clip.
+        const double start = real(clip.sourceIn), end = start + static_cast<double>(clip.frames.end - clip.frames.start) * real(clip.speed) / real(sequence->rate);
+        const auto place = [&](double seconds) {
+            return static_cast<std::size_t>(std::clamp(std::ceil(seconds * 10 - .5) - static_cast<double>(shape.firstTenth), 0., static_cast<double>(shape.tenths.size())));
+        };
+        const double balance = real(clip.levels.balance), left = std::min(1., 1 - balance), right = std::min(1., 1 + balance);
+        for (std::size_t i = place(start), last = place(end); i < last; ++i) tenths.push_back(left * left * shape.tenths[i].first + right * right * shape.tenths[i].second);
+    }
+    return integratedLoudness(tenths);
+}
+
+void Timeline::setLoudness(double target) {
+    const auto ids = takes();
+    if (ids.empty() || !(target >= -70 && target <= 0)) return;
+    const auto shape = shapes_.find(chosen()->clip.asset);
+    const auto measured = takesLoudness();
+    if (!measured) {
+        const bool reading = shape == shapes_.end() || !shape->second || !shape->second->whole();
+        editor_->tell(reading ? tr("The sound is still being read") : tr("This sound is silent"));
+        return;
+    }
+    const double wanted = std::pow(10, (target - *measured) / 20);
+    const Rational volume(std::llround(std::min(10., wanted) * 1000), 1000);
+    const auto sequence = editor_->sequence();
+    const auto& clips = sequence->tracks[chosen()->track]->clips;
+    if (std::ranges::all_of(clips, [&](const Clip& clip) { return clip.asset != chosen()->clip.asset || clip.levels.volume == volume; }))
+        editor_->tell(tr("This sound already has that loudness"));
+    else if (editor_->apply(SetVolume{ids, volume}))
+        editor_->tell(wanted > 10 ? tr("The volume is at its limit of 1000 %. This recording is too quiet for more")
+                                  : tr("Volume of %n part(s) set to %1 %", nullptr, static_cast<int>(ids.size())).arg(100. * static_cast<double>(volume.num()) / static_cast<double>(volume.den()), 0, 'f', 1));
 }
 
 void Timeline::setLevel(const QString& name, double value) {

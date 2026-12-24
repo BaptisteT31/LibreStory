@@ -28,7 +28,8 @@ class Timeline : public QQuickItem {
     // Placement of the selected picture in percent. Empty for sound or no selection.
     Q_PROPERTY(QVariantMap placement READ placement NOTIFY selectionChanged)
     // Fades of the selected clip in seconds, its speed in percent, whether it is
-    // reversed, and the volume of a sound in percent.
+    // reversed, and the volume of a sound in percent. Its loudness in LUFS, with this
+    // volume, once the file was read.
     Q_PROPERTY(QVariantMap levels READ levels NOTIFY selectionChanged)
     // Clip, content, size in percent of the canvas height, color and box of the
     // selected text. Empty for other clips.
@@ -92,6 +93,9 @@ public:
     Q_INVOKABLE void placeAt(double x, double y, double scale);
     // One value of levels(). A fade is cut to the room that the other one leaves.
     Q_INVOKABLE void setLevel(const QString& field, double value);
+    // Gives the selected sound the volume that brings its loudness to a target in LUFS.
+    // All parts of the same recording on the track count together and get one volume.
+    Q_INVOKABLE void setLoudness(double target);
     // Shows the parts of the selected sound, or of the one linked to the selected
     // picture, that stay below a level in dB for some seconds. The margin before and
     // after them stays. Returns `count` and `seconds`, or `problem`.
@@ -155,6 +159,10 @@ private:
     static std::vector<std::size_t> lines(const Sequence&);
     std::int64_t frameAt(qreal x) const;
     std::optional<Hit> chosen() const;
+    // The parts of the recording that the selected sound belongs to, on its track.
+    std::vector<ClipId> takes() const;
+    // How loud they are together at a volume of 100 %.
+    std::optional<double> takesLoudness() const;
     // The selected clip as it looks at the playhead, or at its nearest frame.
     std::optional<Clip> look() const;
     bool onSelected() const; // the playhead

@@ -10,6 +10,7 @@
 #include <mutex>
 #include <stop_token>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace librestory {
@@ -32,6 +33,10 @@ public:
         // Neither changes once a value is ready.
         std::int64_t first = 0;           // position of the first value, in values from second 0
         std::vector<std::uint8_t> values; // square root of the peak, 255 is full scale
+        // Only once the file was read to the end: mean squares for integratedLoudness(),
+        // left and right, for each tenth of a second from this one on.
+        std::int64_t firstTenth = 0;
+        std::vector<std::pair<float, float>> tenths;
         std::atomic<std::size_t> ready = 0;
         bool whole() const; // read to the end
         // Highest value between two moments in seconds, from 0 to 1.
