@@ -208,6 +208,7 @@ Timeline::Edge Timeline::edgeAt(const Clip& clip, QPointF point) const {
         for (const Edge fade : {in ? Edge::FadeIn : Edge::FadeOut, in ? Edge::FadeOut : Edge::FadeIn})
             if (const QRectF box = handle(clip, fade); !box.isEmpty() && box.adjusted(-2, -4, 2, 3).contains(x, std::fmod(point.y() + scroll_, row))) return fade;
     }
+    if (pointAt(clip, point)) return Edge::Point;
     const qreal left = (static_cast<qreal>(clip.frames.start) - origin_) * zoom_, right = (static_cast<qreal>(clip.frames.end) - origin_) * zoom_;
     const qreal reach = std::min(grip, (right - left) / 4);
     return x - left < reach ? Edge::Head : right - x < reach ? Edge::Tail : Edge::None;
@@ -219,6 +220,61 @@ QRectF Timeline::handle(const Clip& clip, Edge fade) const {
     const qreal x = fade == Edge::FadeIn ? std::min(left + static_cast<qreal>(clip.levels.fadeIn) * zoom_, right - knob)
                                          : std::max(right - static_cast<qreal>(clip.levels.fadeOut) * zoom_ - knob, left);
     return {x, 5, knob, knob};
+}
+
+std::vector<Rational> Timeline::moments(const Clip& clip) {
+    std::vector<Rational> all;
+    for (const Pose& pose : clip.path) all.push_back(pose.at);
+    for (const VolumePoint& point : clip.levels.line) all.push_back(point.at);
+    return all;
+}
+
+std::optional<std::size_t> Timeline::pointAt(const Clip& clip, QPointF point) const {
+    const qreal y = std::fmod(point.y() + scroll_, row);
+    if (clip.id != selected_ || y < row - 17 || y > row - 4) return std::nullopt;
+    std::optional<std::size_t> nearest;
+    qreal reach = 6;
+    const auto all = moments(clip);
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const std::int64_t frame = frameOf(*editor_->sequence(), clip, all[i]);
+        if (frame < clip.frames.start || frame >= clip.frames.end) continue; // cut off
+        const qreal far = std::abs((static_cast<qreal>(frame) + .5 - origin_) * zoom_ - point.x());
+        if (far < reach) {
+            reach = far;
+            nearest = i;
+        }
+    }
+    return nearest;
+}
+
+std::int64_t Timeline::movable(const Clip& clip, std::int64_t delta) const {
+    const auto all = moments(clip);
+    if (point_ >= all.size()) return 0;
+    const auto frame = [&](std::size_t i) { return frameOf(*editor_->sequence(), clip, all[i]); };
+    std::int64_t low = clip.frames.start, high = clip.frames.end - 1;
+    // Later in a clip that plays backwards is earlier in its file.
+    const bool before = point_ > 0, after = point_ + 1 < all.size();
+    if (clip.reversed ? after : before) low = std::max(low, frame(clip.reversed ? point_ + 1 : point_ - 1) + 1);
+    if (clip.reversed ? before : after) high = std::min(high, frame(clip.reversed ? point_ - 1 : point_ + 1) - 1);
+    const std::int64_t now = frame(point_);
+    return low > high ? 0 : std::clamp(now + delta, low, high) - now;
+}
+
+void Timeline::movePoint(std::int64_t delta) {
+    const auto current = chosen();
+    if (!current || point_ >= moments(current->clip).size()) return;
+    const Clip& clip = current->clip;
+    const Rational by = Rational{clip.reversed ? -delta : delta} * clip.speed / editor_->sequence()->rate;
+    if (clip.path.empty()) {
+        auto line = clip.levels.line;
+        line[point_].at = line[point_].at + by;
+        vary(std::move(line));
+        return;
+    }
+    std::vector<Pose> path = clip.path;
+    path[point_].at = path[point_].at + by;
+    if (clip.cover) editor_->apply(CoverClip{selected_, clip.placement, clip.cover, path});
+    else editor_->apply(PlaceClip{selected_, clip.placement, {}, path});
 }
 
 std::int64_t Timeline::fadable(const Clip& clip, std::int64_t delta) const {
@@ -484,10 +540,7 @@ void Timeline::goToPoint(int direction) {
     const auto current = chosen();
     if (!current) return;
     std::optional<std::int64_t> nearest;
-    std::vector<Rational> moments;
-    for (const Pose& pose : current->clip.path) moments.push_back(pose.at);
-    for (const VolumePoint& point : current->clip.levels.line) moments.push_back(point.at);
-    for (const Rational& moment : moments) {
+    for (const Rational& moment : moments(current->clip)) {
         const std::int64_t frame = frameOf(*editor_->sequence(), current->clip, moment);
         if (frame < current->clip.frames.start || frame >= current->clip.frames.end) continue; // cut off
         if (direction < 0 ? frame < playhead_ && (!nearest || frame > *nearest) : frame > playhead_ && (!nearest || frame < *nearest)) nearest = frame;
@@ -1070,6 +1123,7 @@ void Timeline::mousePressEvent(QMouseEvent* event) {
     }
     single_ = target && !others_.empty();
     edge_ = target ? edgeAt(target->clip, event->position()) : Edge::None; // handles need the selection from before
+    if (edge_ == Edge::Point) point_ = *pointAt(target->clip, event->position());
     drag_ = 0;
     dragTrack_.reset();
     grabbed_.reset();
@@ -1306,6 +1360,9 @@ void Timeline::mouseMoveEvent(QMouseEvent* event) {
     if (edge_ == Edge::FadeIn || edge_ == Edge::FadeOut) {
         const auto target = chosen();
         drag_ = target ? fadable(target->clip, drag_) : 0;
+    } else if (edge_ == Edge::Point) {
+        const auto target = chosen();
+        drag_ = target ? movable(target->clip, drag_) : 0;
     } else if (slip_) {
         drag_ = -slippable(-drag_);
     } else if (!(event->modifiers() & Qt::ShiftModifier)) {
@@ -1333,8 +1390,11 @@ void Timeline::mouseReleaseEvent(QMouseEvent*) {
             choose(target->clip, false);
             Q_EMIT selectionChanged();
         }
+    if (!moved && edge == Edge::Point)
+        if (const auto target = chosen(); target && point_ < moments(target->clip).size()) goTo(frameOf(*editor_->sequence(), target->clip, moments(target->clip)[point_]));
     if (!moved || !editor_) return update();
-    if (cut) editor_->apply(RollTail{cut->left, delta});
+    if (edge == Edge::Point) movePoint(delta);
+    else if (cut) editor_->apply(RollTail{cut->left, delta});
     else if (slip) slipSelected(-delta);
     else if (edge == Edge::Head) editor_->apply(TrimHead{selected_, delta});
     else if (edge == Edge::Tail) editor_->apply(TrimTail{selected_, delta});
@@ -1452,9 +1512,10 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
             }
             // The points of a movement or of a volume. More of them than pixels add nothing.
             qreal point = left - row;
-            if (!drag_ || edge_ == Edge::None)
-                for (std::size_t i = 0; i < clip->path.size() + clip->levels.line.size(); ++i) {
-                    const std::int64_t at = frameOf(*sequence, *clip, i < clip->path.size() ? clip->path[i].at : clip->levels.line[i - clip->path.size()].at);
+            const auto points = moments(*clip);
+            if (!drag_ || edge_ == Edge::None || edge_ == Edge::Point)
+                for (std::size_t i = 0; i < points.size(); ++i) {
+                    const std::int64_t at = frameOf(*sequence, *clip, points[i]) + (edge_ == Edge::Point && chosen && i == point_ ? drag_ : 0);
                     if (at < clip->frames.start || at >= clip->frames.end) continue;
                     const qreal middle = (static_cast<qreal>(at) + .5 + shift - origin_) * zoom_;
                     if (middle < left || middle > right || std::abs(middle - point) < 2) continue;

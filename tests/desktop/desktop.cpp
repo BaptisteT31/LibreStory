@@ -942,6 +942,20 @@ int main(int argc, char** argv) {
             CHECK(cover().path.size() == 3 && cover().cover.blur == Rational(7, 100) && cover().cover.height == Rational(1, 5) && editor.undo());
             press("removePoint");
             CHECK(cover().path.size() == 2 && goTo(24) == shown[14]);
+            { // The same moment at another place when its point is dragged, also backwards.
+                const auto points = [&] { std::vector<std::int64_t> all; for (const Pose& pose : cover().path) all.push_back(frameOf(*editor.sequence(), cover(), pose.at)); return all; };
+                const Clip still = cover();
+                const auto drag = [&](std::int64_t grab, std::int64_t end) {
+                    const QPoint low(0, 13), a = at(grab, 1) + low, b = at(end, 1) + low;
+                    QTest::mousePress(window, Qt::LeftButton, {}, a);
+                    for (int i = 1; i <= 10; ++i) QTest::mouseMove(window, a + (b - a) * i / 10);
+                    QTest::mouseRelease(window, Qt::LeftButton, {}, b);
+                };
+                CHECK(points() == (std::vector<std::int64_t>{10, 40}));
+                drag(40, 30);
+                CHECK(points() == (std::vector<std::int64_t>{10, 30}) && cover().path[1].placement == still.path[1].placement && cover().frames == still.frames && editor.undo());
+                CHECK(cover() == still);
+            }
             // Away from the clip, nothing changes.
             goTo(5);
             const auto unmoved = digest(*editor.sequence());
@@ -1956,6 +1970,32 @@ int main(int argc, char** argv) {
                 const QImage lined = save("window-volume.png");
                 std::printf("Volume: heights %d, %d, %d of %d\n", height(lined, early + 3), height(lined, half + 3), height(lined, late - 3), tallest);
                 CHECK(height(lined, early + 3) < height(lined, half + 3) && height(lined, half + 3) < height(lined, late - 3) && height(lined, late - 3) <= tallest);
+                // Points move with the mouse, up to the next one. A click on one goes to it.
+                const auto frameOfPoint = [&](std::size_t i) { return frameOf(*editor.sequence(), clips(editor, 0)[0], clips(editor, 0)[0].levels.line[i].at); };
+                const auto dragPoint = [&](std::int64_t grab, std::int64_t end) {
+                    const QPoint low(0, 13), a = at(grab, 0) + low, b = at(end, 0) + low;
+                    QTest::mousePress(window, Qt::LeftButton, {}, a);
+                    for (int i = 1; i <= 10; ++i) QTest::mouseMove(window, a + (b - a) * i / 10);
+                    QTest::mouseRelease(window, Qt::LeftButton, {}, b);
+                };
+                QTest::mouseClick(window, Qt::LeftButton, {}, at(early, 0) + QPoint(4, 13));
+                CHECK(timeline->playhead() == early && points() == 2);
+                timeline->goTo(half);
+                dragPoint(early, early + 40);
+                CHECK(std::abs(frameOfPoint(0) - early - 40) <= 1 && frameOfPoint(1) == late && timeline->playhead() == half && clips(editor, 0)[0].frames == all);
+                CHECK(clips(editor, 0)[0].levels.line[0].volume == Rational{0} && editor.undo() && frameOfPoint(0) == early);
+                dragPoint(early, all.end + 40);
+                CHECK(frameOfPoint(0) == late - 1 && editor.undo());
+                dragPoint(late, all.end + 40);
+                CHECK(frameOfPoint(1) == all.end - 1 && editor.undo());
+                // Backwards, the points are heard in the other order.
+                CHECK(editor.apply(SpeedClip{clips(editor, 0)[0].id, Rational{1}, true}));
+                const std::int64_t heard0 = frameOfPoint(0), heard1 = frameOfPoint(1);
+                CHECK(heard1 < heard0);
+                dragPoint(heard0, heard0 - 40);
+                CHECK(std::abs(frameOfPoint(0) - heard0 + 40) <= 1 && frameOfPoint(1) == heard1 && editor.undo());
+                dragPoint(heard0, heard1 - 5);
+                CHECK(frameOfPoint(0) == heard1 + 1 && editor.undo() && editor.undo());
                 press("pointBefore");
                 CHECK(timeline->playhead() == early);
                 press("removePoint");
