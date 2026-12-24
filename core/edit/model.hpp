@@ -56,6 +56,9 @@ struct Levels {
     Rational balance{0};
     // Sounds only. Removes what lies below this frequency in the file, in hertz. 0 is off.
     std::int64_t lowCut = 0;
+    // Sounds only. How far quiet and loud parts are brought to the usual loudness of the
+    // recording, from 0 to 1, and that loudness in LUFS. It is 0 without this effect.
+    Rational even{0}, usual{0};
     friend bool operator==(const Levels&, const Levels&) = default;
 };
 

@@ -854,6 +854,7 @@ ApplicationWindow {
                     { field: "volume", label: qsTr("Volume (%)"), from: 0, to: 1000 },
                     { field: "balance", label: qsTr("Balance (%)"), from: -100, to: 100, hint: qsTr("-100 is the left side only, 100 the right side only") },
                     { field: "lowCut", label: qsTr("Low cut (Hz)"), from: 0, to: 500, step: 100, hint: qsTr("Removes rumble below this frequency from every part of this recording on the track. 80 suits most voices, 0 is off") },
+                    { field: "even", label: qsTr("Even level (%)"), from: 0, to: 100, step: 100, hint: qsTr("Raises quiet words and lowers loud ones, in every part of this recording on the track. Start with 50, 0 is off") },
                     { field: "speed", label: qsTr("Speed (%)"), from: 10, to: 1000 },
                     { field: "fadeIn", label: qsTr("Fade in (s)"), from: 0, to: 3600, step: 1 },
                     { field: "fadeOut", label: qsTr("Fade out (s)"), from: 0, to: 3600, step: 1 },
@@ -877,7 +878,7 @@ ApplicationWindow {
                     Layout.leftMargin: 8
                     // Only what the selected clip has.
                     visible: (placing.file || modelData.field !== "speed") && placing.values[modelData.field] !== undefined && !(modelData.field === "blur" && placing.values.blur === 0)
-                             || (placing.values.fadeIn === undefined && !["volume", "balance", "lowCut", "blur", "width", "height"].includes(modelData.field))
+                             || (placing.values.fadeIn === undefined && !["volume", "balance", "lowCut", "even", "blur", "width", "height"].includes(modelData.field))
                     Label { text: line.modelData.label; Layout.preferredWidth: 92; opacity: placing.enabled ? 1 : 0.4 }
                     SpinBox {
                         id: box

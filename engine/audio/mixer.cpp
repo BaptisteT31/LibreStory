@@ -15,6 +15,8 @@ namespace {
 
 constexpr ReadLimits limits{.open = std::chrono::minutes{30}};
 
+constexpr std::int64_t unknown = std::int64_t{-1} << 60; // place of samples that could not all be read
+
 // Windowed sinc: 24 zero crossings on each side, Kaiser window for about 90 dB.
 constexpr int lobes = 24;
 constexpr int steps = 1024; // table entries per zero crossing
@@ -153,7 +155,7 @@ const float* Mixer::window(Source& source, std::int64_t first, std::int64_t last
     }
     source.first = first;
     source.samples = std::move(samples);
-    if (!complete) source.first = std::int64_t{-1} << 60; // silent this time, but not remembered as silence
+    if (!complete) source.first = unknown; // silent this time, but not remembered as silence
     return source.samples.data();
 }
 
@@ -182,14 +184,30 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
     const std::int64_t low = checkedSub(std::min(floor(start), far), reach);
     const std::int64_t high = checkedAdd(std::max(floor(start), far), reach + 2);
     if (high - low > rate.num() * 60) throw std::overflow_error("speed");
-    const float* input;
-    std::vector<float> cut;
-    if (const std::int64_t below = clip.levels.lowCut) {
-        const LowCut& filter = cuts_.try_emplace({source->reader->rate(), below}, source->reader->rate(), static_cast<int>(below)).first->second;
-        cut = filter.apply(window(*source, low - filter.reach(), high + filter.reach(), stop), low, high - low);
-        input = cut.data();
-    } else {
-        input = window(*source, low, high, stop);
+    // The effects see the file, not the clip, so a cut inside a shot stays inaudible.
+    const Levels& levels = clip.levels;
+    const LowCut* filter = nullptr;
+    if (levels.lowCut) filter = &cuts_.try_emplace({source->reader->rate(), levels.lowCut}, source->reader->rate(), static_cast<int>(levels.lowCut)).first->second;
+    const Leveler leveler(source->reader->rate());
+    const std::int64_t more = levels.even == Rational{0} ? 0 : leveler.reach(), all = more + (filter ? filter->reach() : 0);
+    // Everything at once, so that the reader only goes forward.
+    const float* input = window(*source, low - all, high + all, stop) + all * 2;
+    std::vector<float> changed;
+    if (all) {
+        const auto heard = [&](std::int64_t from, std::int64_t to) {
+            const float* const begin = input + (from - low) * 2;
+            return filter ? filter->apply(begin - filter->reach() * 2, from, to - from) : std::vector<float>(begin, begin + (to - from) * 2);
+        };
+        changed = heard(low, high);
+        if (more) {
+            const auto real = [](const Rational& value) { return static_cast<double>(value.num()) / static_cast<double>(value.den()); };
+            if (source->powersCut != levels.lowCut || source->powers.size() > 256) source->powers.clear();
+            source->powersCut = levels.lowCut;
+            const auto gains = leveler.gains(low, high - low, real(levels.even), real(levels.usual), source->powers, heard);
+            for (std::size_t i = 0; i < changed.size(); ++i) changed[i] = static_cast<float>(static_cast<double>(changed[i]) * gains[i / 2]);
+            if (source->first == unknown) source->powers.clear(); // the read was not complete
+        }
+        input = changed.data();
     }
 
     const auto& table = kernel();

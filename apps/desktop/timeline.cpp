@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "engine/audio/leveler.hpp"
 #include "engine/audio/loudness.hpp"
 
 namespace librestory {
@@ -489,6 +490,7 @@ QVariantMap Timeline::levels() const {
         values.insert(QStringLiteral("volume"), 100. * static_cast<double>(levels.volume.num()) / static_cast<double>(levels.volume.den()));
         values.insert(QStringLiteral("balance"), 100. * static_cast<double>(levels.balance.num()) / static_cast<double>(levels.balance.den()));
         values.insert(QStringLiteral("lowCut"), static_cast<double>(levels.lowCut));
+        values.insert(QStringLiteral("even"), 100. * static_cast<double>(levels.even.num()) / static_cast<double>(levels.even.den()));
     }
     if (const auto measured = takesLoudness(); measured && levels.volume > Rational{0})
         values.insert(QStringLiteral("loudness"), *measured + 20 * std::log10(static_cast<double>(levels.volume.num()) / static_cast<double>(levels.volume.den())));
@@ -522,7 +524,7 @@ std::vector<ClipId> Timeline::takes() const {
     return ids;
 }
 
-std::optional<double> Timeline::takesLoudness() const {
+std::optional<double> Timeline::takesLoudness(bool leveled) const {
     const auto ids = takes();
     if (ids.empty()) return std::nullopt;
     const auto current = chosen();
@@ -532,6 +534,7 @@ std::optional<double> Timeline::takesLoudness() const {
     const auto real = [](const Rational& value) { return static_cast<double>(value.num()) / static_cast<double>(value.den()); };
     const auto sequence = editor_->sequence();
     std::vector<double> tenths;
+    std::map<std::pair<double, double>, std::vector<double>> factors; // of the parts with one setting
     for (const Clip& clip : sequence->tracks[current->track]->clips) {
         if (clip.asset != current->clip.asset) continue;
         // The tenths whose middle is inside the clip.
@@ -540,7 +543,19 @@ std::optional<double> Timeline::takesLoudness() const {
             return static_cast<std::size_t>(std::clamp(std::ceil(seconds * 10 - .5) - static_cast<double>(shape.firstTenth), 0., static_cast<double>(shape.tenths.size())));
         };
         const double balance = real(clip.levels.balance), left = std::min(1., 1 - balance), right = std::min(1., 1 + balance);
-        for (std::size_t i = place(start), last = place(end); i < last; ++i) tenths.push_back(left * left * shape.tenths[i].first + right * right * shape.tenths[i].second);
+        const std::vector<double>* factor = nullptr;
+        if (leveled && clip.levels.even != Rational{0}) {
+            const auto [known, added] = factors.try_emplace({real(clip.levels.even), real(clip.levels.usual)});
+            if (added) {
+                std::vector<double> both;
+                for (const auto& [l, r] : shape.tenths) both.push_back(static_cast<double>(l) + static_cast<double>(r));
+                known->second = leveledTenths(both, real(clip.levels.even), real(clip.levels.usual));
+                for (std::size_t i = 0; i < both.size(); ++i) known->second[i] = both[i] > 0 ? known->second[i] / both[i] : 1;
+            }
+            factor = &known->second;
+        }
+        for (std::size_t i = place(start), last = place(end); i < last; ++i)
+            tenths.push_back((left * left * shape.tenths[i].first + right * right * shape.tenths[i].second) * (factor ? (*factor)[i] : 1));
     }
     return integratedLoudness(tenths);
 }
@@ -581,6 +596,26 @@ void Timeline::setLevel(const QString& name, double value) {
         const auto ids = takes();
         const auto& all = editor_->sequence()->tracks[current->track]->clips;
         if (ids.empty() || std::ranges::all_of(all, [&](const Clip& c) { return c.asset != clip.asset || c.levels.lowCut == hz; }) || !editor_->apply(SetLowCut{ids, hz})) Q_EMIT selectionChanged();
+        return;
+    }
+    if (name == QStringLiteral("even")) {
+        const Rational even(std::clamp<std::int64_t>(std::llround(value * 10), 0, 1000), 1000);
+        // Measured once, so that later cuts do not change the sound of the rest.
+        Rational usual = clip.levels.usual;
+        if (even == Rational{0}) usual = Rational{0};
+        else if (clip.levels.even == Rational{0}) {
+            const auto measured = takesLoudness(false);
+            if (!measured) {
+                const auto shape = shapes_.find(clip.asset);
+                editor_->tell(shape == shapes_.end() || !shape->second || !shape->second->whole() ? tr("The sound is still being read") : tr("This sound is silent"));
+                Q_EMIT selectionChanged();
+                return;
+            }
+            usual = Rational(std::clamp<std::int64_t>(std::llround(*measured * 10), -700, 0), 10);
+        }
+        const auto ids = takes();
+        const auto& all = editor_->sequence()->tracks[current->track]->clips;
+        if (ids.empty() || std::ranges::all_of(all, [&](const Clip& c) { return c.asset != clip.asset || (c.levels.even == even && c.levels.usual == usual); }) || !editor_->apply(SetEven{ids, even, usual})) Q_EMIT selectionChanged();
         return;
     }
     Levels levels = clip.levels;
