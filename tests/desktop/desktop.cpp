@@ -2079,6 +2079,53 @@ int main(int argc, char** argv) {
         wait([&] { return !menu->property("visible").toBool(); });
     }
 
+    // A time that is typed. The rate is not a whole number.
+    {
+        Session paced = *Session::create({Rational(30000, 1001)}, 48000);
+        const AssetId any = *paced.addAsset({Rational{0}, Rational{8000}});
+        CHECK(paced.apply(paced.revision(), std::vector<InsertClip>{{paced.addTrack(TrackKind::Video), {{}, {}, any, {0, 200000}, Rational{0}, Rational{1}, false}}}));
+        CHECK(place.mkdir(QStringLiteral("paced")) && ProjectStore::create(files, file("paced"), paced));
+        CHECK(editor.openProject(url("paced")));
+        timeline->forceActiveFocus();
+        auto* shown = window->findChild<QQuickItem*>(QStringLiteral("time"));
+        auto* wanted = window->findChild<QQuickItem*>(QStringLiteral("wantedTime"));
+        for (const auto& [typed, frame] : std::initializer_list<std::pair<const char*, std::int64_t>>{
+                 {"10", 300}, {"1:15.5", 2263}, {" 1:15,5 ", 2263}, {"1:00:00", 107892}, {"0:00:01.001", 30}, {"120f", 120}, {"+2", 180},
+                 {"-1.001", 150}, {"-10F", 140}, {"-99", 0}, {"5000:00", 200000}, {"0", 0}}) {
+            CHECK(timeline->goToTime(QString::fromLatin1(typed)));
+            CHECK(timeline->playhead() == frame);
+        }
+        for (const char* typed : {"", "1:2:3:4", "abc", "1.2.3", "--1", "1:", "12x", "1.5f", "1234567890"}) {
+            CHECK(timeline->goToTime(QStringLiteral("7f")) && !timeline->goToTime(QString::fromLatin1(typed)));
+            CHECK(timeline->playhead() == 7);
+        }
+        // What is shown leads back to the same frame, also from frame 8,991 at 299.9997 s.
+        for (std::int64_t frame = 8991 % 997; frame < 200000; frame += 997) {
+            timeline->goTo(frame);
+            const QString typed = shown->property("text").toString();
+            CHECK(!typed.contains(QStringLiteral(":60")) && timeline->goToTime(typed) && timeline->playhead() == frame);
+        }
+        timeline->goTo(8991);
+        CHECK(shown->property("text").toString() == QStringLiteral("5:00.000"));
+        // By key and by click.
+        const auto write = [&](const QString& letters) {
+            for (const QChar letter : letters) QTest::keyClick(window, letter.toLatin1());
+        };
+        QTest::keyClick(window, Qt::Key_G);
+        CHECK(wanted->isVisible() && wanted->hasActiveFocus());
+        write(QStringLiteral("nothing"));
+        QTest::keyClick(window, Qt::Key_Return);
+        CHECK(wanted->isVisible() && timeline->playhead() != 60);
+        write(QStringLiteral("60f"));
+        QTest::keyClick(window, Qt::Key_Return);
+        CHECK(!wanted->isVisible() && timeline->playhead() == 60 && timeline->hasActiveFocus());
+        QTest::mouseClick(window, Qt::LeftButton, {}, shown->mapToScene({30, 14}).toPoint());
+        CHECK(wanted->isVisible());
+        write(QStringLiteral("90f"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        CHECK(!wanted->isVisible() && timeline->playhead() == 60 && timeline->hasActiveFocus());
+    }
+
     // Cuts and contents that move while everything else stays.
     {
         Session exact = *Session::create({25}, 48000);

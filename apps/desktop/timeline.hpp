@@ -168,6 +168,10 @@ public:
     Q_INVOKABLE void resetSelected();
     Q_INVOKABLE void step(qint64 frames);
     Q_INVOKABLE void goTo(qint64 frame);
+    // Goes to a time such as "75", "1:15.5" or "1:02:03", or to a frame such as "120f".
+    // With a sign it counts from the playhead. Stops at the end of the edit. False and a
+    // message if this is not a time.
+    Q_INVOKABLE bool goToTime(const QString& text);
 
 Q_SIGNALS:
     void editorChanged();

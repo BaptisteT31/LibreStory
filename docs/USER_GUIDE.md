@@ -23,6 +23,7 @@ Video tracks are above, sound tracks below. A video track covers the ones under 
 
 | To do this | Do that |
 |---|---|
+| Go to an exact time | Press `G` or click the time, and type `1:15.5`, `+2` for two seconds later or `120f` for a frame |
 | Zoom | `Ctrl` and the mouse wheel, or `+` and `-`. `Z` shows the whole edit |
 | Move a clip | Drag it. It jumps to nearby cuts, and `Shift` stops that |
 | Shorten or extend a clip | Drag its left or right edge, or press `Q` or `W` to bring that edge to the playhead |
