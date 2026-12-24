@@ -763,6 +763,47 @@ ApplicationWindow {
                 nextCheckState: () => checkState // stays as stored until the edit is done
                 onClicked: timeline.setReversed(!placing.values.reversed)
             }
+            CheckBox {
+                objectName: "moving"
+                visible: timeline.path.points !== undefined
+                enabled: placing.enabled && (timeline.path.inside ?? false)
+                Layout.columnSpan: 2
+                Layout.leftMargin: 4
+                text: qsTr("Move over time")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Each change of place or size then belongs to the playhead, and the clip moves from one to the next")
+                checked: (timeline.path.points ?? 0) > 0
+                focusPolicy: Qt.TabFocus
+                nextCheckState: () => checkState // stays as stored until the edit is done
+                onClicked: timeline.setMoving(!checked)
+            }
+            RowLayout {
+                visible: (timeline.path.points ?? 0) > 0
+                Layout.columnSpan: 2
+                Layout.leftMargin: 8
+                Tool {
+                    objectName: "pointBefore"
+                    text: "‹"
+                    Accessible.name: qsTr("Previous point")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    onClicked: timeline.goToPoint(-1)
+                }
+                Tool {
+                    objectName: "pointAfter"
+                    text: "›"
+                    Accessible.name: qsTr("Next point")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    onClicked: timeline.goToPoint(1)
+                }
+                Tool {
+                    objectName: "removePoint"
+                    text: qsTr("Remove point")
+                    enabled: placing.enabled && (timeline.path.here ?? false)
+                    onClicked: timeline.removePoint()
+                }
+            }
             RowLayout {
                 Layout.columnSpan: 2
                 Layout.leftMargin: 8

@@ -483,6 +483,86 @@ void placementBelongsToOnePicture() {
     rejected(f, PlaceClip{id, corner}, Error::LockedTrack);
 }
 
+void pathsBelongToTheSource() {
+    Fixture f;
+    const ClipId id = f.pair({0, 50}, Rational{1});
+    const auto clip = [&](std::size_t i = 0) { return f.clips(0)[i]; };
+    const auto look = [&](std::int64_t frame, std::size_t i = 0) { return posed(*f.session.snapshot(), clip(i), frame).placement; };
+    Placement from, to;
+    from.x = Rational(-1, 4);
+    to.x = Rational(1, 4);
+    to.scale = Rational{3};
+    to.left = Rational(1, 2);
+    const auto put = [&](std::int64_t frame, const Placement& place) {
+        return f.apply(PlaceClip{id, clip().placement, {}, withPose(*f.session.snapshot(), clip(), frame, place, {})});
+    };
+    const auto before = f.session.snapshot();
+    CHECK(look(7) == Placement{} && put(30, to) && look(0) == to && look(49) == to);
+    CHECK(put(10, from) && clip().path.size() == 2 && clip().placement == from && f.clips(1)[0].path.empty());
+    // Exact at the points, still outside them and even between them.
+    CHECK(look(0) == from && look(10) == from && look(30) == to && look(49) == to);
+    const Placement half = look(20);
+    CHECK(half.x == Rational{0} && half.scale == Rational{2} && half.left == Rational(1, 4) && half.opacity == Rational{1} && half.y == Rational{0});
+    // A second point on a frame replaces the first.
+    CHECK(put(30, from) && clip().path.size() == 2 && look(20) == from && f.session.undo(f.session.revision()) && look(30) == to);
+    CHECK(frameOf(*f.session.snapshot(), clip(), clip().path[0]) == 10 && frameOf(*f.session.snapshot(), clip(), clip().path[1]) == 30);
+    std::vector<Placement> all;
+    for (std::int64_t i = 0; i < 50; ++i) all.push_back(look(i));
+    const auto moved = f.session.snapshot();
+    // Every edit keeps the look of each picture.
+    CHECK(f.apply(SplitClip{id, 20}) && clip(0).path == clip(1).path);
+    for (std::int64_t i = 0; i < 50; ++i) CHECK(look(i, i < 20 ? 0 : 1) == all[static_cast<std::size_t>(i)]);
+    CHECK(f.session.undo(f.session.revision()) && f.apply(TrimHead{id, 15}) && f.apply(TrimTail{id, -25}) && f.apply(MoveClip{id, 100}));
+    for (std::int64_t i = 15; i < 25; ++i) CHECK(look(i + 100) == all[static_cast<std::size_t>(i)]);
+    // Trimmed away, the points still shape what is left, and come back with it.
+    CHECK(clip().path.size() == 2 && f.apply(MoveClip{id, -100}) && f.apply(TrimHead{id, -15}) && look(10) == from);
+    while (!equal(*f.session.snapshot(), *moved)) CHECK(f.session.undo(f.session.revision()));
+    CHECK(f.apply(SpeedClip{id, Rational{1}, true}));
+    for (std::int64_t i = 0; i < 50; ++i) CHECK(look(49 - i) == all[static_cast<std::size_t>(i)]);
+    CHECK(frameOf(*f.session.snapshot(), clip(), clip().path[0]) == 39 && put(39, to) && clip().path.size() == 2 && look(39) == to);
+    CHECK(f.session.undo(f.session.revision()) && f.session.undo(f.session.revision()) && f.apply(SpeedClip{id, Rational{2}}));
+    CHECK(clip().frames.end == 25 && look(4) == from && look(16) == to && look(10).x > from.x && look(10).x < to.x);
+    CHECK(put(5, to) && clip().path.size() == 2 && f.session.undo(f.session.revision())); // the old point lies inside this frame
+    CHECK(f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *moved));
+    // Without one point, and without a path.
+    CHECK(withoutPose(*moved, clip(), 11).size() == 2 && withoutPose(*moved, clip(), 10).size() == 1);
+    CHECK(f.apply(PlaceClip{id, to}) && clip().path.empty() && look(10) == to && f.session.undo(f.session.revision()));
+    CHECK(digest(*moved) != digest(*before));
+
+    const auto refused = [&](auto change) {
+        std::vector<Pose> bad = clip().path;
+        change(bad);
+        CHECK(!f.apply(PlaceClip{id, from, {}, bad}) && equal(*f.session.snapshot(), *moved));
+    };
+    refused([](auto& path) { std::swap(path[0], path[1]); });
+    refused([](auto& path) { path[1].at = path[0].at; });
+    refused([](auto& path) { path[1].at = Rational{1'000'000}; });
+    refused([](auto& path) { path[1].placement.scale = Rational{0}; });
+    refused([](auto& path) { path[1].width = path[1].height = Rational(1, 2); }); // no cover
+    refused([](auto& path) { path.assign(10'001, path[0]); });
+    CHECK(!f.apply(PlaceClip{f.clips(1)[0].id, {}, {}, clip().path})); // sound
+
+    // A cover also changes its size, and keeps its blur.
+    Clip box{{}, {}, f.asset, {60, 100}, Rational{1}, Rational{1}, false};
+    box.cover = {Rational(1, 2), Rational(1, 2), Rational(1, 20)};
+    const auto added = f.apply(std::vector<InsertClip>{{f.video, box}});
+    CHECK(added);
+    const ClipId hidden = added->clips[0].after->id;
+    const auto grow = [&](std::int64_t frame, Cover cover, Placement place) {
+        return f.apply(CoverClip{hidden, clip(1).placement, clip(1).cover, withPose(*f.session.snapshot(), clip(1), frame, place, cover)});
+    };
+    Placement right;
+    right.x = Rational(1, 4);
+    CHECK(grow(70, box.cover, {}) && grow(90, {Rational{1}, Rational(1, 4), box.cover.blur}, right));
+    CHECK(posed(*f.session.snapshot(), clip(1), 80).cover == (Cover{Rational(3, 4), Rational(3, 8), Rational(1, 20)}));
+    CHECK(posed(*f.session.snapshot(), clip(1), 80).placement.x == Rational(1, 8) && clip(1).cover == box.cover);
+    // Values without an exact binary form come back unchanged.
+    right.y = Rational(9, 10);
+    CHECK(grow(80, {Rational(9, 10), Rational(1, 7), box.cover.blur}, right) && posed(*f.session.snapshot(), clip(1), 80).placement == right);
+    CHECK(posed(*f.session.snapshot(), clip(1), 80).cover == (Cover{Rational(9, 10), Rational(1, 7), box.cover.blur}));
+    CHECK(!grow(95, {Rational{1}, Rational{0}, {}}, {}) && !grow(95, {Rational{3}, Rational{1}, {}}, {}) && !grow(95, box.cover, to));
+}
+
 void levelsBelongToOneClip() {
     Fixture f;
     const ClipId id = f.pair({0, 50}, Rational{0});
@@ -630,6 +710,7 @@ int main() {
     rollKeepsBothSidesLinked();
     clipsChangeTracks();
     placementBelongsToOnePicture();
+    pathsBelongToTheSource();
     levelsBelongToOneClip();
     crossfadeUsesWhatIsLeft();
     canvasIsChecked();

@@ -856,6 +856,109 @@ int main(int argc, char** argv) {
             wait([&] { return !editor.importing(); });
             CHECK(goTo(1) == 9 && goTo(2) == 0);
         }
+        // A cover that moves over time.
+        {
+            CHECK(place.mkdir(QStringLiteral("moving")) && ProjectStore::create(files, file("moving"), base));
+            CHECK(editor.openProject(url("moving")) && goTo(10) == 10);
+            timeline->addCover();
+            const auto field = [&](const char* name) { return named(window->contentItem(), QLatin1String(name)); };
+            const auto cover = [&]() -> Clip { return clips(editor, 1)[0]; };
+            timeline->setCover(QStringLiteral("blur"), 0);
+            timeline->setCover(QStringLiteral("width"), 100); // over all blocks
+            const double unit = preview->canvas().width() / fixtureWidth;
+            auto* outline = field("outline");
+            const auto centre = [&] { return outline->position().y() + outline->height() / 2; };
+            const auto pull = [&](QPointF by) {
+                const QPoint begin = outline->mapToScene({outline->width() / 2, outline->height() / 2}).toPoint();
+                QTest::mousePress(window, Qt::LeftButton, {}, begin);
+                QTest::mouseMove(window, begin + (by / 2).toPoint());
+                QTest::mouseMove(window, begin + by.toPoint());
+                QTest::mouseRelease(window, Qt::LeftButton, {}, begin + by.toPoint());
+                wait([&] { return preview->settled(); });
+            };
+            CHECK(onScreen() == 10 && outline->isVisible()); // the outline needs the finished picture
+            pull(QPointF(0, -40) * unit);
+            CHECK(onScreen() == 0);
+            auto* moving = field("moving");
+            CHECK(moving && moving->isVisible() && moving->isEnabled() && !moving->property("checked").toBool() && !field("removePoint")->isVisible());
+            CHECK(QMetaObject::invokeMethod(moving, "click") && moving->property("checked").toBool() && cover().path.size() == 1 && onScreen() == 0);
+            const double begun = centre();
+            CHECK(goTo(40) == 0 && !field("removePoint")->isEnabled());
+            pull(QPointF(0, 70) * unit);
+            CHECK(cover().path.size() == 2 && onScreen() == 40 && field("removePoint")->isEnabled());
+            const double ended = centre();
+            CHECK(ended - begun > 65 * unit && goTo(10) == 0 && std::abs(centre() - begun) < 1);
+            goTo(25);
+            CHECK(std::abs(centre() - (begun + ended) / 2) < 1 && std::abs(field("y")->property("value").toInt() - timeline->placement()[QStringLiteral("y")].toDouble() * 10) <= .5);
+            // Both points are drawn on the clip, also the one at its start.
+            const QImage marked = save("window-moving.png");
+            for (const std::int64_t f : {10, 40}) {
+                const QPointF spot = timeline->mapToScene(timeline->position(f, 1)) + QPointF(0, 11);
+                bool found = false;
+                for (int x = -2; x <= 4; ++x) found = found || marked.pixelColor(((spot + QPointF(x, 0)) * marked.devicePixelRatio()).toPoint()) == QColor(0xf1, 0xf4, 0xf7);
+                CHECK(found);
+            }
+            // It uncovers the numbers on its way.
+            std::vector<int> shown;
+            outline->setOpacity(0); // its line crosses the places where the number is read
+            for (int f = 10; f < 45; ++f) shown.push_back(goTo(f));
+            outline->setOpacity(1);
+            CHECK(std::ranges::count(shown, -1) == 0);
+            CHECK(std::ranges::is_partitioned(shown, [](int number) { return number == 0; }) && std::ranges::count(shown, 0) > 5 && std::ranges::count(shown, 0) < 28);
+            // The points are reached with the buttons, and a field makes a new one.
+            const auto press = [&](const char* name) { CHECK(QMetaObject::invokeMethod(field(name), "click")); };
+            goTo(25);
+            press("pointAfter");
+            CHECK(timeline->playhead() == 40);
+            press("pointBefore");
+            CHECK(timeline->playhead() == 10);
+            press("pointBefore");
+            CHECK(timeline->playhead() == 10);
+            goTo(25);
+            timeline->setCover(QStringLiteral("height"), 90);
+            CHECK(cover().path.size() == 3 && timeline->cover()[QStringLiteral("height")] == 90. && cover().cover.height == Rational(1, 5));
+            timeline->setLevel(QStringLiteral("fadeOut"), 1); // another field keeps the path
+            CHECK(cover().path.size() == 3 && editor.undo());
+            timeline->setCover(QStringLiteral("blur"), 7); // the strength is the same everywhere
+            CHECK(cover().path.size() == 3 && cover().cover.blur == Rational(7, 100) && cover().cover.height == Rational(1, 5) && editor.undo());
+            press("removePoint");
+            CHECK(cover().path.size() == 2 && goTo(24) == shown[14]);
+            // Away from the clip, nothing changes.
+            goTo(5);
+            const auto unmoved = digest(*editor.sequence());
+            timeline->place(QStringLiteral("x"), 3);
+            CHECK(!moving->isEnabled() && digest(*editor.sequence()) == unmoved && editor.message().contains(QStringLiteral("playhead")));
+            // The export moves it the same way.
+            CHECK(exporter->start(url("moving.mkv"), 0, 1, 10, 45));
+            wait([&] { return !exporter->running(); });
+            CHECK(exporter->succeeded());
+            // A picture that grows, around its centre.
+            {
+                CHECK(editor.setState(editor.sequence()->tracks[1]->id, {.muted = true}));
+                Placement tripled;
+                tripled.scale = Rational{3};
+                const Clip lower = clips(editor, 0)[0];
+                Clip growing = lower;
+                growing.path = withPose(*editor.sequence(), lower, 10, {}, {});
+                CHECK(editor.apply(PlaceClip{lower.id, {}, {}, withPose(*editor.sequence(), growing, 40, tripled, {})}));
+                QTest::mouseClick(window, Qt::LeftButton, {}, at(12, 0));
+                CHECK(timeline->selected() == lower.id && goTo(10) == 10);
+                const double narrow = outline->width();
+                goTo(25);
+                CHECK(std::abs(outline->width() - 2 * narrow) < 1 && timeline->placement()[QStringLiteral("scale")] == 200.);
+                save("window-growing.png");
+                CHECK(editor.undo() && goTo(25) == 25 && editor.setState(editor.sequence()->tracks[1]->id, {}));
+                QTest::mouseClick(window, Qt::LeftButton, {}, at(12, 1));
+                CHECK(timeline->selected() == cover().id);
+            }
+            // Without the movement, the look at the playhead stays.
+            goTo(40);
+            press("moving");
+            CHECK(cover().path.empty() && onScreen() == 40 && goTo(10) == 10 && std::abs(centre() - ended) < 1 && editor.undo());
+            CHECK(place.mkdir(QStringLiteral("moving-seen")) && editor.createProject(url("moving-seen")) && editor.importMedia({url("moving.mkv")}));
+            wait([&] { return !editor.importing(); });
+            for (int f = 0; f < 35; ++f) CHECK(goTo(f) == shown[static_cast<std::size_t>(f)]);
+        }
         // A wide picture on a high canvas: whole, or without a gap. Its edge is gray, and the canvas is black.
         {
             Sequence high = empty;

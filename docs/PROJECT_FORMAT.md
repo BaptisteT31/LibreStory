@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 10 · Not stable yet.** Schema 1 to 9 projects still open. The first edit or save writes them as schema 10. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 11 · Not stable yet.** Schema 1 to 10 projects still open. The first edit or save writes them as schema 11. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -58,6 +58,16 @@ A picture clip that hides what lies below it has a `cover`, which schema 1 to 8 
 |---|---|
 | `width`, `height` | Of the rectangle, as a share of the canvas. More than 0 and up to 2 |
 | `blur` | How far colors spread, as a share of the canvas height, up to one half. 0 is plain black |
+
+A picture clip that moves over time has a `path`, which schema 1 to 10 did not have. It is a list of up to 10,000 points in rising order:
+
+| Field | Meaning |
+|---|---|
+| `at` | Moment of the source in seconds, inside the asset. A trimmed clip keeps the points of the part that is cut off |
+| `placement` | As above |
+| `width`, `height` | Only for a `cover` |
+
+Between two points every value changes evenly. Before the first and after the last it stands still. The `placement` and the size of the `cover` of the clip are those of the first point.
 
 An asset is one stream of one media file: its extent in seconds, `file` and `stream`, the position in that file. `file` uses forward slashes. It is relative to the project folder if the file is inside it, so the folder can move as a whole, and absolute otherwise. It is empty for a clip without media. Schema 1 had neither field.
 
