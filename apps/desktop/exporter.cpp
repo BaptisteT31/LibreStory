@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <deque>
 #include <exception>
+#include <fstream>
 #include <mutex>
 #include <new>
 
@@ -82,7 +83,33 @@ std::int64_t bitRate(const Sequence& sequence, QSize size, double quality) {
     return std::max<std::int64_t>(200'000, std::llround(static_cast<double>(goodBitRate(size.width(), size.height(), sequence.rate)) * quality));
 }
 
+// Tells how far an export is, whenever the text changes.
+class Progress {
+public:
+    std::optional<QString> at(std::int64_t done, std::int64_t all) {
+        const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start_;
+        QString text = Exporter::progress(static_cast<double>(done) / static_cast<double>(all), elapsed.count());
+        if (text == last_) return std::nullopt;
+        return last_ = std::move(text);
+    }
+
+private:
+    std::chrono::steady_clock::time_point start_ = std::chrono::steady_clock::now();
+    QString last_;
+};
+
 } // namespace
+
+QString Exporter::progress(double share, double elapsed) {
+    const QString done = tr("%1 %").arg(static_cast<int>(share * 100));
+    // The first seconds say little, because encoders and files are still being opened.
+    if (elapsed < 3 || share < .01 || share >= 1) return done;
+    const double left = elapsed * (1 - share) / share;
+    if (left < 55) return tr("%1, about %2 s left").arg(done).arg(static_cast<int>(std::ceil(left / 5)) * 5);
+    const int minutes = static_cast<int>(std::ceil(left / 60 - .1));
+    if (minutes < 60) return tr("%1, about %2 min left").arg(done).arg(minutes);
+    return tr("%1, about %2 h %3 min left").arg(done).arg(minutes / 60).arg(minutes % 60);
+}
 
 int Exporter::canvasSide() const {
     const auto sequence = editor_ ? editor_->sequence() : nullptr;
@@ -127,7 +154,8 @@ bool Exporter::start(const QUrl& url, int side, double quality, qint64 first, qi
         return refuse(tr("An export can only be written on this computer, not to a network path"));
     const QString extension = QString::fromStdWString(job.file.extension().wstring()).toLower();
     job.lossless = extension == QStringLiteral(".mkv");
-    if (!job.lossless && extension != QStringLiteral(".mp4")) return refuse(tr("The name of an export has to end in .mp4 or .mkv"));
+    job.sound = extension == QStringLiteral(".wav");
+    if (!job.lossless && !job.sound && extension != QStringLiteral(".mp4")) return refuse(tr("The name of an export has to end in .mp4, .mkv or .wav"));
     const std::int64_t last = lengthOf(*job.sequence);
     job.frames = {std::max<std::int64_t>(0, first), end < 0 ? last : std::min<std::int64_t>(end, last)};
     if (!(quality > 0 && quality <= 4)) return false;
@@ -176,7 +204,7 @@ void Exporter::work(const Job& job, std::stop_token stop) {
     bool encoderFailed = false;
     const auto attempt = [&](bool hardware) -> std::optional<QString> {
         try {
-            return write(job, hardware, encoderFailed, stop);
+            return job.sound ? writeSound(job, stop) : write(job, hardware, encoderFailed, stop);
         } catch (const std::bad_alloc&) {
             return tr("there is not enough memory");
         }
@@ -236,7 +264,7 @@ std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& enco
     auto created = MediaWriter::create(job.partial, {size.width(), size.height(), sequence.rate, sequence.sampleRate, job.lossless, hardware, job.bitRate});
     if (!created) return explain(created.error());
     MediaWriter writer = std::move(created).value();
-    int percent = 0;
+    Progress progress;
     for (std::int64_t frame = job.frames.start; frame < job.frames.end; ++frame) {
         Made made = pictures.take();
         if (stop.stop_requested()) return std::nullopt;
@@ -251,13 +279,57 @@ std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& enco
         if (!mixer.failed().empty()) return tr("no sound from %1").arg(shown(*mixer.failed().begin()));
         if (!sound) return explain(sound.error());
         if (const auto error = writer.sound(*sound)) return explain(*error);
-        const int now = static_cast<int>((frame + 1 - job.frames.start) * 100 / (job.frames.end - job.frames.start));
-        if (now != percent) {
-            percent = now;
-            report(job, false, false, tr("Exporting %1: %2 %").arg(shown(job.file)).arg(percent));
-        }
+        if (const auto now = progress.at(frame + 1 - job.frames.start, job.frames.end - job.frames.start))
+            report(job, false, false, tr("Exporting %1: %2").arg(shown(job.file), *now));
     }
     if (const auto error = writer.finish()) return explain(*error);
+    return std::nullopt;
+}
+
+std::optional<QString> Exporter::writeSound(const Job& job, std::stop_token stop) {
+    const Sequence& sequence = *job.sequence;
+    const auto unwritable = [&] { return tr("%1 could not be written. The disk may be full").arg(shown(job.file)); };
+    MediaProcess media(mediaServices());
+    Mixer mixer(soundFrom(media));
+    mixer.load(job.sequence, job.paths);
+    const auto first = sampleBoundary(job.frames.start, sequence.rate, sequence.sampleRate);
+    const auto last = sampleBoundary(job.frames.end, sequence.rate, sequence.sampleRate);
+    constexpr std::int64_t each = 6; // bytes of a stereo sample
+    if (!first || !last || (*last - *first) * each > 0xffffffff - 36) return tr("this is too long for a .wav file, which ends at 4 GB");
+
+    std::string bytes;
+    const auto put = [&](std::int64_t value, int size) {
+        for (int i = 0; i < size; ++i) bytes.push_back(static_cast<char>(static_cast<std::uint64_t>(value) >> (8 * i) & 0xff));
+    };
+    const std::int64_t size = (*last - *first) * each;
+    bytes = "RIFF";
+    put(36 + size, 4);
+    bytes += "WAVEfmt ";
+    put(16, 4);
+    put(1, 2); // whole numbers
+    put(2, 2);
+    put(sequence.sampleRate, 4);
+    put(sequence.sampleRate * each, 4);
+    put(each, 2);
+    put(24, 2);
+    bytes += "data";
+    put(size, 4);
+    std::ofstream out(job.partial, std::ios::binary | std::ios::trunc);
+    Progress progress;
+    for (std::int64_t at = *first; at < *last;) {
+        const auto count = std::min<std::int64_t>(*last - at, sequence.sampleRate);
+        const auto sound = mixer.read(at, static_cast<int>(count), stop);
+        if (stop.stop_requested()) return std::nullopt;
+        if (!mixer.failed().empty()) return tr("no sound from %1").arg(shown(*mixer.failed().begin()));
+        if (!sound) return tr("this edit cannot be written to a file");
+        for (const float value : *sound) put(std::llround(std::clamp(static_cast<double>(value), -1., 1.) * 8388607), 3);
+        if (!out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()))) return unwritable();
+        bytes.clear();
+        at += count;
+        if (const auto now = progress.at(at - *first, *last - *first)) report(job, false, false, tr("Exporting %1: %2").arg(shown(job.file), *now));
+    }
+    out.close();
+    if (!out) return unwritable();
     return std::nullopt;
 }
 

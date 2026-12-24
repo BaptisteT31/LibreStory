@@ -29,7 +29,8 @@ public:
     QString message() const { return message_; }
     bool succeeded() const { return succeeded_; }
 
-    // The extension chooses the format: .mp4 for sharing, .mkv without loss.
+    // The extension chooses the format: .mp4 for sharing, .mkv without loss, .wav for
+    // the sound alone with 24 bits.
     // Replaces an existing file, but never one that the project uses.
     // The side is the shorter one of the picture in pixels, or 0 for the canvas.
     // The quality multiplies the usual bit rate of an .mp4. The frames are
@@ -41,6 +42,9 @@ public:
     // Shorter side of the canvas, or 0.
     Q_INVOKABLE int canvasSide() const;
     Q_INVOKABLE void cancel();
+    // What is done and, once that can be told, how long the rest takes. The share is from
+    // 0 to 1, and the time since the start in seconds.
+    static QString progress(double share, double elapsed);
 
 Q_SIGNALS:
     void editorChanged();
@@ -55,12 +59,14 @@ private:
         QSize size;
         std::int64_t bitRate = 0;
         bool lossless = false;
+        bool sound = false; // and no picture
         std::shared_ptr<Files> files;
         std::uint64_t number = 0;
     };
     void work(const Job&, std::stop_token);
     // Why it failed, or nothing.
     std::optional<QString> write(const Job&, bool hardware, bool& encoderFailed, std::stop_token);
+    std::optional<QString> writeSound(const Job&, std::stop_token);
     void report(const Job&, bool finished, bool success, const QString&);
     bool refuse(const QString&);
 
