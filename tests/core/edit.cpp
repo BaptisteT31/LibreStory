@@ -421,6 +421,31 @@ void rollKeepsBothSidesLinked() {
     rejected(f, RollTail{single->clips[0].after->id, 2}, Error::BrokenLink);
 }
 
+void slideKeepsTheRest() {
+    Fixture f;
+    const ClipId first = f.pair({0, 50}, Rational{0}), middle = f.pair({50, 80}, Rational{20}), last = f.pair({80, 120}, Rational{10});
+    const auto before = f.session.snapshot();
+    const Rational frame(1001, 30000);
+    for (const std::int64_t delta : {7, -9}) {
+        CHECK(f.apply(SlideClip{middle, delta}));
+        for (const std::size_t track : {0u, 1u}) {
+            const auto& clips = f.clips(track);
+            const auto& old = before->tracks[track]->clips;
+            CHECK(clips[0].frames == (Range{0, 50 + delta}) && clips[0].sourceIn == old[0].sourceIn);
+            CHECK(clips[1].frames == (Range{50 + delta, 80 + delta}) && clips[1].sourceIn == old[1].sourceIn);
+            CHECK(clips[2].frames == (Range{80 + delta, 120}) && clips[2].sourceIn == old[2].sourceIn + frame * Rational{delta});
+        }
+        CHECK(f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *before));
+    }
+    for (const ClipId end : {first, last}) rejected(f, SlideClip{end, 1}, Error::NoEditPoint);
+    rejected(f, SlideClip{{999}, 1}, Error::UnknownClip);
+    CHECK(!f.apply(SlideClip{middle, 40}) && !f.apply(SlideClip{middle, -50})); // nothing would be left of a neighbor
+    // The sound of a neighbor that does not touch would lose its picture.
+    const ClipId sound = f.clips(1)[1].id;
+    CHECK(f.apply(LinkClips{{middle, sound}, false}) && f.apply(RemoveClip{sound}));
+    rejected(f, SlideClip{middle, 1}, Error::BrokenLink);
+}
+
 void clipsChangeTracks() {
     Fixture f;
     const TrackId upper = f.session.addTrack(TrackKind::Video);
@@ -835,6 +860,7 @@ int main() {
     coversHide();
     rejectionsChangeNothing();
     rollKeepsBothSidesLinked();
+    slideKeepsTheRest();
     clipsChangeTracks();
     placementBelongsToOnePicture();
     pathsBelongToTheSource();

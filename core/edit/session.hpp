@@ -41,6 +41,9 @@ struct SplitClip { ClipId clip; std::int64_t at = 0; };
 struct TrimHead { ClipId clip; std::int64_t delta = 0; }; // positive shortens
 struct TrimTail { ClipId clip; std::int64_t delta = 0; }; // positive extends
 struct RollTail { ClipId clip; std::int64_t delta = 0; }; // moves the cut after the clip
+// Moves the clip between two that touch it. The one before gets longer or shorter at
+// its end, and the one after at its start.
+struct SlideClip { ClipId clip; std::int64_t delta = 0; };
 struct SlipClip { ClipId clip; Rational delta; };         // moves the source, in seconds
 // Plays the same part of the source faster, slower or backwards, so the length of
 // the clip changes. Its start stays. A longer clip pushes what follows on the same
@@ -74,7 +77,7 @@ struct SmoothClip { ClipId clip; bool smooth = true; };
 // Of pictures that come from a file.
 struct SetGrade { std::vector<ClipId> clips; Grade grade; };
 using Command = std::variant<std::vector<InsertClip>, RemoveClip, CutParts, CloseGap, MoveClip, LinkClips, SplitClip,
-                             TrimHead, TrimTail, RollTail, SlipClip, SpeedClip, PlaceClip, SetVolume, SetLowCut, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip, SetGrade>;
+                             TrimHead, TrimTail, RollTail, SlideClip, SlipClip, SpeedClip, PlaceClip, SetVolume, SetLowCut, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip, SetGrade>;
 
 // The frame after the last one of all clips.
 std::int64_t lengthOf(const Sequence&);

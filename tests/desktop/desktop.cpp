@@ -2379,6 +2379,20 @@ int main(int argc, char** argv) {
         timeline->goTo(95);
         QTest::keyClick(window, Qt::Key_E);
         CHECK(frames(0) == begin && !editor.message().isEmpty());
+        // Nor can one of them slide without the other, and a clip at the end has nothing to slide against.
+        QTest::keyClick(window, Qt::Key_F);
+        CHECK(frames(0) == begin && !editor.message().isEmpty() && !editor.canUndo());
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(120, 0));
+        QTest::keyClick(window, Qt::Key_F);
+        CHECK(frames(0) == begin && editor.message().contains(QStringLiteral("both sides")));
+        CHECK(editor.apply(LinkClips{{clips(editor, 0)[0].id, clips(editor, 0)[1].id, clips(editor, 1)[0].id, clips(editor, 1)[1].id}, false}));
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(80, 0));
+        QTest::keyClick(window, Qt::Key_F);
+        CHECK(frames(0) == (Ranges{{0, 51}, {51, 101}, {101, 150}}) && source(0, 1) == Rational{20} && frames(1) == (Ranges{{0, 50}, {50, 100}}));
+        // As far as the file of the next clip reaches, a second before its start.
+        for (int i = 0; i < 4; ++i) QTest::keyClick(window, Qt::Key_D, Qt::ShiftModifier);
+        CHECK(frames(0) == (Ranges{{0, 25}, {25, 75}, {75, 150}}) && source(0, 1) == Rational{20} && source(0, 2) == Rational{1});
+        CHECK(editor.message().contains(QStringLiteral("nothing more")));
     }
 
     // More tracks than fit: they scroll, and their names with them.

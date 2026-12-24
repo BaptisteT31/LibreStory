@@ -106,6 +106,9 @@ public:
     // Moves the nearest cut between the selected clip and one that touches it to the
     // playhead, as far as both files allow. Nothing else moves.
     Q_INVOKABLE void rollToPlayhead();
+    // Moves the selected clip between the two that touch it, which give way as far as
+    // their files allow. Nothing else moves.
+    Q_INVOKABLE void slideSelected(qint64 frames);
     // Shows a later part of the file, or an earlier one, at the same place.
     Q_INVOKABLE void slipSelected(qint64 frames);
     // The next place where a clip starts or ends, or the one before.

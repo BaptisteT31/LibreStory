@@ -30,6 +30,7 @@ Video tracks are above, sound tracks below. A video track covers the ones under 
 | Show other tracks, if they do not all fit | `Shift` and the mouse wheel, or the bar at the right |
 | Select several clips | `Ctrl` and a click on each. `Ctrl+A` selects all |
 | Move a cut and leave the rest in place | Drag the cut with `Alt`, or press `E` to bring it to the playhead |
+| Move a clip between its neighbors without leaving a gap | Press `D` or `F` |
 | Show another part of the file in the same place | Drag the clip with `Alt`, or press `X` or `C` |
 | Close a gap | Click the gap and press `Delete` |
 | Edit picture and sound apart | Right-click the clip and choose **Unlink** |
