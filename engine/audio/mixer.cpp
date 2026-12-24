@@ -254,11 +254,13 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
     // A balance only takes away, so it cannot make a sound too loud.
     const double balance = static_cast<double>(clip.levels.balance.num()) / static_cast<double>(clip.levels.balance.den());
     const double toLeft = std::min(1., 1 - balance), toRight = std::min(1., 1 + balance);
+    const auto line = volumeLine(*sequence_, clip);
     float* output = out.data() + (samples.start - first) * 2;
     for (std::int64_t n = 0; n < length; ++n, output += 2) {
         // From the position in the sequence, so that it does not depend on the request.
         const double moment = static_cast<double>(samples.start + n) * frame - static_cast<double>(clip.frames.start);
         double gain = volume * faded(clip, moment);
+        if (!line.empty()) gain *= along(line, moment);
         if (clip.levels.under) {
             const double share = low_[static_cast<std::size_t>(samples.start + n - lowFirst_)];
             if (share > 0) gain *= std::pow(10, -static_cast<double>(clip.levels.under) * share / 20);

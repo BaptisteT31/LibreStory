@@ -1895,6 +1895,49 @@ int main(int argc, char** argv) {
             // it is not 10 below the mean: -40 and -30 together are -32.6.
             wait([&] { return field("setLoudness")->isEnabled(); });
             CHECK(std::abs(lufs() + 32.6) < .1);
+            { // A volume that changes from one point to the next.
+                const auto press = [&](const char* name) { CHECK(QMetaObject::invokeMethod(field(name), "click")); };
+                const auto points = [&] { return clips(editor, 0)[0].levels.line.size(); };
+                const auto height = [&](const QImage& saved, std::int64_t frame) {
+                    const QPointF middle = timeline->mapToScene(timeline->position(frame, 0));
+                    int tall = 0;
+                    for (int y = 0; y < 16; ++y)
+                        if (saved.pixelColor(((middle + QPointF(0, y)) * saved.devicePixelRatio()).toPoint()) == QColor(0x4f, 0xb3, 0xa6)) tall = y;
+                    return tall;
+                };
+                timeline->setLevel(QStringLiteral("volume"), 1000);
+                const Range all = clips(editor, 0)[0].frames;
+                const std::int64_t early = all.start + 10, late = all.end - 10, half = (early + late) / 2;
+                CHECK(!field("here")->isVisible() && !field("removePoint")->isVisible() && !field("moving")->isVisible());
+                timeline->goTo(late);
+                press("varying");
+                CHECK(points() == 1 && field("varying")->property("checked").toBool() && field("here")->isVisible() && field("here")->property("value").toInt() == 1000);
+                const int tallest = height(save("window-volume-flat.png"), early);
+                timeline->goTo(early);
+                CHECK(!field("removePoint")->isEnabled());
+                timeline->setLevel(QStringLiteral("here"), 0);
+                CHECK(points() == 2 && field("here")->property("value").toInt() == 0 && field("removePoint")->isEnabled() && clips(editor, 0)[0].levels.volume == Rational{10});
+                timeline->goTo(half);
+                CHECK(std::abs(field("here")->property("value").toInt() - 500) <= 5);
+                const QImage lined = save("window-volume.png");
+                std::printf("Volume: heights %d, %d, %d of %d\n", height(lined, early + 3), height(lined, half + 3), height(lined, late - 3), tallest);
+                CHECK(height(lined, early + 3) < height(lined, half + 3) && height(lined, half + 3) < height(lined, late - 3) && height(lined, late - 3) <= tallest);
+                press("pointBefore");
+                CHECK(timeline->playhead() == early);
+                press("removePoint");
+                CHECK(points() == 1 && field("here")->property("value").toInt() == 1000);
+                timeline->goTo(all.end + 5); // another field keeps the points, and this one needs its clip
+                const auto stays = digest(*editor.sequence());
+                timeline->setLevel(QStringLiteral("here"), 50);
+                CHECK(digest(*editor.sequence()) == stays && !editor.message().isEmpty() && !field("varying")->isEnabled());
+                timeline->setLevel(QStringLiteral("volume"), 100);
+                CHECK(points() == 1);
+                timeline->goTo(half);
+                press("varying");
+                CHECK(points() == 0 && !field("here")->isVisible());
+                while (editor.canUndo()) CHECK(editor.undo());
+                timeline->goTo(349);
+            }
             CHECK(QMetaObject::invokeMethod(field("setLoudness"), "click") && std::abs(lufs() + 14) < .05 && editor.canUndo());
             const Rational raised = clips(editor, 0)[0].levels.volume;
             CHECK(raised > Rational{8} && clips(editor, 0)[1].levels.volume == raised && clips(editor, 0)[2].levels.volume == raised);

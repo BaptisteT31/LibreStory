@@ -4,6 +4,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/time/time.hpp"
@@ -45,6 +46,13 @@ struct Placement {
 
 // How loud a sound is, and how a clip appears and disappears. A picture fades
 // through its opacity.
+// The volume of a sound at one moment of its file.
+struct VolumePoint {
+    Rational at;
+    Rational volume{1};
+    friend bool operator==(const VolumePoint&, const VolumePoint&) = default;
+};
+
 struct Levels {
     Rational volume{1};       // factor, sounds only
     std::int64_t fadeIn = 0;  // frames at the start of the clip
@@ -62,6 +70,9 @@ struct Levels {
     // Sounds only. How many decibels lower it plays while a sound without this is heard.
     std::int64_t under = 0;
     bool keepPitch = false; // sounds only, at another speed
+    // Sounds only, sorted. Another factor, which changes evenly between two points and
+    // stands still outside them.
+    std::vector<VolumePoint> line = {};
     friend bool operator==(const Levels&, const Levels&) = default;
 };
 
@@ -166,7 +177,14 @@ std::vector<Pose> withPose(const Sequence&, const Clip&, std::int64_t frame, con
 // The path without the point of a frame, if there is one.
 std::vector<Pose> withoutPose(const Sequence&, const Clip&, std::int64_t frame);
 // The frame of the sequence that shows a point. It can lie outside the clip.
-std::int64_t frameOf(const Sequence&, const Clip&, const Pose&);
+std::int64_t frameOf(const Sequence&, const Clip&, const Rational& at);
+// The same for the line of a sound.
+std::vector<VolumePoint> withVolume(const Sequence&, const Clip&, std::int64_t frame, const Rational& volume);
+std::vector<VolumePoint> withoutVolume(const Sequence&, const Clip&, std::int64_t frame);
+// The points of a line in frames after the start of the clip, in the order in which they
+// are heard, and the factor at a moment.
+std::vector<std::pair<double, double>> volumeLine(const Sequence&, const Clip&);
+double along(const std::vector<std::pair<double, double>>& line, double moment);
 bool equal(const Sequence&, const Sequence&);
 // Stable across runs and platforms. Covers everything that defines the edit.
 std::uint64_t digest(const Sequence&);

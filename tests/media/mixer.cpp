@@ -398,6 +398,32 @@ int main() {
         }
     }
 
+    { // Every sample follows the line of its moment in the file.
+        for (const auto& [speed, reversed] : {std::pair{Rational{1}, false}, std::pair{Rational{2}, false}, std::pair{Rational(3, 2), true}}) {
+            Edit e = edit(Rational{25}, 48000);
+            Clip clip{{}, {}, e.asset, {3, 23}, Rational(1, 10), speed, reversed};
+            CHECK(e.apply(InsertClip{e.track, clip}));
+            const auto flat = mixer(e, file).read(0, 48000);
+            CHECK(e.session.undo(e.session.revision()));
+            clip.levels.line = {{Rational(3, 10), Rational(1, 5)}, {Rational(1, 2), Rational(3, 2)}, {Rational(7, 10), Rational{0}}};
+            CHECK(e.apply(InsertClip{e.track, clip}));
+            Mixer m = mixer(e, file);
+            std::vector<float> lined;
+            for (int at = 0; at < 48000; at += 4800) {
+                const auto part = m.read(at, 4800);
+                CHECK(part);
+                lined.insert(lined.end(), part->begin(), part->end());
+            }
+            const double fast = static_cast<double>(speed.num()) / static_cast<double>(speed.den());
+            for (int i = 3 * 1920; i < 23 * 1920; ++i) {
+                const double played = (reversed ? 23 * 1920 - i : i - 3 * 1920) / 48000. * fast + .1;
+                const double factor = played < .3 ? .2 : played < .5 ? .2 + (played - .3) * 6.5 : played < .7 ? 1.5 - (played - .5) * 7.5 : 0;
+                for (const int c : {0, 1})
+                    CHECK(std::abs(static_cast<double>(lined[static_cast<std::size_t>(i * 2 + c)]) - factor * static_cast<double>((*flat)[static_cast<std::size_t>(i * 2 + c)])) < 1e-5);
+            }
+        }
+    }
+
     { // Music goes down before a voice and comes back after it, but not in a short pause.
         for (const int hz : {48000, 44100}) {
             AudioFixture song, talk;

@@ -103,7 +103,7 @@ void Timeline::listen() {
         }
 }
 
-double Timeline::loudness(const Sequence& sequence, const Clip& clip, double from, double to) const {
+double Timeline::loudness(const Sequence& sequence, const Clip& clip, double from, double to, double factor) const {
     const auto shape = shapes_.find(clip.asset);
     if (shape == shapes_.end() || !shape->second) return 0;
     const auto real = [](const Rational& value) { return static_cast<double>(value.num()) / static_cast<double>(value.den()); };
@@ -111,7 +111,7 @@ double Timeline::loudness(const Sequence& sequence, const Clip& clip, double fro
     const auto head = static_cast<double>(clip.frames.start), tail = static_cast<double>(clip.frames.end);
     const double low = start + (clip.reversed ? tail - to : from - head) * step;
     // The shape holds square roots, which leave quiet sounds visible.
-    return std::min(1., shape->second->peak(low, low + (to - from) * step) * std::sqrt(real(clip.levels.volume)));
+    return std::min(1., shape->second->peak(low, low + (to - from) * step) * std::sqrt(real(clip.levels.volume) * factor));
 }
 
 qreal Timeline::framesPerSecond() const {
@@ -436,9 +436,38 @@ void Timeline::setMoving(bool moving) {
     Q_EMIT selectionChanged(); // the box shows what is stored
 }
 
+QVariantMap Timeline::line() const {
+    const auto current = chosen();
+    const auto sequence = editor_ ? editor_->sequence() : nullptr;
+    if (!current || sequence->tracks[current->track]->kind != TrackKind::Audio) return {};
+    const auto points = current->clip.levels.line.size();
+    const bool here = onSelected() && withoutVolume(*sequence, current->clip, playhead_).size() != points;
+    return {{QStringLiteral("points"), static_cast<int>(points)}, {QStringLiteral("here"), here}, {QStringLiteral("inside"), onSelected()}};
+}
+
+bool Timeline::vary(std::vector<VolumePoint> line) {
+    const auto current = chosen();
+    if (!current) return false;
+    Levels levels = current->clip.levels;
+    levels.line = std::move(line);
+    return bool(editor_->apply(PlaceClip{selected_, current->clip.placement, levels, current->clip.path}));
+}
+
+void Timeline::setVarying(bool varying) {
+    const auto current = chosen();
+    if (current && varying == current->clip.levels.line.empty() && onSelected())
+        vary(varying ? withVolume(*editor_->sequence(), current->clip, playhead_, Rational{1}) : std::vector<VolumePoint>{});
+    Q_EMIT selectionChanged(); // the box shows what is stored
+}
+
 void Timeline::removePoint() {
     const auto current = chosen();
     if (!current || !onSelected()) return;
+    if (!current->clip.levels.line.empty()) {
+        auto line = withoutVolume(*editor_->sequence(), current->clip, playhead_);
+        if (line.size() != current->clip.levels.line.size()) vary(std::move(line));
+        return;
+    }
     const std::vector<Pose> path = withoutPose(*editor_->sequence(), current->clip, playhead_);
     if (path.size() == current->clip.path.size()) return;
     if (path.empty()) return setMoving(false);
@@ -455,8 +484,11 @@ void Timeline::goToPoint(int direction) {
     const auto current = chosen();
     if (!current) return;
     std::optional<std::int64_t> nearest;
-    for (const Pose& pose : current->clip.path) {
-        const std::int64_t frame = frameOf(*editor_->sequence(), current->clip, pose);
+    std::vector<Rational> moments;
+    for (const Pose& pose : current->clip.path) moments.push_back(pose.at);
+    for (const VolumePoint& point : current->clip.levels.line) moments.push_back(point.at);
+    for (const Rational& moment : moments) {
+        const std::int64_t frame = frameOf(*editor_->sequence(), current->clip, moment);
         if (frame < current->clip.frames.start || frame >= current->clip.frames.end) continue; // cut off
         if (direction < 0 ? frame < playhead_ && (!nearest || frame > *nearest) : frame > playhead_ && (!nearest || frame < *nearest)) nearest = frame;
     }
@@ -508,6 +540,11 @@ QVariantMap Timeline::levels() const {
     const Levels& levels = current->clip.levels;
     if (editor_->sequence()->tracks[current->track]->kind == TrackKind::Audio) {
         values.insert(QStringLiteral("volume"), 100. * static_cast<double>(levels.volume.num()) / static_cast<double>(levels.volume.den()));
+        if (!levels.line.empty()) {
+            const Range& frames = current->clip.frames;
+            const auto frame = std::clamp(playhead_, frames.start, frames.end - 1) - frames.start;
+            values.insert(QStringLiteral("here"), 100. * along(volumeLine(*editor_->sequence(), current->clip), static_cast<double>(frame) + .5));
+        }
         values.insert(QStringLiteral("balance"), 100. * static_cast<double>(levels.balance.num()) / static_cast<double>(levels.balance.den()));
         values.insert(QStringLiteral("under"), static_cast<double>(levels.under));
         values.insert(QStringLiteral("lowCut"), static_cast<double>(levels.lowCut));
@@ -680,6 +717,13 @@ void Timeline::setLevel(const QString& name, double value) {
         const auto ids = takes();
         const auto& all = editor_->sequence()->tracks[current->track]->clips;
         if (ids.empty() || std::ranges::all_of(all, [&](const Clip& c) { return c.asset != clip.asset || (c.levels.even == even && c.levels.usual == usual); }) || !editor_->apply(SetEven{ids, even, usual})) Q_EMIT selectionChanged();
+        return;
+    }
+    if (name == QStringLiteral("here")) {
+        if (!onSelected()) {
+            editor_->tell(tr("Move the playhead onto the clip first. This volume belongs to one moment"));
+            Q_EMIT selectionChanged(); // the field shows what is stored
+        } else vary(withVolume(*editor_->sequence(), clip, playhead_, Rational(std::llround(value * 10), 1000)));
         return;
     }
     Levels levels = clip.levels;
@@ -884,7 +928,7 @@ void Timeline::resetSelected() {
 void Timeline::setPlayhead(std::int64_t frame) {
     playhead_ = std::max<std::int64_t>(0, frame);
     Q_EMIT viewChanged();
-    if (const auto current = chosen(); current && !current->clip.path.empty()) Q_EMIT selectionChanged(); // it looks different here
+    if (const auto current = chosen(); current && !(current->clip.path.empty() && current->clip.levels.line.empty())) Q_EMIT selectionChanged(); // it is different here
     update();
 }
 
@@ -1386,9 +1430,10 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
             if (track.kind == TrackKind::Audio) {
                 // The sound stays in place when an edge is dragged.
                 const qreal moved = edge_ == Edge::None ? shift : 0;
+                const auto volumes = volumeLine(*sequence, *clip);
                 for (qreal x = std::floor(std::max(left, 0.) / 2) * 2 + 2; x + 2 <= std::min(right - 2, width()); x += 2) {
                     const qreal frames = origin_ + x / zoom_ - moved;
-                    const qreal height = std::round(15 * loudness(*sequence, *clip, frames, frames + 2 / zoom_));
+                    const qreal height = std::round(15 * loudness(*sequence, *clip, frames, frames + 2 / zoom_, along(volumes, frames + 1 / zoom_ - static_cast<qreal>(clip->frames.start))));
                     if (height > 0) boxes.push_back({{x, top + row / 2 - height, 2, 2 * height}, heard ? QColor(0x4f, 0xb3, 0xa6) : QColor(0x6a, 0x72, 0x7c)});
                 }
             }
@@ -1404,11 +1449,11 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
                 const qreal low = std::max(left, 0.), high = std::min(right, (static_cast<qreal>(end) - origin_) * zoom_);
                 if (high > low + 4) boxes.push_back({{low + 2, top + 5, high - low - 4, row - 10}, QColor(0x5f, 0x8f, 0xb8)});
             }
-            // The points of a movement. More of them than pixels add nothing.
+            // The points of a movement or of a volume. More of them than pixels add nothing.
             qreal point = left - row;
             if (!drag_ || edge_ == Edge::None)
-                for (const Pose& pose : clip->path) {
-                    const std::int64_t at = frameOf(*sequence, *clip, pose);
+                for (std::size_t i = 0; i < clip->path.size() + clip->levels.line.size(); ++i) {
+                    const std::int64_t at = frameOf(*sequence, *clip, i < clip->path.size() ? clip->path[i].at : clip->levels.line[i - clip->path.size()].at);
                     if (at < clip->frames.start || at >= clip->frames.end) continue;
                     const qreal middle = (static_cast<qreal>(at) + .5 + shift - origin_) * zoom_;
                     if (middle < left || middle > right || std::abs(middle - point) < 2) continue;
