@@ -30,6 +30,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Volume for each sound, and fades for sounds and pictures.
 - Balance between the left and the right side for each sound.
 - The loudness of a recording in LUFS, and a button that sets its volume for online video, podcasts or television.
+- Go to a time or a frame by typing it.
 - Move a cut between two clips, or the content of a clip, while everything else stays in place.
 - Tracks scroll when they do not all fit in the window.
 - A [user guide](docs/USER_GUIDE.md) for a first edit.

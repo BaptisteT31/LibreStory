@@ -301,6 +301,7 @@ ApplicationWindow {
                 [qsTr("Space"), qsTr("Play or pause")],
                 [qsTr("Left, Right"), qsTr("One frame back or forward, ten with Shift")],
                 [qsTr("Page Up, Page Down"), qsTr("Previous or next start or end of a clip")],
+                [qsTr("G"), qsTr("Go to a time, such as 1:15.5, +2 or 120f for a frame")],
                 [qsTr("Home, End"), qsTr("Start or end of the edit")],
                 [qsTr("Ctrl+Left, Ctrl+Right"), qsTr("Previous or next marker")],
                 [qsTr("Up, Down"), qsTr("Select the clip or the gap under the playhead, line by line. With Shift, add the clip")],
@@ -1060,12 +1061,40 @@ ApplicationWindow {
                 height: 28
                 leftPadding: 8
                 verticalAlignment: Text.AlignVCenter
-                text: Math.floor(timeline.seconds / 60) + ":" + (timeline.seconds % 60).toFixed(3).padStart(6, "0")
+                // Rounded first, because 59.9996 seconds are one minute.
+                readonly property int thousandths: Math.round(timeline.seconds * 1000)
+                text: Math.floor(thousandths / 60000) + ":" + (thousandths % 60000 / 1000).toFixed(3).padStart(6, "0")
                 font.family: "Consolas"
                 Accessible.name: qsTr("Playhead at %1, frame %2").arg(text).arg(timeline.playhead)
-                HoverHandler { id: overTime }
-                ToolTip.visible: overTime.hovered
-                ToolTip.text: qsTr("frame %1").arg(timeline.playhead)
+                HoverHandler { id: overTime; cursorShape: Qt.IBeamCursor }
+                TapHandler { onTapped: wanted.edit() }
+                ToolTip.visible: overTime.hovered && !wanted.visible
+                ToolTip.text: qsTr("frame %1. Click or press G to go to a time").arg(timeline.playhead)
+                TextField {
+                    id: wanted
+                    objectName: "wantedTime"
+                    function edit() {
+                        text = parent.text;
+                        visible = true;
+                        forceActiveFocus();
+                        selectAll();
+                    }
+                    function finish() {
+                        visible = false;
+                        timeline.forceActiveFocus();
+                    }
+                    visible: false
+                    anchors.fill: parent
+                    leftPadding: 8
+                    topPadding: 0
+                    bottomPadding: 0
+                    font.family: "Consolas"
+                    maximumLength: 20
+                    Accessible.name: qsTr("Go to a time")
+                    onAccepted: timeline.goToTime(text) ? finish() : selectAll()
+                    onActiveFocusChanged: if (!activeFocus) visible = false
+                    Keys.onEscapePressed: finish()
+                }
             }
             // The names scroll with their tracks.
             Item {
@@ -1290,6 +1319,7 @@ ApplicationWindow {
                     else if (event.key === Qt.Key_Z && plain) zoomToFit();
                     else if (event.key === Qt.Key_Q && plain) trimToPlayhead(true);
                     else if (event.key === Qt.Key_W && plain) trimToPlayhead(false);
+                    else if (event.key === Qt.Key_G && plain) wanted.edit();
                     else if (event.key === Qt.Key_E && plain) rollToPlayhead();
                     else if (event.key === Qt.Key_X && !(event.modifiers & Qt.ControlModifier)) slipSelected(-far);
                     else if (event.key === Qt.Key_C && !(event.modifiers & Qt.ControlModifier)) slipSelected(far);

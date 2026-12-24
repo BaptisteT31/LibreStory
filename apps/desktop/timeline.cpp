@@ -3,6 +3,7 @@
 
 #include <QMouseEvent>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSGRectangleNode>
 #include <QStyleHints>
 #include <QGuiApplication>
@@ -807,6 +808,35 @@ void Timeline::goTo(qint64 frame) {
     setPlayhead(frame);
     const qreal x = (static_cast<qreal>(playhead_) - origin_) * zoom_;
     if (x < 0 || x > width()) setView(static_cast<qreal>(playhead_) - width() / zoom_ / 2, zoom_);
+}
+
+bool Timeline::goToTime(const QString& text) {
+    const auto sequence = editor_ ? editor_->sequence() : nullptr;
+    if (!sequence) return false;
+    static const QRegularExpression time(QStringLiteral(R"(^([+-]?)(?:(\d{1,4}):)?(?:(\d{1,4}):)?(\d{1,6})(?:[.,](\d{1,6}))?$)"));
+    static const QRegularExpression count(QStringLiteral(R"(^([+-]?)(\d{1,9}) ?f$)"), QRegularExpression::CaseInsensitiveOption);
+    std::int64_t frames = 0;
+    QString sign;
+    if (const auto found = count.match(text.trimmed()); found.hasMatch()) {
+        sign = found.captured(1);
+        frames = found.captured(2).toLongLong();
+    } else if (const auto parts = time.match(text.trimmed()); parts.hasMatch()) {
+        sign = parts.captured(1);
+        const bool hours = !parts.captured(3).isEmpty();
+        const std::int64_t minutes = hours ? parts.captured(2).toLongLong() * 60 + parts.captured(3).toLongLong() : parts.captured(2).toLongLong();
+        const std::int64_t micros = (minutes * 60 + parts.captured(4).toLongLong()) * 1000000 + parts.captured(5).leftJustified(6, QLatin1Char('0')).toLongLong();
+        try {
+            frames = floor(Rational(micros, 1000000) * sequence->rate + Rational{1, 2});
+        } catch (const std::overflow_error&) {
+            editor_->tell(tr("This time is too long"));
+            return false;
+        }
+    } else {
+        editor_->tell(tr("Write a time such as 1:15.5, +2 for two seconds later, or 120f for a frame"));
+        return false;
+    }
+    goTo(std::min(sign.isEmpty() ? frames : playhead_ + (sign == QStringLiteral("-") ? -frames : frames), lengthOf(*sequence)));
+    return true;
 }
 
 void Timeline::splitAtPlayhead() {
