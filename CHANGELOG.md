@@ -30,6 +30,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Volume for each sound, and fades for sounds and pictures.
 - Balance between the left and the right side for each sound.
 - The loudness of a recording in LUFS, and a button that sets its volume for online video, podcasts or television.
+- Playback of heavy videos: a slow picture no longer holds up those that are ready.
 - Less noise: a fan or hiss behind a voice gets lower. Projects are written as schema 20.
 - Exports with colors or a green screen are faster.
 - Points of a movement or of a volume can be dragged on the clip.

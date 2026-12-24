@@ -52,6 +52,8 @@ public:
     qint64 shownFrame() const { return shownFrame_; }
     // True when the newest request is on screen.
     bool settled() const { return wanted_ == published_; }
+    // How many finished pictures wait for their frame.
+    std::size_t prepared();
 
 Q_SIGNALS:
     void editorChanged();
@@ -68,20 +70,39 @@ protected:
 private:
     static constexpr std::int64_t lookahead = 8; // frames
     static constexpr std::int64_t preparation = 60; // frames, because opening a long file takes a while
-    struct Job {
-        std::uint64_t number = 0;
+    using Sizes = std::vector<std::pair<ClipId, QSize>>; // of the pictures on screen
+    struct Moment {
         std::int64_t frame = 0;
         Renderer::Targets layers;
-        std::vector<Renderer::Targets> next;
+    };
+    struct Job {
+        std::uint64_t number = 0;
+        Moment now;
+        std::vector<Moment> next;
         std::vector<Renderer::Target> soon; // clips that a crossfade brings in
         QSize size;
         std::stop_token stop;
+        std::shared_ptr<const Sequence> sequence;
+        bool done = false; // the picture of `now` is on screen
+    };
+    // A finished picture that waits for its frame, so that a slow one after it does
+    // not hold it up.
+    struct Ready {
+        std::shared_ptr<const Sequence> sequence;
+        std::int64_t frame = 0;
+        QSize size;
+        QImage image;
+        Sizes sizes;
     };
     void request();
-    using Sizes = std::vector<std::pair<ClipId, QSize>>; // of the pictures on screen
     void publish(std::uint64_t number, std::int64_t frame, QImage, const QString& message, Sizes sizes);
     void work(std::stop_token);
     bool superseded();
+    using Finished = std::tuple<QImage, QString, Sizes>; // the text says why something is missing
+    // Decodes and composes.
+    Finished finish(const Moment&, const Job&);
+    // The same from `ready_`, or nothing.
+    Finished stored(const Moment&, const Job&);
 
     Editor* editor_ = nullptr;
     qint64 frame_ = 0;
@@ -100,6 +121,7 @@ private:
     std::mutex mutex_;
     std::condition_variable_any wake_;
     std::optional<Job> waiting_;
+    std::vector<Ready> ready_;
     bool release_ = false; // close all files, so that the folder of a closed project can move
     Renderer renderer_; // worker only
     std::jthread worker_;       // last, so that it starts after the rest
