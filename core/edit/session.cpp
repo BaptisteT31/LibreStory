@@ -87,6 +87,7 @@ Clip trimmedTail(const Sequence& sequence, Clip clip, std::int64_t delta) {
 // The first point of a path decides what the clip itself says.
 void follow(Clip& clip, const std::vector<Pose>& path) {
     clip.path = path;
+    clip.smooth = clip.smooth && !path.empty();
     if (path.empty()) return;
     clip.placement = path.front().placement;
     if (clip.cover) {
@@ -470,12 +471,22 @@ struct Builder {
                 clip.text.content = other.text.content;
                 clip.placement = like->placement;
                 clip.path = like->path;
+                clip.smooth = like->smooth;
                 if (clip != other) change({track->id, &other}, clip);
             }
             if (changes.empty()) throw Rejected{Error::InvalidArgument}; // they already look the same
             return;
         }
         throw Rejected{Error::UnknownClip};
+    }
+
+    void operator()(const SmoothClip& command) {
+        for (const auto& member : group(sequence, command.clip)) {
+            if (member.clip->id != command.clip) continue;
+            Clip clip = *member.clip;
+            clip.smooth = command.smooth;
+            change(member, clip);
+        }
     }
 
     void operator()(const CoverClip& command) {
@@ -525,12 +536,14 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
             cover.blur < none || cover.blur > Rational(1, 2))
             throw Rejected{Error::InvalidArgument};
     }
+    if (clip.smooth && clip.path.empty()) throw Rejected{Error::InvalidArgument};
     if (!clip.path.empty()) {
         const Pose& first = clip.path.front();
         if (clip.path.size() > longestPath || first.placement != clip.placement) throw Rejected{Error::InvalidArgument};
         for (const Pose& pose : clip.path) {
             Clip still = clip;
             still.path.clear();
+            still.smooth = false;
             still.placement = pose.placement;
             still.cover.width = pose.width;
             still.cover.height = pose.height;
@@ -728,13 +741,15 @@ constexpr std::pair<Rational Pose::*, Rational Placement::*> moving[] = {
 Clip posed(const Sequence& sequence, const Clip& clip, std::int64_t frame) {
     Clip still = clip;
     still.path.clear();
+    still.smooth = false;
     if (clip.path.empty()) return still;
     const auto [from, to] = shownAt(sequence, clip, frame);
     const Rational middle = (from + to) / Rational{2};
     const auto after = std::partition_point(clip.path.begin(), clip.path.end(), [&](const Pose& pose) { return pose.at <= middle; });
     Pose now = after == clip.path.begin() ? *after : *std::prev(after);
     if (after != clip.path.begin() && after != clip.path.end() && now.at != middle) { // exact at a point
-        const double share = real(middle - now.at) / real(after->at - now.at);
+        double share = real(middle - now.at) / real(after->at - now.at);
+        if (clip.smooth) share *= share * (3 - 2 * share); // no speed at either end
         for (const auto& [own, placed] : moving) {
             Rational& value = own ? now.*own : now.placement.*placed;
             const Rational& next = own ? (*after).*own : after->placement.*placed;
@@ -827,6 +842,7 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(std::uint64_t{clip.text.color});
             hash.add(std::uint64_t{clip.text.box});
             for (const Rational& value : {clip.cover.width, clip.cover.height, clip.cover.blur}) hash.add(value);
+            hash.add(std::uint64_t{clip.smooth});
             hash.add(std::uint64_t{clip.path.size()});
             for (const Pose& pose : clip.path) {
                 hash.add(pose.at);

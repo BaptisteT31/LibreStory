@@ -1006,6 +1006,20 @@ ApplicationWindow {
                     onClicked: timeline.removePoint()
                 }
             }
+            CheckBox {
+                objectName: "smooth"
+                visible: (timeline.path.points ?? 0) > 0
+                enabled: placing.enabled
+                Layout.columnSpan: 2
+                Layout.leftMargin: 4
+                text: qsTr("Start and stop gently")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Slows down before each point and speeds up after it")
+                checked: timeline.path.smooth ?? false
+                focusPolicy: Qt.TabFocus
+                nextCheckState: () => checkState // stays as stored until the edit is done
+                onClicked: timeline.setSmooth(!checked)
+            }
             RowLayout {
                 Layout.columnSpan: 2
                 Layout.leftMargin: 8

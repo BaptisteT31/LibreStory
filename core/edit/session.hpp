@@ -67,8 +67,10 @@ struct WriteText { ClipId clip; Text text; };
 struct StyleTexts { ClipId like; };
 // Moves or changes a clip that already is a cover.
 struct CoverClip { ClipId clip; Placement placement; Cover cover; std::vector<Pose> path = {}; };
+// Of a clip with a path. Without its path a clip is no longer smooth.
+struct SmoothClip { ClipId clip; bool smooth = true; };
 using Command = std::variant<std::vector<InsertClip>, RemoveClip, CutParts, CloseGap, MoveClip, LinkClips, SplitClip,
-                             TrimHead, TrimTail, RollTail, SlipClip, SpeedClip, PlaceClip, SetVolume, SetLowCut, SetEven, WriteText, StyleTexts, CoverClip>;
+                             TrimHead, TrimTail, RollTail, SlipClip, SpeedClip, PlaceClip, SetVolume, SetLowCut, SetEven, WriteText, StyleTexts, CoverClip, SmoothClip>;
 
 // The frame after the last one of all clips.
 std::int64_t lengthOf(const Sequence&);

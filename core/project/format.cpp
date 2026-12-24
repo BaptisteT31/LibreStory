@@ -211,7 +211,7 @@ std::string text(const Clip& clip) {
            ",\"asset\":" + std::to_string(clip.asset.value) + ",\"start\":" + std::to_string(clip.frames.start) +
            ",\"end\":" + std::to_string(clip.frames.end) + ",\"in\":" + text(clip.sourceIn) +
            ",\"speed\":" + text(clip.speed) + ",\"reversed\":" + (clip.reversed ? "true" : "false") +
-           text(clip.placement) + text(clip.levels) + text(clip.text) + text(clip.cover) + text(clip.path) + "}";
+           text(clip.placement) + text(clip.levels) + text(clip.text) + text(clip.cover) + text(clip.path) + (clip.smooth ? ",\"smooth\":true}" : "}");
 }
 
 std::string text(const std::optional<Clip>& clip) { return clip ? text(*clip) : "null"; }
@@ -271,7 +271,8 @@ Clip clip(const Json& json) {
             levels(json),
             words(json),
             cover(json),
-            path(json)};
+            path(json),
+            json.has("smooth") && json["smooth"].as<bool>()};
 }
 
 std::optional<Clip> optionalClip(const Json& json) {
