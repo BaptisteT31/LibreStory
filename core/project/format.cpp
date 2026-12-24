@@ -214,7 +214,8 @@ std::string text(const std::vector<Pose>& path) {
 std::string text(const Grade& grade) {
     if (grade == Grade{}) return {};
     return ",\"grade\":{\"brightness\":" + text(grade.brightness) + ",\"contrast\":" + text(grade.contrast) +
-           ",\"saturation\":" + text(grade.saturation) + ",\"warmth\":" + text(grade.warmth) + "}";
+           ",\"saturation\":" + text(grade.saturation) + ",\"warmth\":" + text(grade.warmth) +
+           ",\"noGreen\":" + text(grade.noGreen) + ",\"noBlue\":" + text(grade.noBlue) + "}";
 }
 
 std::string text(const Clip& clip) {
@@ -278,7 +279,8 @@ std::vector<Pose> path(const Json& json) {
 Grade grade(const Json& json) {
     if (!json.has("grade")) return {};
     const Json& found = json["grade"];
-    return {found["brightness"].rational(), found["contrast"].rational(), found["saturation"].rational(), found["warmth"].rational()};
+    return {found["brightness"].rational(), found["contrast"].rational(), found["saturation"].rational(), found["warmth"].rational(),
+            found.has("noGreen") ? found["noGreen"].rational() : Rational{0}, found.has("noBlue") ? found["noBlue"].rational() : Rational{0}};
 }
 
 Clip clip(const Json& json) {

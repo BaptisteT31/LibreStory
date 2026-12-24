@@ -647,7 +647,7 @@ void colorsBelongToPictures() {
     Fixture f;
     const ClipId first = f.pair({0, 50}, Rational{0}), second = f.pair({50, 90}, Rational{0});
     const auto before = f.session.snapshot();
-    const Grade grade{Rational(1, 2), Rational{-1}, Rational{1}, Rational(-1, 3)};
+    const Grade grade{Rational(1, 2), Rational{-1}, Rational{1}, Rational(-1, 3), Rational(1, 2), Rational{1}};
     CHECK(f.apply(SetGrade{{first, second}, grade}) && f.clips(0)[0].grade == grade && f.clips(0)[1].grade == grade && digest(*f.session.snapshot()) != digest(*before));
     CHECK(f.apply(SplitClip{first, 20}) && f.clips(0)[1].grade == grade && f.session.undo(f.session.revision()));
     CHECK(!f.apply(SetGrade{{first}, grade}) && !f.apply(SetGrade{{f.clips(1)[0].id}, grade})); // already so, and a sound
@@ -655,6 +655,12 @@ void colorsBelongToPictures() {
         for (const std::int64_t value : {-2, 2}) {
             Grade bad;
             bad.*field = Rational{value};
+            CHECK(!f.apply(SetGrade{{first}, bad}));
+        }
+    for (const auto field : {&Grade::noGreen, &Grade::noBlue})
+        for (const Rational& value : {Rational(-1, 100), Rational(101, 100)}) {
+            Grade bad;
+            bad.*field = value;
             CHECK(!f.apply(SetGrade{{first}, bad}));
         }
     Clip words{{}, {}, f.asset, {100, 120}, Rational{0}, Rational{1}, false};

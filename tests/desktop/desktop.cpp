@@ -1061,6 +1061,40 @@ int main(int argc, char** argv) {
                     CHECK(off / static_cast<double>(wanted.pixels.size()) < 2);
                 }
                 CHECK(editor.undo() && editor.undo() && editor.undo() && middle() == plain);
+                { // A blue screen above that picture lets it through.
+                    timeline->setGrade(QStringLiteral("warmth"), -100);
+                    timeline->setGrade(QStringLiteral("saturation"), 100);
+                    CHECK(exporter->start(url("blue.mkv"), 0, 1, 0, 2));
+                    wait([&] { return !exporter->running(); });
+                    CHECK(exporter->succeeded());
+                    Session screen = *Session::restore(high, 1, 1);
+                    const TrackId below = screen.addTrack(TrackKind::Video), above = screen.addTrack(TrackKind::Video);
+                    const AssetId game = *screen.addAsset({Rational{0}, Rational(2, 25), file("graded.mkv").generic_string(), 0});
+                    const AssetId camera = *screen.addAsset({Rational{0}, Rational(2, 25), file("blue.mkv").generic_string(), 0});
+                    CHECK(screen.apply(screen.revision(), std::vector<InsertClip>{{below, {{}, {}, game, {0, 2}, Rational{0}, Rational{1}, false}},
+                                                                                 {above, {{}, {}, camera, {0, 2}, Rational{0}, Rational{1}, false}}}));
+                    CHECK(place.mkdir(QStringLiteral("blue-screen")));
+                    CHECK(ProjectStore::create(files, file("blue-screen"), screen));
+                    CHECK(editor.openProject(url("blue-screen")));
+                    timeline->goTo(0);
+                    const QColor hidden = middle();
+                    CHECK(hidden.blue() > hidden.red() + 30);
+                    QTest::mouseClick(window, Qt::LeftButton, {}, at(1, 1));
+                    timeline->goTo(0);
+                    timeline->setGrade(QStringLiteral("noBlue"), 100);
+                    CHECK(clips(editor, 1)[0].grade.noBlue == Rational{1} && clips(editor, 0)[0].grade == Grade{});
+                    const QColor through = middle();
+                    save("window-screen.png");
+                    CHECK(std::abs(through.red() - warm.red()) < 6 && std::abs(through.green() - warm.green()) < 6 && std::abs(through.blue() - warm.blue()) < 6);
+                    CHECK(exporter->start(url("through.mkv"), 0, 1, 0, 2));
+                    wait([&] { return !exporter->running(); });
+                    auto keyed = std::move(VideoReader::open(file("through.mkv"), 0)).value();
+                    const auto out = toImage(*keyed.read(0), keyed.info(), 160, 320);
+                    CHECK(out && std::abs(static_cast<int>(out->pixels[160 * 160 + 80] >> 16 & 255) - warm.red()) < 8 && std::abs(static_cast<int>(out->pixels[160 * 160 + 80] & 255) - warm.blue()) < 8);
+                    CHECK(editor.openProject(url("upright")));
+                    timeline->goTo(0);
+                    QTest::mouseClick(window, Qt::LeftButton, {}, at(5, 0));
+                }
             }
             timeline->goTo(70); // not on the clip
             wait([&] { return preview->settled(); });

@@ -5,9 +5,13 @@
 
 namespace librestory {
 
-// The picture with other colors. The opacity of its pixels stays.
+// The picture with other colors. The opacity of its pixels stays, except for noGreen and
+// noBlue.
 //
-// In this order, on coded values from 0 to 1: warmth multiplies red by 1 + w / 4 and
+// In this order, on coded values from 0 to 1. With noGreen = n above 0, a pixel whose green
+// is e above its red and its blue is transparent from e = h on, opaque up to e = h / 4, and
+// even in between, where h = .42 - .4 n. Its green is lowered by e, so that no green light
+// stays at the edges. noBlue is the same for blue. Then warmth multiplies red by 1 + w / 4 and
 // blue by 1 - w / 4. Brightness is the power 2^-b, so black and white stay. Contrast
 // scales the distance from the middle by 1 + c, and saturation that from the gray of
 // the same luminance (BT.709 weights) by 1 + s.

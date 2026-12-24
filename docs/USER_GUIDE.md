@@ -62,6 +62,7 @@ If a recording has several sounds, such as a game and a microphone, the first on
 Click a picture clip, then drag the picture or one of its corners in the preview.
 
 - **Colors:** **Brightness**, **Contrast**, **Saturation** and **Warmth** change every part of the recording on the track.
+- **Green screen:** put your camera on a track above the game and set **No green (%)** to 50. Raise it if some green stays, and lower it if parts of you disappear. **No blue (%)** does the same for a blue screen.
 - **Text:** `T` adds five seconds of text at the playhead. Write at the right.
 - **Subtitles:** import an `.srt` file like any other file. To write one, export and choose **SRT, only the texts**.
 - **Hide something:** `B` adds a blurred area. Choose **Plain black** for passwords and names, because a weak blur can sometimes be read.

@@ -128,6 +128,35 @@ void colors() {
     veil.transparent = true;
     const Image light = graded(veil, {Rational(1, 2), Rational(1, 4), Rational{1}, {}});
     CHECK(light.transparent && at(light, 0, 0) >> 24 == 0x40 && (at(light, 0, 0) & 255) > 0x80 && (at(light, 0, 0) & 255) == (at(light, 0, 0) >> 16 & 255));
+    { // A green or blue screen, against the definition.
+        for (const double removed : {.01, .5, 1.}) {
+            const auto part = [&] { return Rational(std::llround(removed * 100), 100); };
+            for (int which = 0; which < 3; ++which) {
+                Grade grade;
+                if (which != 1) grade.noGreen = part();
+                if (which != 0) grade.noBlue = part();
+                const Image got = graded(picture, grade);
+                CHECK(got.transparent);
+                for (std::size_t i = 0; i < picture.pixels.size(); ++i) {
+                    const std::uint32_t was = picture.pixels[i], now = got.pixels[i];
+                    const double r = (was >> 16 & 255) / 255., g = (was >> 8 & 255) / 255., b = (was & 255) / 255., h = .42 - .4 * removed;
+                    const double more = std::max({0., which != 1 ? g - std::max(r, b) : 0, which != 0 ? b - std::max(r, g) : 0});
+                    CHECK(std::abs((was >> 24) * std::clamp((h - more) / (h * .75), 0., 1.) - (now >> 24)) < 1.6);
+                    CHECK((now >> 16 & 255) == (was >> 16 & 255));
+                    CHECK((now >> 8 & 255) == (which != 1 ? std::min(was >> 8 & 255, std::max(was >> 16 & 255, was & 255)) : was >> 8 & 255));
+                    CHECK((now & 255) == (which != 0 ? std::min(was & 255, std::max(was >> 16 & 255, was >> 8 & 255)) : was & 255));
+                }
+            }
+        }
+        // Usual screens go, in light and in shadow. Skin, gray and white stay.
+        const Grade half{{}, {}, {}, {}, Rational(1, 2), Rational(1, 2)};
+        for (const std::uint32_t gone : {0xff00b140u, 0xff3c8c50u, 0xff2850b4u}) CHECK(at(graded(plain(1, 1, gone), half), 0, 0) >> 24 < 26);
+        for (const std::uint32_t kept : {0xffffffffu, 0xff808080u, 0xffe0ac90u, 0xff5c3a28u, 0xff000000u}) CHECK(at(graded(plain(1, 1, kept), half), 0, 0) == kept);
+        // What lies below shows, and the edge has no green light.
+        const Image back = plain(4, 4, 0xffc02010), front = graded(plain(4, 4, 0xff00b140), half);
+        CHECK(!covers({&front, {}}, 4, 4));
+        CHECK(at(compose(std::array{Drawing{&back, {}}, Drawing{&front, {}}}, 4, 4), 2, 2) == 0xffc02010);
+    }
     const Image large = noise(1920, 1080, random);
     std::vector<double> times;
     for (int i = 0; i < 21; ++i) {

@@ -120,7 +120,7 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
     const auto fills = [&](const Target& target) {
         const QSize known = sizeOf(target);
         const Image shape{known.width(), known.height(), {}};
-        return !known.isEmpty() && covers({&shape, target.placement}, size.width(), size.height());
+        return !known.isEmpty() && target.grade.noGreen == Rational{0} && target.grade.noBlue == Rational{0} && covers({&shape, target.placement}, size.width(), size.height());
     };
     // Whether the target after this one is the other clip of a crossfade.
     const auto paired = [&](std::size_t i) {
