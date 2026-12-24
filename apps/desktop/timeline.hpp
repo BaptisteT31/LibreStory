@@ -212,7 +212,7 @@ private:
     static constexpr qreal grip = 6; // pixels at the edge of a clip that trim it
     static constexpr qreal pull = 8; // pixels from which a dragged edge jumps to another one
     static constexpr qreal knob = 8; // side of the handles that change the fades
-    enum class Edge { None, Head, Tail, FadeIn, FadeOut };
+    enum class Edge { None, Head, Tail, FadeIn, FadeOut, Point };
     struct Hit {
         std::size_t track;
         Clip clip;
@@ -242,6 +242,13 @@ private:
     Edge edgeAt(const Clip&, QPointF) const;
     // Handle of a fade, inside its line. Empty if the clip is too narrow for it.
     QRectF handle(const Clip&, Edge) const;
+    // The moments in the file of the points of a clip, of its movement or of its volume.
+    static std::vector<Rational> moments(const Clip&);
+    // The point of the selected clip at a place of the view.
+    std::optional<std::size_t> pointAt(const Clip&, QPointF) const;
+    // The drag of a point, up to the next one or the end of the clip.
+    std::int64_t movable(const Clip&, std::int64_t delta) const;
+    void movePoint(std::int64_t delta);
     // The drag of a handle, as far as the clip and its other fade allow.
     std::int64_t fadable(const Clip&, std::int64_t delta) const;
     // The drag of an edge, as far as the neighbors and the file of the clip allow. In a
@@ -305,6 +312,7 @@ private:
     std::optional<std::int64_t> snapped_;   // frame that the drag holds on to
     std::optional<std::int64_t> beforeGrab_; // playhead, which a drag puts back
     Edge edge_ = Edge::None; // or fade that the drag changes, or the whole clip
+    std::size_t point_ = 0;  // that is dragged, among moments()
     std::optional<Cut> cut_; // that the drag of an edge rolls
     bool slip_ = false;      // the drag moves the content of the clip
     std::optional<std::size_t> dragTrack_; // where the selected clip would go, if not its own track
