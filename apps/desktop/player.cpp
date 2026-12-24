@@ -171,10 +171,7 @@ void Player::restart() {
 void Player::start() {
     halt();
     sequence_ = editor_->sequence();
-    end_ = 0;
-    if (sequence_)
-        for (const auto& track : sequence_->tracks)
-            if (!track->clips.empty()) end_ = std::max(end_, track->clips.back().frames.end);
+    end_ = sequence_ ? lengthOf(*sequence_) : 0;
     if (end_ == 0) return pause();
     frame_ = timeline_->playhead() < end_ ? timeline_->playhead() : 0;
     timeline_->goTo(frame_);

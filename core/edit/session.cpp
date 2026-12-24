@@ -569,6 +569,13 @@ private:
 
 } // namespace
 
+std::int64_t lengthOf(const Sequence& sequence) {
+    std::int64_t end = 0;
+    for (const auto& track : sequence.tracks)
+        if (!track->clips.empty()) end = std::max(end, track->clips.back().frames.end);
+    return end;
+}
+
 std::optional<Range> gapAt(const Track& track, std::int64_t frame) {
     const auto next = std::partition_point(track.clips.begin(), track.clips.end(), [&](const Clip& clip) { return clip.frames.end <= frame; });
     if (frame < 0 || next == track.clips.end() || next->frames.start <= frame) return std::nullopt;
