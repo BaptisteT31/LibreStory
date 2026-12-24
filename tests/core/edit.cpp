@@ -648,6 +648,10 @@ void severalSoundsGetOneVolume() {
     CHECK(f.apply(SetLowCut{{first, third}, 80}) && f.clips(1)[0].levels == (Levels{Rational(3, 2), 5, 7, 0, Rational{0}, 80}) && f.clips(1)[1].levels.lowCut == 0 && f.clips(1)[2].levels.lowCut == 80);
     for (const std::int64_t hz : {-80, 9, 501}) rejected(f, SetLowCut{{first}, hz}, Error::InvalidArgument);
     rejected(f, SetLowCut{{f.clips(0)[0].id}, 80}, Error::InvalidArgument);
+    CHECK(f.apply(SetUnder{{first}, 12}) && f.clips(1)[0].levels.under == 12 && f.clips(1)[1].levels.under == 0);
+    for (const std::int64_t decibels : {-1, 41}) rejected(f, SetUnder{{first}, decibels}, Error::InvalidArgument);
+    rejected(f, SetUnder{{f.clips(0)[0].id}, 12}, Error::InvalidArgument);
+    CHECK(f.session.undo(f.session.revision()));
     CHECK(f.apply(SetEven{{first, third}, Rational(1, 2), Rational{-18}}) && f.clips(1)[2].levels.even == Rational(1, 2) && f.clips(1)[2].levels.usual == Rational{-18} && f.clips(1)[1].levels.even == Rational{0});
     for (const auto& [even, usual] : {std::pair{Rational{2}, Rational{-18}}, {Rational{-1}, Rational{-18}}, {Rational{1}, Rational{1}}, {Rational{1}, Rational{-71}}, {Rational{0}, Rational{-18}}})
         rejected(f, SetEven{{first}, even, usual}, Error::InvalidArgument);

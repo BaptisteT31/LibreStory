@@ -60,6 +60,7 @@ struct PlaceClip {
 struct SetVolume { std::vector<ClipId> clips; Rational volume; };
 struct SetLowCut { std::vector<ClipId> clips; std::int64_t hz = 0; }; // 0, or 10 to 500
 struct SetEven { std::vector<ClipId> clips; Rational even, usual; };
+struct SetUnder { std::vector<ClipId> clips; std::int64_t decibels = 0; }; // 0 to 40
 // Of a clip that already shows text, and only of that one.
 struct WriteText { ClipId clip; Text text; };
 // Gives every other text on the track the look, the place and the path of this one. Their
@@ -70,7 +71,7 @@ struct CoverClip { ClipId clip; Placement placement; Cover cover; std::vector<Po
 // Of a clip with a path. Without its path a clip is no longer smooth.
 struct SmoothClip { ClipId clip; bool smooth = true; };
 using Command = std::variant<std::vector<InsertClip>, RemoveClip, CutParts, CloseGap, MoveClip, LinkClips, SplitClip,
-                             TrimHead, TrimTail, RollTail, SlipClip, SpeedClip, PlaceClip, SetVolume, SetLowCut, SetEven, WriteText, StyleTexts, CoverClip, SmoothClip>;
+                             TrimHead, TrimTail, RollTail, SlipClip, SpeedClip, PlaceClip, SetVolume, SetLowCut, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip>;
 
 // The frame after the last one of all clips.
 std::int64_t lengthOf(const Sequence&);

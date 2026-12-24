@@ -296,6 +296,99 @@ int main() {
         }
     }
 
+    { // Music goes down before a voice and comes back after it, but not in a short pause.
+        for (const int hz : {48000, 44100}) {
+            AudioFixture song, talk;
+            song.codec = talk.codec = "pcm_f32le";
+            for (int i = 0; i < 14 * 48000; ++i) {
+                const double at = i / 48000.;
+                const bool says = (at >= 5 && at < 6) || (at >= 7 && at < 8);
+                for (int c = 0; c < 2; ++c) song.samples.push_back(static_cast<float>(.2 * tone(at, 1000)));
+                talk.samples.push_back(static_cast<float>((says ? .3 : .002) * tone(at, 300))); // and the noise of a room
+                talk.samples.push_back(0); // the right side has only the music
+            }
+            const fs::path music = folder / "song.wav", voice = folder / "voice.wav";
+            write(music, song);
+            write(voice, talk);
+            Edit e = edit(Rational{25}, hz, Rational{14});
+            const AssetId words = *e.session.addAsset({Rational{0}, Rational{14}});
+            const TrackId second = e.session.addTrack(TrackKind::Audio);
+            const auto play = [&](std::int64_t under) {
+                Clip clip{{}, {}, e.asset, {0, 350}, Rational{0}, Rational{1}, false};
+                clip.levels.under = under;
+                CHECK(e.apply(InsertClip{e.track, clip}));
+            };
+            const auto listen = [&](int count) {
+                Mixer m;
+                m.load(e.session.snapshot(), {{e.asset, music}, {words, voice}});
+                std::vector<float> all;
+                for (int at = 0; at < 14 * hz; at += count) {
+                    const auto part = m.read(at, std::min(count, 14 * hz - at));
+                    CHECK(part);
+                    all.insert(all.end(), part->begin(), part->end());
+                }
+                return all;
+            };
+            CHECK(e.apply(InsertClip{second, {{}, {}, words, {0, 350}, Rational{0}, Rational{1}, false}}));
+            play(0);
+            const auto plain = listen(hz);
+            CHECK(e.session.undo(e.session.revision()));
+            play(12);
+            const auto low = listen(hz);
+            // By how much the right side is lower, in dB over a hundredth of a second.
+            const auto lower = [&](const std::vector<float>& sound, double seconds) {
+                double before = 0, after = 0;
+                const auto from = static_cast<std::size_t>(std::llround(seconds * hz));
+                for (std::size_t i = from; i < from + static_cast<std::size_t>(hz / 100); ++i) {
+                    before += static_cast<double>(plain[i * 2 + 1]) * static_cast<double>(plain[i * 2 + 1]);
+                    after += static_cast<double>(sound[i * 2 + 1]) * static_cast<double>(sound[i * 2 + 1]);
+                }
+                return 10 * std::log10(before / after);
+            };
+            for (const double at : {0., 2., 4.1, 9.3, 12., 13.9}) CHECK(std::abs(lower(low, at)) < .001);
+            for (double at = 4.8; at < 8.6; at += .05) CHECK(std::abs(lower(low, at) - 12) < .001);
+            CHECK(lower(low, 4.45) > 2 && lower(low, 4.55) < 10 && lower(low, 4.45) < lower(low, 4.55));
+            // Never a step, which would click.
+            for (double at = 0; at < 13.9; at += .01) CHECK(std::abs(lower(low, at + .01) - lower(low, at)) < 1);
+            // What is said stays as it is.
+            for (std::size_t i = 0; i < low.size(); i += 2) {
+                const double said = static_cast<double>(low[i]) - static_cast<double>(low[i + 1]);
+                CHECK(std::abs(said - (static_cast<double>(plain[i]) - static_cast<double>(plain[i + 1]))) < 1e-6);
+            }
+            // However it is read, also after a jump and after a read that was stopped.
+            CHECK(listen(960) == low);
+            Mixer m;
+            m.load(e.session.snapshot(), {{e.asset, music}, {words, voice}});
+            std::stop_source stop;
+            stop.request_stop();
+            for (int i = 0; i < 60; ++i) {
+                const auto at = static_cast<std::int64_t>(random() % static_cast<unsigned>(13 * hz));
+                const int count = static_cast<int>(1 + random() % 5000);
+                if (i % 5 == 0) CHECK(!m.read(at, count, stop.get_token()));
+                const auto part = m.read(at, count);
+                CHECK(part && std::equal(part->begin(), part->end(), low.begin() + at * 2));
+            }
+            if (hz == 48000) {
+                const auto start = std::chrono::steady_clock::now();
+                CHECK(m.read(6 * hz, 960));
+                const auto begun = std::chrono::steady_clock::now();
+                for (int at = 0; at < 2 * hz; at += 960) CHECK(m.read(6 * hz + at, 960));
+                std::printf("Music under a voice: %.1f ms for the first 20 ms after a jump, %.1f ms for 2 s\n", std::chrono::duration<double, std::milli>(begun - start).count(),
+                            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count());
+            }
+            // A voice that is not heard lowers nothing, and neither does other music.
+            CHECK(e.session.setState(second, {.muted = true}));
+            const auto alone = listen(hz);
+            CHECK(std::abs(lower(alone, 5.5)) < .001);
+            CHECK(m.read(5 * hz, hz)); // the same mixer notices the edit
+            m.load(e.session.snapshot(), {{e.asset, music}, {words, voice}});
+            const auto edited = m.read(5 * hz + hz / 2, hz);
+            CHECK(edited && std::equal(edited->begin(), edited->end(), alone.begin() + (5 * hz + hz / 2) * 2));
+            CHECK(e.session.setState(second, {}) && e.apply(SetUnder{{e.session.snapshot()->tracks[1]->clips[0].id}, 12}));
+            CHECK(std::abs(lower(listen(hz), 5.5)) < .001);
+        }
+    }
+
     { // A crossfade between two places of one file, forward and backward, however it is read.
         for (const bool reversed : {false, true}) {
             Edit e = edit(Rational{25}, 48000);
