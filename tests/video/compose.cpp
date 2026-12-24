@@ -3,11 +3,16 @@
 #include "engine/video/grade.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <random>
+#include <stdexcept>
+#include <thread>
+#include <vector>
 
+#include "engine/video/rows.hpp"
 #include "tests/check.hpp"
 
 using namespace librestory;
@@ -169,7 +174,55 @@ void colors() {
     std::printf("Colors: 1920 x 1080 in %.1f ms, the median of 21 (%.1f to %.1f)\n", times[10], times.front(), times.back());
 }
 
+// Every row once, also when several pictures are drawn at the same time.
+void rowsAreShared() {
+    std::vector<std::jthread> callers;
+    std::atomic<int> wrong = 0, most = 0;
+    for (int caller = 0; caller < 4; ++caller)
+        callers.emplace_back([&] {
+            for (int round = 0; round < 300; ++round) {
+                const int height = 1 + round * 7 % 400, workers = 1 + round % 8;
+                std::vector<int> seen(static_cast<std::size_t>(height)); // each row belongs to one thread
+                std::vector<std::atomic<int>> inside(static_cast<std::size_t>(workers));
+                forRows(height, workers, [&](int y, int worker) {
+                    if (worker < 0 || worker >= workers || inside[static_cast<std::size_t>(worker)]++ != 0) ++wrong;
+                    if (worker > most) most = worker;
+                    ++seen[static_cast<std::size_t>(y)];
+                    if (round % 50 == 0 && y % 16 == 0) std::this_thread::sleep_for(std::chrono::microseconds{200}); // so that the others get some
+                    --inside[static_cast<std::size_t>(worker)];
+                });
+                if (!std::ranges::all_of(seen, [](int times) { return times == 1; })) ++wrong;
+            }
+        });
+    callers.clear();
+    std::printf("Rows: shared by up to %d threads\n", most + 1);
+    CHECK(wrong == 0 && (most > 0 || std::thread::hardware_concurrency() < 2));
+    // What fails on the calling thread arrives there, after the others have ended.
+    std::atomic<int> busy = 0, helped = 0;
+    for (int round = 0; round < 50; ++round) {
+        bool caught = false;
+        try {
+            runTogether(8, [&](int worker) {
+                std::this_thread::sleep_for(std::chrono::microseconds{500});
+                if (worker == 0) throw std::runtime_error("row");
+                ++busy;
+                ++helped;
+                std::this_thread::sleep_for(std::chrono::milliseconds{2});
+                --busy;
+            });
+        } catch (const std::runtime_error&) {
+            caught = true;
+        }
+        CHECK(caught && busy == 0);
+    }
+    CHECK(helped > 0 || std::thread::hardware_concurrency() < 2);
+    int left = 0;
+    forRows(5, 1, [&](int, int) { ++left; });
+    CHECK(left == 5);
+}
+
 int main() {
+    rowsAreShared();
     colors();
     std::mt19937 random(1);
     // Nothing is black, and a picture of the right size is not touched.
