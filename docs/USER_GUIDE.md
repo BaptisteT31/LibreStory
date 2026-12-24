@@ -58,6 +58,7 @@ If a recording has several sounds, such as a game and a microphone, the first on
 
 Click a picture clip, then drag the picture or one of its corners in the preview.
 
+- **Colors:** **Brightness**, **Contrast**, **Saturation** and **Warmth** change every part of the recording on the track.
 - **Text:** `T` adds five seconds of text at the playhead. Write at the right.
 - **Subtitles:** import an `.srt` file like any other file. To write one, export and choose **SRT, only the texts**.
 - **Hide something:** `B` adds a blurred area. Choose **Plain black** for passwords and names, because a weak blur can sometimes be read.
@@ -88,7 +89,7 @@ If the project folder contains the recordings, you can move it as a whole. Other
 
 ## What it cannot do yet
 
-- The only sound effects are the low cut, the even level and music that goes down under a voice. There is no color correction and no HDR.
+- The only sound effects are the low cut, the even level and music that goes down under a voice. There are no color curves, no scopes and no HDR.
 - Files on network paths cannot be imported.
 - A change of speed also changes the pitch.
 - It has been tested on one Windows 11 computer. Keep copies of projects that matter to you.

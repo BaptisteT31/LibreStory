@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "engine/video/compose.hpp"
+#include "engine/video/grade.hpp"
 
 namespace librestory {
 namespace {
@@ -72,6 +73,7 @@ Renderer::Targets Renderer::targets(const Sequence& sequence, const Plan& plan, 
         target.side = layer->side;
         target.text = clip.text;
         target.cover = clip.cover;
+        target.grade = clip.grade;
         if (layer->partner) {
             target.partner = layer->partner;
             target.entering = !layer->leaving;
@@ -154,7 +156,7 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
             Lane& lane = lanes_.at({target.track, target.side});
             const bool alone = last && next == end; // no thread for a single track
             results.push_back(std::async(alone ? std::launch::deferred : std::launch::async,
-                                         [this, &lane, &target, sources, stop] { return decode(lane, target, sources, stop); }));
+                                         [this, &lane, &target, sources, stop] { return read(lane, target, sources, stop); }));
         }
         std::vector<Shared> pictures;
         for (std::size_t i = next; i < end; ++i) {
@@ -235,6 +237,13 @@ void Renderer::prepare(const Target& target, std::stop_token stop) {
     if (lane.preparing.valid() && lane.preparing.wait_for(std::chrono::seconds{0}) != std::future_status::ready) return;
     lane.prepared = target.clip;
     lane.preparing = std::async(std::launch::async, [this, &lane, target, sources = sourcesPerLane(), stop] { decode(lane, target, sources, stop); });
+}
+
+// The cache keeps the picture of the file, so that a change of its colors is quick.
+std::pair<Renderer::Shared, QString> Renderer::read(Lane& lane, const Target& target, std::size_t sources, std::stop_token stop) {
+    auto result = decode(lane, target, sources, stop);
+    if (result.first && target.grade != Grade{}) result.first = std::make_shared<const Image>(graded(*result.first, target.grade));
+    return result;
 }
 
 std::pair<Renderer::Shared, QString> Renderer::decode(Lane& lane, const Target& target, std::size_t sourceLimit, std::stop_token stop) {

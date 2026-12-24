@@ -38,6 +38,7 @@ public:
         bool side = false; // see Layer
         Text text = {};    // instead of a file
         Cover cover = {};  // the same
+        Grade grade = {};  // of a file
         bool drawn() const { return cover || !text.content.empty(); }
         bool empty() const { return file.empty() && !drawn(); }
     };
@@ -89,6 +90,8 @@ private:
     using Key = std::tuple<std::uint64_t, std::size_t, int, int>; // opening, picture, box
 
     // Runs on several threads, usually each with its own lane.
+    // With the colors of the clip.
+    std::pair<Shared, QString> read(Lane&, const Target&, std::size_t sources, std::stop_token);
     std::pair<Shared, QString> decode(Lane&, const Target&, std::size_t sources, std::stop_token);
     std::size_t sourcesPerLane() const;
     Shared write(const Target&);

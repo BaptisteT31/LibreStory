@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "engine/video/compose.hpp"
+#include "engine/video/grade.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <random>
@@ -90,7 +92,51 @@ int compareWithDefinition() {
 
 } // namespace
 
+// The definition of the colors in floating point.
+void colors() {
+    std::mt19937 random(3);
+    const Image picture = noise(97, 61, random);
+    CHECK(graded(picture, {}).pixels == picture.pixels);
+    double worst = 0;
+    for (int round = 0; round < 200; ++round) {
+        const auto part = [&] { return Rational(static_cast<int>(random() % 201) - 100, 100); };
+        Grade grade{part(), part(), part(), part()};
+        if (round < 8) { // one of them, at its end
+            grade = {};
+            grade.*std::array{&Grade::brightness, &Grade::contrast, &Grade::saturation, &Grade::warmth}[static_cast<std::size_t>(round / 2)] = Rational{round % 2 ? 1 : -1};
+        }
+        const Image got = graded(picture, grade);
+        CHECK(got.width == 97 && got.height == 61);
+        for (std::size_t i = 0; i < picture.pixels.size(); ++i) {
+            std::array<double, 3> want{}; // blue, green, red
+            for (std::size_t c = 0; c < 3; ++c) {
+                const double warm = c == 2 ? 1 + real(grade.warmth) / 4 : c == 0 ? 1 - real(grade.warmth) / 4 : 1;
+                const double value = std::pow(std::min(1., (picture.pixels[i] >> (8 * c) & 255) / 255. * warm), std::pow(2, -real(grade.brightness)));
+                want[c] = std::clamp((value - .5) * (1 + real(grade.contrast)) + .5, 0., 1.);
+            }
+            const double gray = .2126 * want[2] + .7152 * want[1] + .0722 * want[0];
+            for (std::size_t c = 0; c < 3; ++c) {
+                const double value = std::clamp(gray + (want[c] - gray) * (1 + real(grade.saturation)), 0., 1.) * 255;
+                worst = std::max(worst, std::abs(value - (got.pixels[i] >> (8 * c) & 255)));
+            }
+        }
+    }
+    std::printf("Colors: off by at most %.2f of 255\n", worst);
+    CHECK(worst < .6); // half a step is the rounding itself
+    // Gray stays gray without warmth, and a transparent picture keeps its opacity.
+    Image veil = plain(2, 1, 0x40808080);
+    veil.transparent = true;
+    const Image light = graded(veil, {Rational(1, 2), Rational(1, 4), Rational{1}, {}});
+    CHECK(light.transparent && at(light, 0, 0) >> 24 == 0x40 && (at(light, 0, 0) & 255) > 0x80 && (at(light, 0, 0) & 255) == (at(light, 0, 0) >> 16 & 255));
+    const Image large = noise(1920, 1080, random);
+    const auto start = std::chrono::steady_clock::now();
+    const Image done = graded(large, {Rational(1, 2), Rational(1, 4), Rational(1, 4), Rational(1, 4)});
+    std::printf("Colors: %.1f ms for 1920 x 1080\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+    CHECK(done.pixels.size() == large.pixels.size());
+}
+
 int main() {
+    colors();
     std::mt19937 random(1);
     // Nothing is black, and a picture of the right size is not touched.
     CHECK(compose({}, 6, 4).pixels == plain(6, 4, black).pixels);

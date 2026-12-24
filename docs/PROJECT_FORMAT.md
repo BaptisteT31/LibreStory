@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 15 · Not stable yet.** Schema 1 to 14 projects still open. The first edit or save writes them as schema 15. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 16 · Not stable yet.** Schema 1 to 15 projects still open. The first edit or save writes them as schema 16. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -71,6 +71,8 @@ A picture clip that moves over time has a `path`, which schema 1 to 10 did not h
 | `width`, `height` | Only for a `cover` |
 
 Between two points every value changes evenly. With `"smooth":true` beside the `path`, which schema 1 to 13 did not have, it starts and stops gently instead: a share *t* of the time becomes *t*²(3 − 2*t*) of the way. Before the first and after the last it stands still. The `placement` and the size of the `cover` of the clip are those of the first point.
+
+A picture clip from a file with other colors has a `grade`, which schema 1 to 15 did not have: `brightness`, `contrast`, `saturation` and `warmth`, each from -1 to 1. 0 changes nothing. [grade.hpp](../engine/video/grade.hpp) defines what they do.
 
 An asset is one stream of one media file: its extent in seconds, `file` and `stream`, the position in that file. `file` uses forward slashes. It is relative to the project folder if the file is inside it, so the folder can move as a whole, and absolute otherwise. It is empty for a clip without media. Schema 1 had neither field.
 

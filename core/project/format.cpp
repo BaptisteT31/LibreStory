@@ -206,12 +206,18 @@ std::string text(const std::vector<Pose>& path) {
     return out.empty() ? out : out + "]";
 }
 
+std::string text(const Grade& grade) {
+    if (grade == Grade{}) return {};
+    return ",\"grade\":{\"brightness\":" + text(grade.brightness) + ",\"contrast\":" + text(grade.contrast) +
+           ",\"saturation\":" + text(grade.saturation) + ",\"warmth\":" + text(grade.warmth) + "}";
+}
+
 std::string text(const Clip& clip) {
     return "{\"id\":" + std::to_string(clip.id.value) + ",\"link\":" + std::to_string(clip.link.value) +
            ",\"asset\":" + std::to_string(clip.asset.value) + ",\"start\":" + std::to_string(clip.frames.start) +
            ",\"end\":" + std::to_string(clip.frames.end) + ",\"in\":" + text(clip.sourceIn) +
            ",\"speed\":" + text(clip.speed) + ",\"reversed\":" + (clip.reversed ? "true" : "false") +
-           text(clip.placement) + text(clip.levels) + text(clip.text) + text(clip.cover) + text(clip.path) + (clip.smooth ? ",\"smooth\":true}" : "}");
+           text(clip.placement) + text(clip.levels) + text(clip.text) + text(clip.cover) + text(clip.path) + (clip.smooth ? ",\"smooth\":true" : "") + text(clip.grade) + "}";
 }
 
 std::string text(const std::optional<Clip>& clip) { return clip ? text(*clip) : "null"; }
@@ -260,6 +266,12 @@ std::vector<Pose> path(const Json& json) {
     return poses;
 }
 
+Grade grade(const Json& json) {
+    if (!json.has("grade")) return {};
+    const Json& found = json["grade"];
+    return {found["brightness"].rational(), found["contrast"].rational(), found["saturation"].rational(), found["warmth"].rational()};
+}
+
 Clip clip(const Json& json) {
     return {{json["id"].id()},
             {json["link"].id()},
@@ -273,7 +285,8 @@ Clip clip(const Json& json) {
             words(json),
             cover(json),
             path(json),
-            json.has("smooth") && json["smooth"].as<bool>()};
+            json.has("smooth") && json["smooth"].as<bool>(),
+            grade(json)};
 }
 
 std::optional<Clip> optionalClip(const Json& json) {

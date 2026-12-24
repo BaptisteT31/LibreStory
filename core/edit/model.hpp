@@ -82,6 +82,12 @@ struct Cover {
     friend bool operator==(const Cover&, const Cover&) = default;
 };
 
+// Other colors, each from -1 to 1. Zero changes nothing. graded() explains them.
+struct Grade {
+    Rational brightness, contrast, saturation, warmth;
+    friend bool operator==(const Grade&, const Grade&) = default;
+};
+
 // One point of a movement. It belongs to a moment of the source, so it stays with what
 // the picture shows when the clip is cut, trimmed, reversed or played faster.
 struct Pose {
@@ -108,6 +114,7 @@ struct Clip {
     std::vector<Pose> path = {};
     // Starts and stops gently at every point instead of changing evenly. Only with a path.
     bool smooth = false;
+    Grade grade = {}; // pictures from a file only
     friend bool operator==(const Clip&, const Clip&) = default;
 };
 

@@ -37,6 +37,8 @@ class Timeline : public QQuickItem {
     // Clip, content, size in percent of the canvas height, color and box of the
     // selected text. Empty for other clips.
     Q_PROPERTY(QVariantMap text READ text NOTIFY selectionChanged)
+    // Colors of the selected picture in percent. Empty for other clips.
+    Q_PROPERTY(QVariantMap grade READ grade NOTIFY selectionChanged)
     // Width, height and blur of the selected cover in percent of the canvas. The blur
     // is 0 for plain black. Empty for other clips.
     Q_PROPERTY(QVariantMap cover READ cover NOTIFY selectionChanged)
@@ -76,6 +78,7 @@ public:
     QVariantMap levels() const;
     QVariantMap text() const;
     QVariantMap cover() const;
+    QVariantMap grade() const;
     QVariantMap path() const;
     QVariantMap selection() const;
     QPointF position(std::int64_t frame, std::size_t track) const;
@@ -154,6 +157,8 @@ public:
     // The same for a blurred rectangle.
     Q_INVOKABLE void addCover();
     Q_INVOKABLE void setCover(const QString& field, double percent);
+    // One value of grade(), for every part of this recording on the track.
+    Q_INVOKABLE void setGrade(const QString& field, double percent);
     // Place and size of the selected cover in one edit, for the mouse.
     Q_INVOKABLE void coverAt(double x, double y, double width, double height);
     // With a path, each change of place or size makes a point at the playhead. Without
