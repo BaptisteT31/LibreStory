@@ -37,6 +37,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - One button gives every text on a track the look and the place of the selected one.
 - Buttons that fit a picture into the canvas or fill the canvas with it.
 - Choice of the sound device for playback. If it is disconnected, the default device goes on.
+- Fix a picture that could not be read after an earlier request for the same file was cancelled.
 - Fix colors that lay half a pixel beside the light, in the preview and in exported files.
 - Exports start slightly sooner.
 - Fix a few columns too many at the left of cropped videos that the CPU decodes.

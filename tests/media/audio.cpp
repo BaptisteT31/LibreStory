@@ -13,6 +13,7 @@
 #include "engine/media/media.hpp"
 #include "tests/check.hpp"
 #include "tests/media/fixture.hpp"
+#include "tests/media/interrupting.hpp"
 
 using namespace librestory;
 namespace fs = std::filesystem;
@@ -143,6 +144,29 @@ void cancels(const fs::path& path, const std::vector<float>& expected) {
     CHECK(cancelled > 0);
 }
 
+void interruptedReadsLeaveNothing(const fs::path& path, const std::vector<float>& expected) {
+    const auto bytes = std::make_shared<Interrupting>(path);
+    auto reader = std::move(AudioReader::open(MediaFile(path, bytes), 0)).value();
+    const auto right = [&](std::int64_t from) {
+        const auto block = reader.read(from, 1000);
+        return block && !block->damaged && std::equal(block->samples.begin(), block->samples.end(), expected.begin() + from * 2);
+    };
+    int cancelled = 0;
+    for (const std::int64_t during : {0, 40000, 90000})
+        for (int at = 1; at < 10; ++at)
+            for (const std::int64_t next : {0, 20000, 50000, 99000}) {
+                CHECK(right(during ? 0 : 99000)); // so that it has to jump
+                bytes->stop = {};
+                bytes->left = at;
+                const auto block = reader.read(during, 10000, bytes->stop.get_token());
+                cancelled += !block;
+                CHECK(block ? !block->damaged : block.error() == Error::Cancelled);
+                bytes->left = 0;
+                CHECK(right(next));
+            }
+    CHECK(cancelled > 0);
+}
+
 void damagedFiles(const fs::path& folder, const fs::path& good) {
     std::ifstream in(good, std::ios::binary);
     const std::string original{std::istreambuf_iterator<char>(in), {}};
@@ -211,6 +235,7 @@ int main(int argc, char** argv) {
     }
     gapsAreSilent(folder);
     cancels(folder / "lossless.mkv", noise(100000));
+    for (const char* file : {"s16.wav", "s16.mkv", "lossless.mkv", "lossless.mp4"}) interruptedReadsLeaveNothing(folder / file, noise(100000));
     damagedFiles(folder, folder / "lossless.mkv");
     damagedFiles(folder, folder / "lossy.mp4");
     CHECK(AudioReader::open(folder / "s16.wav", 1).error() == Error::InvalidArgument);

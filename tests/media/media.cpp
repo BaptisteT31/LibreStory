@@ -15,6 +15,7 @@
 
 #include "tests/check.hpp"
 #include "tests/media/fixture.hpp"
+#include "tests/media/interrupting.hpp"
 
 using namespace librestory;
 namespace fs = std::filesystem;
@@ -385,6 +386,28 @@ void cancels(const fs::path& good) {
     }
 }
 
+void interruptedReadsLeaveNothing(const fs::path& path) {
+    const auto bytes = std::make_shared<Interrupting>(path);
+    auto reader = std::move(VideoReader::open(MediaFile(path, bytes), 0)).value();
+    const std::size_t last = reader.size() - 1;
+    int interrupted = 0;
+    for (const std::size_t during : {last, std::size_t{0}, last / 2})
+        for (int at = 1; at < 40; ++at)
+            for (const std::size_t next : {last, last - 1, std::size_t{0}, last / 2}) {
+                CHECK(reader.read(during ? 0 : last)); // so that it has to jump
+                bytes->stop = {};
+                bytes->left = at;
+                const auto stopped = reader.read(during, bytes->stop.get_token());
+                interrupted += !stopped;
+                CHECK(stopped || stopped.error() == Error::Cancelled);
+                bytes->left = 0;
+                const auto picture = reader.read(next);
+                if (!picture) std::fprintf(stderr, "%s: read %d of picture %d, then %d: error %d\n", path.filename().string().c_str(), at, static_cast<int>(during), static_cast<int>(next), static_cast<int>(picture.error()));
+                CHECK(picture && picture->index == next && numberOf(*picture) == static_cast<int>(next));
+            }
+    CHECK(interrupted > 0);
+}
+
 // A leased picture stays intact while the reader moves on.
 void picturesAreImmutable(const fs::path& good) {
     auto reader = std::move(VideoReader::open(good, 0)).value();
@@ -475,6 +498,12 @@ int main(int argc, char** argv) {
     refusals(folder, folder / "long.mp4");
     cancels(folder / "long.mp4");
     cancelledOpensReleaseTheFile(folder / "long.mp4");
+    // With a sound beside it, the file is far larger than what FFmpeg reads at once.
+    AudioFixture noise;
+    for (std::int64_t i = 0; i < 2 * 8 * 48000; ++i) noise.samples.push_back(static_cast<float>(i * 7919 % 20011 - 10005) / 32768.f);
+    write(folder / "noise.wav", noise);
+    mux(folder / "both.mkv", {folder / "long.mkv", folder / "noise.wav"});
+    for (const char* name : {"both.mkv", "lossless.mkv"}) interruptedReadsLeaveNothing(folder / name);
     picturesAreImmutable(folder / "long.mp4");
     damagedFiles(folder, folder / "long.mp4");
     damagedFiles(folder, folder / "long.mkv");
