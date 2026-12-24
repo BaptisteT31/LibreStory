@@ -15,5 +15,5 @@ endforeach()
 target_link_libraries(FFmpeg::libraries INTERFACE "$<${static}:mfuuid;ole32;strmiids;uuid;bcrypt;user32>")
 
 # FFmpeg types stay inside the source files of this library.
-add_library(librestory_media STATIC media/media.cpp media/audio.cpp media/convert.cpp media/gpu.cpp media/writer.cpp audio/loudness.cpp audio/low_cut.cpp audio/ducker.cpp audio/leveler.cpp audio/mixer.cpp video/compose.cpp video/grade.cpp)
+add_library(librestory_media STATIC media/media.cpp media/audio.cpp media/convert.cpp media/gpu.cpp media/writer.cpp audio/loudness.cpp audio/low_cut.cpp audio/ducker.cpp audio/leveler.cpp audio/stretcher.cpp audio/mixer.cpp video/compose.cpp video/grade.cpp)
 target_link_libraries(librestory_media PUBLIC librestory_core PRIVATE FFmpeg::libraries d3dcompiler)

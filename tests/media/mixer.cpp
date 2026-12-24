@@ -296,6 +296,108 @@ int main() {
         }
     }
 
+    { // Another speed with the same pitch.
+        // Ten seconds of a voice-like sound, 125 Hz with overtones in words, and a tick in each pause.
+        AudioFixture talk, pure;
+        talk.codec = pure.codec = "pcm_f32le";
+        for (int i = 0; i < 480000; ++i) {
+            const double at = i / 48000., inside = std::fmod(at, 1.);
+            double value = 0;
+            if (inside < .7) {
+                for (int k = 1; k <= 8; ++k) value += tone(at, 125 * k) / k;
+                value *= .4 * std::min({1., inside / .05, (.7 - inside) / .05});
+            }
+            if (i % 48000 >= 40800 && i % 48000 < 40848) value = .8;
+            for (int c = 0; c < 2; ++c) talk.samples.push_back(static_cast<float>(c ? value / 2 : value));
+            for (int c = 0; c < 2; ++c) pure.samples.push_back(static_cast<float>(tone(at, 440)));
+        }
+        const fs::path voice = folder / "pitch.wav", steady = folder / "steady.wav";
+        write(voice, talk);
+        write(steady, pure);
+        const auto strength = [](const std::vector<float>& sound, std::size_t from, std::size_t count, double hz) {
+            double a = 0, b = 0;
+            for (std::size_t i = 0; i < count; ++i) {
+                const double turn = 2 * std::numbers::pi * hz * static_cast<double>(i) / 48000;
+                a += static_cast<double>(sound[(from + i) * 2]) * std::cos(turn);
+                b += static_cast<double>(sound[(from + i) * 2]) * std::sin(turn);
+            }
+            return 2 * std::hypot(a, b) / static_cast<double>(count);
+        };
+        for (const auto& [speed, reversed, effects] : {std::tuple{Rational{2}, false, false}, {Rational(5, 4), false, true}, {Rational(1, 2), false, false}, {Rational(3, 2), true, false}}) {
+            Edit e = edit(Rational{25}, 48000, Rational{10});
+            const std::int64_t frames = floor(Rational{250} / speed);
+            Clip clip{{}, {}, e.asset, {0, frames}, Rational{0}, speed, reversed};
+            clip.levels.keepPitch = true;
+            CHECK(e.apply(InsertClip{e.track, clip}));
+            const auto listen = [&](const fs::path& path, int count) {
+                Mixer m = mixer(e, path);
+                std::vector<float> all;
+                for (std::int64_t at = 0; at < frames * 1920; at += count) {
+                    const auto part = m.read(at, static_cast<int>(std::min<std::int64_t>(count, frames * 1920 - at)));
+                    CHECK(part);
+                    all.insert(all.end(), part->begin(), part->end());
+                }
+                return all;
+            };
+            const double factor = static_cast<double>(speed.num()) / static_cast<double>(speed.den());
+            const auto flat = listen(steady, 48000);
+            // The tone stays where it was and as loud, also over the seams.
+            double weakest = 1, strongest = 0;
+            for (std::size_t at = 4800; at + 9600 < flat.size() / 2; at += 2400) {
+                const double part = strength(flat, at, 4800, 440);
+                weakest = std::min(weakest, part);
+                strongest = std::max(strongest, part);
+                CHECK(strength(flat, at, 4800, 440 * factor) < .05);
+            }
+            // The ticks are where the speed puts them.
+            const auto spoken = listen(voice, 48000);
+            double latest = 0;
+            for (int second = 0; second < 10; ++second) {
+                const double place = (second + .8505) / factor, want = reversed ? static_cast<double>(frames) / 25 - place : place;
+                const auto from = static_cast<std::size_t>((want - .03) * 48000);
+                std::size_t loudest = from;
+                for (std::size_t i = from; i < from + 2880 && i < spoken.size() / 2; ++i)
+                    if (std::abs(spoken[i * 2]) > std::abs(spoken[loudest * 2])) loudest = i;
+                CHECK(std::abs(spoken[loudest * 2]) > .3f);
+                latest = std::max(latest, std::abs(static_cast<double>(loudest) / 48000 - want));
+            }
+            std::printf("Speed %.2f with the same pitch: a tone of .5 stays between %.3f and %.3f, ticks are off by at most %.1f ms\n", factor, weakest, strongest, latest * 1000);
+            CHECK(weakest > .45 && strongest < .51 && latest < .021);
+            for (std::size_t i = 0; i < spoken.size(); i += 2) CHECK(std::abs(spoken[i] - 2 * spoken[i + 1]) < 1e-5f); // both sides move together
+            // However it is read, with effects, after a stop and across a cut.
+            if (effects) CHECK(e.apply(SetLowCut{{e.session.snapshot()->tracks[0]->clips[0].id}, 80}) && e.apply(SetEven{{e.session.snapshot()->tracks[0]->clips[0].id}, Rational(1, 2), Rational{-20}}));
+            const auto all = listen(voice, 48000);
+            CHECK((all != spoken) == effects && listen(voice, 960) == all);
+            Mixer m = mixer(e, voice);
+            std::stop_source stop;
+            stop.request_stop();
+            for (int i = 0; i < 40; ++i) {
+                const auto at = static_cast<std::int64_t>(random() % static_cast<unsigned>(frames * 1920 - 5000));
+                const int count = static_cast<int>(1 + random() % 5000);
+                if (i % 4 == 0) CHECK(!m.read(at, count, stop.get_token()));
+                const auto part = m.read(at, count);
+                CHECK(part && std::equal(part->begin(), part->end(), all.begin() + at * 2));
+            }
+            // An open mixer notices another effect and another speed.
+            for (const Command& change : {Command{SetLowCut{{e.session.snapshot()->tracks[0]->clips[0].id}, 300}}, Command{SpeedClip{e.session.snapshot()->tracks[0]->clips[0].id, speed * Rational(11, 10), reversed}}}) {
+                CHECK(m.read(0, 48000) && e.apply(change));
+                m.load(e.session.snapshot(), {{e.asset, voice}});
+                CHECK(*m.read(0, 48000) == *mixer(e, voice).read(0, 48000) && e.session.undo(e.session.revision()));
+                m.load(e.session.snapshot(), {{e.asset, voice}});
+            }
+            CHECK(e.apply(SplitClip{e.session.snapshot()->tracks[0]->clips[0].id, 37}) && listen(voice, 48000) == all);
+            const auto start = std::chrono::steady_clock::now();
+            double longest = 0;
+            Mixer timed = mixer(e, voice);
+            for (int at = 0; at < 96000; at += 960) {
+                const auto before = std::chrono::steady_clock::now();
+                CHECK(timed.read(at, 960));
+                longest = std::max(longest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before).count());
+            }
+            std::printf("2 s in parts of 20 ms: %.1f ms, the longest part %.1f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(), longest);
+        }
+    }
+
     { // Music goes down before a voice and comes back after it, but not in a short pause.
         for (const int hz : {48000, 44100}) {
             AudioFixture song, talk;

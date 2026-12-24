@@ -171,6 +171,7 @@ public:
     Q_INVOKABLE void goToPoint(int direction);
     Q_INVOKABLE void write(qlonglong clip, const QString& content);
     // Also of the linked clips, which keep their sync.
+    Q_INVOKABLE void setKeepPitch(bool); // of the selected sound at another speed
     Q_INVOKABLE void setReversed(bool);
     // Placement, volume and fades, not the speed.
     Q_INVOKABLE void resetSelected();

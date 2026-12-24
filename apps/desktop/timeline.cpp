@@ -502,6 +502,7 @@ QVariantMap Timeline::levels() const {
         values.insert(QStringLiteral("loudness"), *measured + 20 * std::log10(static_cast<double>(levels.volume.num()) / static_cast<double>(levels.volume.den())));
     const Rational& speed = current->clip.speed;
     values.insert(QStringLiteral("speed"), 100. * static_cast<double>(speed.num()) / static_cast<double>(speed.den()));
+    if (values.contains(QStringLiteral("volume")) && speed != Rational{1}) values.insert(QStringLiteral("keepPitch"), levels.keepPitch);
     values.insert(QStringLiteral("reversed"), current->clip.reversed);
     values.insert(QStringLiteral("fadeIn"), static_cast<double>(levels.fadeIn) / framesPerSecond());
     values.insert(QStringLiteral("crossfade"), static_cast<double>(levels.crossfade) / framesPerSecond());
@@ -628,7 +629,7 @@ void Timeline::setLevel(const QString& name, double value) {
     const Clip& clip = current->clip;
     if (name == QStringLiteral("speed")) {
         const Rational speed(std::llround(value * 10), 1000);
-        if (speed == clip.speed || !editor_->apply(SpeedClip{selected_, speed, clip.reversed})) Q_EMIT selectionChanged();
+        if (speed == clip.speed || !editor_->apply(SpeedClip{selected_, speed, clip.reversed, clip.speed == Rational{1} ? std::optional(true) : std::nullopt})) Q_EMIT selectionChanged();
         return;
     }
     if (name == QStringLiteral("lowCut")) {
@@ -852,9 +853,17 @@ void Timeline::setReversed(bool reversed) {
     Q_EMIT selectionChanged(); // the box shows what is stored
 }
 
+void Timeline::setKeepPitch(bool keep) {
+    if (const auto current = chosen(); current && current->clip.levels.keepPitch != keep) editor_->apply(SpeedClip{selected_, current->clip.speed, current->clip.reversed, keep});
+    Q_EMIT selectionChanged(); // the box shows what is stored
+}
+
 void Timeline::resetSelected() {
-    if (const auto current = chosen(); current && (current->clip.placement != Placement{} || current->clip.levels != Levels{} || !current->clip.path.empty()))
-        editor_->apply(PlaceClip{selected_, {}, Levels{}});
+    const auto current = chosen();
+    if (!current) return;
+    Levels levels;
+    levels.keepPitch = current->clip.levels.keepPitch; // belongs to the speed, which stays
+    if (current->clip.placement != Placement{} || current->clip.levels != levels || !current->clip.path.empty()) editor_->apply(PlaceClip{selected_, {}, levels});
 }
 
 void Timeline::setPlayhead(std::int64_t frame) {

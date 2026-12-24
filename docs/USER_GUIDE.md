@@ -46,6 +46,7 @@ Click a sound clip. Its values are at the right.
 - **Loudness:** choose where the video will be shown and click **Set**. All parts of the same recording on the track get the same volume. The value is known once the file was read, which can take a moment for a long one.
 - **Rumble:** set **Low cut (Hz)** to 80 to remove hum from fans and knocks on the desk. Use less for a very deep voice.
 - **Quiet and loud words:** set **Even level (%)** to 50, for a voice that moves away from the microphone. Do this before the loudness.
+- **Speed:** a faster or slower voice keeps its pitch. Uncheck **Keep the pitch** to hear it change.
 - **Music under a voice:** click the music and set **Lower under (dB)** to 12. It then goes down whenever another sound is heard, and comes back in longer pauses.
 - **Silences:** click **Cut silences…**. The parts that would go are red on the timeline. Change the level until only the pauses are red, then click **Cut them**.
 - **Fades:** drag the two white handles at the top of the selected clip.
@@ -91,7 +92,6 @@ If the project folder contains the recordings, you can move it as a whole. Other
 
 - The only sound effects are the low cut, the even level and music that goes down under a voice. There are no color curves, no scopes and no HDR.
 - Files on network paths cannot be imported.
-- A change of speed also changes the pitch.
 - It has been tested on one Windows 11 computer. Keep copies of projects that matter to you.
 
 The [roadmap](../ROADMAP.md) has the order of what comes next. Report problems in an [issue](https://github.com/BaptisteT31/LibreStory/issues), without private recordings.

@@ -11,6 +11,7 @@
 #include "engine/audio/ducker.hpp"
 #include "engine/audio/leveler.hpp"
 #include "engine/audio/low_cut.hpp"
+#include "engine/audio/stretcher.hpp"
 #include "engine/media/media.hpp"
 
 namespace librestory {
@@ -45,7 +46,7 @@ private:
 // depends only on its position, never on how the requests were cut, so playback
 // and export give the same sound. One mixer serves one thread at a time.
 // A crossfade keeps the power of the sound, not its sum.
-// ponytail: speed changes the pitch, and cuts have no short fade.
+// ponytail: cuts have no short fade.
 class Mixer {
 public:
     using Open = std::function<Result<std::unique_ptr<SoundSource>>(const std::filesystem::path&, int stream, std::stop_token)>;
@@ -79,6 +80,9 @@ private:
         std::vector<float> samples; // stereo, the end of the previous request
         Leveler::Powers powers = {}; // behind the low cut `powersCut`
         std::int64_t powersCut = 0;
+        // At another speed with the same pitch, behind the effects, by block of a Stretcher.
+        std::map<std::int64_t, std::vector<float>> stretched = {};
+        std::tuple<Rational, std::int64_t, Rational, Rational> stretchedFor = {}; // speed and effects
     };
     Source* open(TrackId, bool side, const Asset&, const std::filesystem::path&, std::stop_token);
     const float* window(Source&, std::int64_t first, std::int64_t last, std::stop_token);
@@ -87,6 +91,8 @@ private:
         std::vector<float> samples; // stereo, before the limit, around the last request
     };
     std::optional<Error> fill(Bus&, Range samples, bool others, std::stop_token);
+    // Samples [first, last) of the file with the effects of a clip, or without a copy if it has none.
+    const float* affected(Source&, const Levels&, std::int64_t first, std::int64_t last, std::vector<float>& changed, std::stop_token);
     void mix(const Layer&, Range samples, std::int64_t first, std::vector<float>& out, std::stop_token);
 
     Open open_;
