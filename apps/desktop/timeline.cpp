@@ -226,7 +226,7 @@ std::int64_t Timeline::fadable(const Clip& clip, std::int64_t delta) const {
     return std::clamp(delta, std::max(levels.fadeIn, levels.crossfade) + levels.fadeOut - length, levels.fadeOut);
 }
 
-std::int64_t Timeline::trimmable(const Hit& target, std::int64_t delta) const {
+std::int64_t Timeline::trimmable(const Hit& target, std::int64_t delta, Edge edge, bool roll) const {
     const auto sequence = editor_->sequence();
     const Clip& clip = target.clip;
     const auto& clips = sequence->tracks[target.track]->clips;
@@ -236,12 +236,12 @@ std::int64_t Timeline::trimmable(const Hit& target, std::int64_t delta) const {
     try {
         const Rational before = clip.sourceIn - asset.start, after = asset.end - clip.sourceIn - sourceSpan(*sequence, clip, length);
         const auto frames = [&](const Rational& seconds) { return floor(seconds * sequence->rate / clip.speed); };
-        if (edge_ == Edge::Head) {
-            const std::int64_t room = clip.frames.start - (self == clips.begin() ? 0 : std::prev(self)->frames.end);
+        if (edge == Edge::Head) {
+            const std::int64_t room = clip.frames.start - (roll || self == clips.begin() ? 0 : std::prev(self)->frames.end);
             return std::clamp(delta, -std::min(room, frames(clip.reversed ? after : before)), length - 1);
         }
         std::int64_t room = frames(clip.reversed ? before : after);
-        if (std::next(self) != clips.end()) room = std::min(room, std::next(self)->frames.start - clip.frames.end);
+        if (!roll && std::next(self) != clips.end()) room = std::min(room, std::next(self)->frames.start - clip.frames.end);
         return std::clamp(delta, 1 - length, room);
     } catch (const std::overflow_error&) {
         return 0;
@@ -252,16 +252,78 @@ std::int64_t Timeline::trimmableTogether(std::int64_t delta) const {
     const auto sequence = editor_->sequence();
     for (std::size_t t = 0; t < sequence->tracks.size(); ++t)
         for (const auto& clip : sequence->tracks[t]->clips)
-            if (linked(clip)) delta = trimmable({t, clip}, delta);
+            if (linked(clip)) delta = trimmable({t, clip}, delta, edge_);
     return delta;
+}
+
+std::optional<Timeline::Cut> Timeline::cutAt(const Hit& target, Edge edge) const {
+    const auto& clips = editor_->sequence()->tracks[target.track]->clips;
+    const auto self = std::ranges::find_if(clips, [&](const Clip& c) { return c.id == target.clip.id; });
+    if (self == clips.end() || (edge == Edge::Head ? self == clips.begin() : std::next(self) == clips.end())) return std::nullopt;
+    const Clip &left = edge == Edge::Head ? *std::prev(self) : *self, &right = edge == Edge::Head ? *self : *std::next(self);
+    if (left.frames.end != right.frames.start) return std::nullopt;
+    return Cut{left.id, right.id, left.link, right.link, right.frames.start};
+}
+
+std::int64_t Timeline::rollable(const Cut& cut, std::int64_t delta) const {
+    const auto sequence = editor_->sequence();
+    for (std::size_t t = 0; t < sequence->tracks.size(); ++t)
+        for (const auto& clip : sequence->tracks[t]->clips) {
+            if (cut.before(clip)) delta = trimmable({t, clip}, delta, Edge::Tail, true);
+            else if (cut.after(clip)) delta = trimmable({t, clip}, delta, Edge::Head, true);
+        }
+    return delta;
+}
+
+std::int64_t Timeline::slippable(std::int64_t frames) const {
+    const auto current = chosen();
+    if (!current) return 0;
+    const auto sequence = editor_->sequence();
+    const Clip& named = current->clip;
+    // Later in a clip that plays backwards is earlier in its file.
+    if (named.reversed) frames = -frames;
+    try {
+        for (const auto& track : sequence->tracks)
+            for (const auto& clip : track->clips) {
+                if (!linked(clip)) continue;
+                const Asset& asset = sequence->assets.at(clip.asset);
+                const auto room = [&](const Rational& seconds) { return floor(seconds * sequence->rate / named.speed); };
+                frames = std::clamp(frames, -room(clip.sourceIn - asset.start),
+                                    room(asset.end - clip.sourceIn - sourceSpan(*sequence, clip, clip.frames.end - clip.frames.start)));
+            }
+    } catch (const std::overflow_error&) {
+        return 0;
+    }
+    return named.reversed ? -frames : frames;
+}
+
+void Timeline::slipSelected(qint64 frames) {
+    const auto current = chosen();
+    if (!current || grabbed_) return;
+    const Clip& clip = current->clip;
+    if (!clip.text.content.empty() || clip.cover) return editor_->tell(tr("This clip has no file"));
+    frames = slippable(frames);
+    if (!frames) return editor_->tell(tr("The file has nothing more on this side"));
+    editor_->apply(SlipClip{selected_, Rational{clip.reversed ? -frames : frames} * clip.speed / editor_->sequence()->rate});
+}
+
+void Timeline::rollToPlayhead() {
+    const auto current = chosen();
+    if (!current || grabbed_) return;
+    auto cut = cutAt(*current, Edge::Head);
+    if (const auto end = cutAt(*current, Edge::Tail); end && (!cut || std::abs(playhead_ - end->frame) < std::abs(playhead_ - cut->frame))) cut = end;
+    if (!cut) return editor_->tell(tr("No other clip touches this one"));
+    if (const std::int64_t delta = rollable(*cut, playhead_ - cut->frame)) editor_->apply(RollTail{cut->left, delta});
 }
 
 std::int64_t Timeline::snap(std::int64_t delta) {
     const auto sequence = editor_->sequence();
+    const auto moves = [&](const Clip& clip) { return cut_ ? cut_->before(clip) || cut_->after(clip) : edge_ == Edge::None ? follows(clip) : linked(clip); };
     std::vector<std::int64_t> moving; // edges, where the drag puts them
-    for (const auto& track : sequence->tracks)
+    if (cut_) moving.push_back(cut_->frame + delta);
+    else for (const auto& track : sequence->tracks)
         for (const auto& clip : track->clips)
-            if (edge_ == Edge::None ? follows(clip) : linked(clip)) {
+            if (moves(clip)) {
                 if (edge_ != Edge::Tail) moving.push_back(clip.frames.start + delta);
                 if (edge_ != Edge::Head) moving.push_back(clip.frames.end + delta);
             }
@@ -282,7 +344,7 @@ std::int64_t Timeline::snap(std::int64_t delta) {
     for (const auto& [frame, name] : sequence->markers) offer(frame);
     for (const auto& track : sequence->tracks)
         for (const auto& clip : track->clips)
-            if (!(edge_ == Edge::None ? follows(clip) : linked(clip))) {
+            if (!moves(clip)) {
                 offer(clip.frames.start);
                 offer(clip.frames.end);
             }
@@ -300,7 +362,7 @@ std::optional<Timeline::Hit> Timeline::chosen() const {
 // Another track of the same kind under the pointer.
 std::optional<std::size_t> Timeline::dropTrack(qreal y) const {
     const auto current = chosen();
-    if (!current || !others_.empty()) return std::nullopt; // several stay on their tracks
+    if (!current || slip_ || !others_.empty()) return std::nullopt; // several stay on their tracks
     const auto sequence = editor_->sequence();
     const auto line = static_cast<std::size_t>(std::clamp((y + scroll_) / row, 0., static_cast<qreal>(sequence->tracks.size() - 1)));
     const std::size_t track = lines(*sequence)[line];
@@ -823,6 +885,10 @@ void Timeline::mousePressEvent(QMouseEvent* event) {
     if (target) grabbed_ = event->position();
     beforeGrab_ = playhead_;
     pick(event->position().x(), event->position().y());
+    // Alt keeps everything around the clip in place.
+    const bool exact = target && event->modifiers() & Qt::AltModifier;
+    cut_ = exact && (edge_ == Edge::Head || edge_ == Edge::Tail) ? cutAt(*target, edge_) : std::nullopt;
+    slip_ = exact && edge_ == Edge::None && target->clip.text.content.empty() && !target->clip.cover;
 }
 
 void Timeline::pick(qreal x, qreal y) {
@@ -1049,11 +1115,13 @@ void Timeline::mouseMoveEvent(QMouseEvent* event) {
     if (edge_ == Edge::FadeIn || edge_ == Edge::FadeOut) {
         const auto target = chosen();
         drag_ = target ? fadable(target->clip, drag_) : 0;
+    } else if (slip_) {
+        drag_ = -slippable(-drag_);
     } else if (!(event->modifiers() & Qt::ShiftModifier)) {
         drag_ = snap(drag_);
     }
     if (edge_ == Edge::Head || edge_ == Edge::Tail) {
-        const std::int64_t wanted = std::exchange(drag_, trimmableTogether(drag_));
+        const std::int64_t wanted = std::exchange(drag_, cut_ ? rollable(*cut_, drag_) : trimmableTogether(drag_));
         if (drag_ != wanted) snapped_.reset();
     }
     update();
@@ -1067,13 +1135,17 @@ void Timeline::mouseReleaseEvent(QMouseEvent*) {
     snapped_.reset();
     // One drag is one edit, so one undo takes it back.
     const Edge edge = std::exchange(edge_, Edge::None);
+    const auto cut = std::exchange(cut_, std::nullopt);
+    const bool slip = std::exchange(slip_, false);
     if (std::exchange(single_, false) && !moved)
         if (const auto target = chosen()) {
             choose(target->clip, false);
             Q_EMIT selectionChanged();
         }
     if (!moved || !editor_) return update();
-    if (edge == Edge::Head) editor_->apply(TrimHead{selected_, delta});
+    if (cut) editor_->apply(RollTail{cut->left, delta});
+    else if (slip) slipSelected(-delta);
+    else if (edge == Edge::Head) editor_->apply(TrimHead{selected_, delta});
     else if (edge == Edge::Tail) editor_->apply(TrimTail{selected_, delta});
     else if (edge != Edge::None) {
         if (const auto target = chosen()) {
@@ -1090,6 +1162,8 @@ void Timeline::mouseUngrabEvent() {
     snapped_.reset();
     drag_ = 0;
     edge_ = Edge::None;
+    cut_.reset();
+    slip_ = false;
     dragTrack_.reset();
     update();
 }
@@ -1149,8 +1223,10 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
         for (; clip != clips.end() && clip->frames.start < last; ++clip) {
             if (dragTrack_ && clip->id == selected_) continue; // drawn on its new track below
             const bool chosen = follows(*clip);
-            const auto shift = static_cast<qreal>((edge_ == Edge::None ? chosen : linked(*clip)) ? drag_ : 0);
-            const qreal head = edge_ == Edge::None || edge_ == Edge::Head ? shift : 0, tail = edge_ == Edge::None || edge_ == Edge::Tail ? shift : 0;
+            const auto shift = static_cast<qreal>(!cut_ && (edge_ == Edge::None && !slip_ ? chosen : linked(*clip)) ? drag_ : 0);
+            qreal head = !slip_ && (edge_ == Edge::None || edge_ == Edge::Head) ? shift : 0, tail = !slip_ && (edge_ == Edge::None || edge_ == Edge::Tail) ? shift : 0;
+            if (cut_ && cut_->before(*clip)) tail = static_cast<qreal>(drag_);
+            if (cut_ && cut_->after(*clip)) head = static_cast<qreal>(drag_);
             const qreal left = std::max(-2., (static_cast<qreal>(clip->frames.start) + head - origin_) * zoom_);
             const qreal right = std::min(width() + 2, (static_cast<qreal>(clip->frames.end) + tail - origin_) * zoom_);
             // Clips that end inside the last drawn pixel add nothing. This bounds the
