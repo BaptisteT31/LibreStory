@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Drives the real window with events sent to it. The user's cursor is not used.
+#include <QBuffer>
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -17,6 +18,7 @@
 #include "apps/desktop/exporter.hpp"
 #include "apps/desktop/player.hpp"
 #include "apps/desktop/preview.hpp"
+#include "apps/desktop/renderer.hpp"
 #include "engine/video/grade.hpp"
 #include "platform/windows/files.hpp"
 #include "tests/check.hpp"
@@ -80,6 +82,133 @@ QQuickItem* named(QQuickItem* root, const QString& name) {
     for (auto* child : root->childItems())
         if (auto* found = named(child, name)) return found;
     return nullptr;
+}
+
+// PNG and JPEG files, alone and in a project.
+void stillPictures(const std::shared_ptr<FullDisk>& files) {
+    const QTemporaryDir place;
+    const auto path = [&](const char* name) { return std::filesystem::path(place.filePath(QString::fromUtf8(name)).toStdWString()); };
+    // Red at the left. The right half is a hidden green.
+    QImage logo(64, 32, QImage::Format_ARGB32);
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 64; ++x) logo.setPixel(x, y, x < 32 ? 0xffff0000 : 0x0000ff00);
+    CHECK(logo.save(place.filePath(QStringLiteral("logo.png"))));
+    const auto open = [&](const char* name) { return VideoReader::open(path(name), 0).value(); };
+    {
+        auto reader = open("logo.png");
+        const auto shown = reader.show(0, 1000, 1000).value();
+        CHECK(reader.still() && shown.width == 64 && shown.height == 32 && shown.transparent);
+        CHECK(shown.pixels[31] == 0xffff0000 && shown.pixels[32] == 0x0000ff00);
+        // Smaller, the hidden color does not appear at the edge. An odd width has a
+        // column with both halves.
+        const auto less = reader.show(0, 9, 1000).value();
+        CHECK(less.width == 9 && less.height == 5 && less.pixels[4] >> 24 > 50 && less.pixels[4] >> 24 < 200 && less.transparent);
+        for (int i = 0; i < 45; ++i) {
+            const auto pixel = less.pixels[i];
+            CHECK(pixel >> 24 == 0 || ((pixel >> 16 & 255) > 250 && (pixel >> 8 & 255) < 5));
+        }
+        CHECK(reader.indexAt(Rational{-86400}) == 0u && reader.indexAt(Rational{86399}) == 0u && !reader.indexAt(Rational{86400}));
+        CHECK(reader.show(1, 10, 10).error() == Error::NoPicture && reader.read(0).error() == Error::UnsupportedMedia);
+    }
+    // A photo of every kind of turned camera. Red is at the top left once it is upright.
+    QImage photo(96, 64, QImage::Format_RGB32);
+    photo.fill(0xff0000ff);
+    for (int y = 0; y < 24; ++y)
+        for (int x = 0; x < 24; ++x) photo.setPixel(x, y, 0xffff0000);
+    for (int turn = 1; turn <= 8; ++turn) {
+        // What the camera stores is the upright picture turned back.
+        QTransform back;
+        if (turn == 2 || turn == 5 || turn == 7) back.scale(-1, 1);
+        if (turn == 4) back.scale(1, -1);
+        if (turn == 3) back.rotate(180);
+        if (turn == 6 || turn == 7) back.rotate(-90);
+        if (turn == 8 || turn == 5) back.rotate(90);
+        QByteArray data;
+        QBuffer buffer(&data);
+        CHECK(buffer.open(QIODevice::WriteOnly) && photo.transformed(back).save(&buffer, "JPG", 95));
+        QByteArray exif("\xff\xe1\x00\x22" "Exif\0\0" "MM\0\x2a\0\0\0\x08" "\0\x01" "\x01\x12\0\x03\0\0\0\x01\0", 29);
+        exif.append(static_cast<char>(turn)).append(QByteArray(6, '\0'));
+        data.insert(2, exif);
+        QFile file(place.filePath(QStringLiteral("photo%1.jpg").arg(turn)));
+        CHECK(file.open(QIODevice::WriteOnly) && file.write(data) == data.size());
+        file.close();
+        auto reader = open(("photo" + std::to_string(turn) + ".jpg").c_str());
+        for (const int side : {96, 48}) {
+            const auto shown = reader.show(0, side, side).value();
+            const auto at = [&](int x, int y) { return shown.pixels[y * side / 96 * shown.width + x * side / 96]; };
+            CHECK(shown.width == side && shown.height == side * 2 / 3 && !shown.transparent);
+            CHECK((at(10, 10) >> 16 & 255) > 240 && (at(84, 10) >> 16 & 255) < 15 && (at(10, 54) >> 16 & 255) < 15 && (at(84, 54) >> 16 & 255) < 15);
+        }
+    }
+    // Damaged files, and one that is too large, give an error.
+    {
+        QFile whole(place.filePath(QStringLiteral("logo.png")));
+        CHECK(whole.open(QIODevice::ReadOnly));
+        const QByteArray data = whole.readAll();
+        for (const qsizetype size : {qsizetype{9}, data.size() / 2}) {
+            QFile cut(place.filePath(QStringLiteral("cut.png")));
+            CHECK(cut.open(QIODevice::WriteOnly) && cut.write(data.left(size)) == size);
+            cut.close();
+            auto reader = VideoReader::open(path("cut.png"), 0);
+            bool read = false;
+            if (reader) {
+                auto opened = std::move(reader).value();
+                read = bool(opened.show(0, 64, 64));
+            }
+            CHECK(!read || size != 9); // Windows can show the first part of a picture
+        }
+        ReadLimits small;
+        small.pixels = 2047;
+        CHECK(probe(path("logo.png"), {}, small).error() == Error::LimitReached);
+    }
+
+    {
+        QImage large(6000, 4000, QImage::Format_RGB32);
+        for (int y = 0; y < 4000; ++y)
+            for (int x = 0; x < 6000; ++x) large.setPixel(x, y, 0xff000000u | static_cast<QRgb>((x * 7 ^ y * 5) & 255) << 8 | static_cast<QRgb>(x * y >> 12 & 255));
+        CHECK(large.save(place.filePath(QStringLiteral("large.jpg"))));
+        QElapsedTimer timer;
+        timer.start();
+        auto reader = open("large.jpg");
+        CHECK(reader.show(0, 1920, 1080).value().width == 1620);
+        std::printf("A photo of 24 megapixels: %lld ms\n", static_cast<long long>(timer.elapsed()));
+    }
+
+    // In a project, through the process that reads files.
+    QTemporaryDir folder;
+    Editor other(files);
+    CHECK(other.createProject(QUrl::fromLocalFile(folder.path())));
+    const auto import = [&](const char* name) {
+        const auto revision = other.sequence();
+        CHECK(other.importMedia({QUrl::fromLocalFile(place.filePath(QString::fromUtf8(name)))}));
+        CHECK(QTest::qWaitFor([&] { return !other.importing(); }, 20000));
+        CHECK(other.sequence() != revision);
+    };
+    import("photo6.jpg");
+    const auto first = other.sequence();
+    CHECK(first->width == 1920 && first->height == 1080 && first->rate == Rational{30});
+    const auto clipOf = [&](std::size_t track, std::size_t index) { return other.sequence()->tracks[track]->clips[index]; };
+    std::size_t line = 0;
+    while (other.sequence()->tracks[line]->clips.empty()) ++line;
+    // Five seconds, in its own size, and it can become longer at both ends.
+    CHECK(clipOf(line, 0).frames == (Range{0, 150}) && clipOf(line, 0).placement.scale == Rational(59, 1000));
+    import("logo.png");
+    const Clip shortLogo = clipOf(line, 1);
+    CHECK(shortLogo.frames == (Range{150, 300}) && shortLogo.placement.scale == Rational(33, 1000));
+    CHECK(other.apply(TrimTail{shortLogo.id, 8700}));
+    CHECK(clipOf(line, 1).frames.end == 9000);
+    CHECK(shortLogo.sourceIn == Rational{0} && other.sequence()->assets.at(shortLogo.asset).start == Rational{-86400});
+
+    // On the canvas: red, and nothing where the logo is transparent.
+    const auto plan = *Plan::compile(*other.sequence(), {0, 9000}).value();
+    Renderer renderer;
+    const QSize canvas(1920, 1080);
+    const auto wanted = Renderer::targets(*other.sequence(), plan, 8000, canvas, [&](const Asset& asset) { return other.mediaPath(asset); });
+    const auto layers = renderer.visible(wanted, canvas, {});
+    CHECK(layers.problem.isEmpty() && layers.pictures.size() == 1 && layers.pictures[0].image->transparent);
+    const auto drawn = Renderer::draw(layers, canvas);
+    const auto on = [&](int x, int y) { return drawn->pixels[static_cast<std::size_t>(y * 1920 + x)] & 0xffffff; };
+    CHECK(on(945, 540) == 0xff0000 && on(975, 540) == 0 && on(900, 540) == 0);
 }
 
 } // namespace
@@ -2693,5 +2822,6 @@ int main(int argc, char** argv) {
         for (const char* name : {"mediaGrip", "fieldsGrip", "tracksGrip"}) twice(name);
         CHECK(size("media").width() == 200 && view->size() == seen && timeline->height() == high);
     }
+    stillPictures(files);
     CHECK(warnings == 0);
 }

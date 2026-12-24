@@ -43,7 +43,7 @@ std::int64_t Renderer::bytes(QSize size) { return std::int64_t{4} * size.width()
 
 void Renderer::clear() {
     lanes_.clear();
-    sizes_.clear();
+    known_.clear();
     written_.clear();
 }
 
@@ -114,12 +114,12 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
     for (const Target& target : targets)
         if (!target.file.empty()) lanes_[{target.track, target.side}];
     const std::size_t sources = sourcesPerLane();
-    const auto sizeOf = [&](const Target& target) -> QSize& {
-        return sizes_[{target.file, target.stream, target.box.width(), target.box.height()}];
+    const auto knownOf = [&](const Target& target) -> Known& {
+        return known_[{target.file, target.stream, target.box.width(), target.box.height()}];
     };
     const auto fills = [&](const Target& target) {
-        const QSize known = sizeOf(target);
-        const Image shape{known.width(), known.height(), {}};
+        const auto& [known, transparent] = knownOf(target);
+        const Image shape{known.width(), known.height(), {}, transparent};
         return !known.isEmpty() && target.grade.noGreen == Rational{0} && target.grade.noBlue == Rational{0} && covers({&shape, target.placement}, size.width(), size.height());
     };
     // Whether the target after this one is the other clip of a crossfade.
@@ -152,7 +152,7 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
                 results.push_back(std::async(std::launch::deferred, [&] { return std::pair{Shared{}, target.problem}; }));
                 continue;
             }
-            last = hides(end, [&](const Target& t) { return sizeOf(t).isEmpty() ? t.placement.opacity == Rational{1} : fills(t); });
+            last = hides(end, [&](const Target& t) { return knownOf(t).size.isEmpty() ? t.placement.opacity == Rational{1} : fills(t); });
             Lane& lane = lanes_.at({target.track, target.side});
             const bool alone = last && next == end; // no thread for a single track
             results.push_back(std::async(alone ? std::launch::deferred : std::launch::async,
@@ -162,7 +162,7 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
         for (std::size_t i = next; i < end; ++i) {
             auto [picture, problem] = results[i - next].get();
             if (layers.problem.isEmpty()) layers.problem = problem;
-            if (picture) sizeOf(targets[i]) = {picture->width, picture->height};
+            if (picture) knownOf(targets[i]) = {{picture->width, picture->height}, picture->transparent};
             pictures.push_back(std::move(picture));
         }
         const auto there = [&](std::size_t i) { return i >= next && i < end && pictures[i - next]; };

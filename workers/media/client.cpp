@@ -120,6 +120,7 @@ Result<MediaSource> MediaProcess::inspect(const std::filesystem::path& file, std
         source.frameRate = in.rational();
         source.width = in.get<std::int32_t>();
         source.height = in.get<std::int32_t>();
+        source.still = in.flag();
         source.skippedStreams = in.get<std::int32_t>();
         in.finish();
         if (!source.video && !source.audio) throw Malformed();
@@ -206,6 +207,7 @@ Result<Image> RemoteVideo::read(std::size_t index, int width, int height, std::s
         Image image{in.get<std::int32_t>(), in.get<std::int32_t>(), {}};
         if (image.width <= 0 || image.height <= 0 || image.width > width || image.height > height) throw Malformed();
         const auto pixels = static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height);
+        image.transparent = in.flag();
         in.finish();
         const auto* first = static_cast<const std::uint32_t*>(shared);
         image.pixels.assign(first, first + pixels);

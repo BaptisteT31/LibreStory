@@ -67,7 +67,7 @@ public:
             }
             out.put(static_cast<std::uint8_t>(media.others.size()));
             for (const auto& extent : media.others) out.put(extent.stream).put(extent.start).put(extent.end);
-            out.put(media.frameRate).put(media.width).put(media.height).put(media.skippedStreams);
+            out.put(media.frameRate).put(media.width).put(media.height).put<std::uint8_t>(media.still).put(media.skippedStreams);
             break;
         }
         case Request::OpenVideo: {
@@ -94,7 +94,7 @@ public:
             const int width = in.get<std::int32_t>(), height = in.get<std::int32_t>();
             in.finish();
             const auto image = take(reader.show(static_cast<std::size_t>(index), width, height, stop));
-            out.put(image.width).put(image.height);
+            out.put(image.width).put(image.height).put<std::uint8_t>(image.transparent);
             // Never larger than asked, so the owner made enough of it ready.
             std::memcpy(shared_, image.pixels, std::size_t{4} * static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height));
             break;
