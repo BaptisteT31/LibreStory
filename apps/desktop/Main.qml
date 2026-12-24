@@ -324,6 +324,7 @@ ApplicationWindow {
                 [qsTr("Alt+Left, Alt+Right"), qsTr("Move the selected clip by one frame, by ten with Shift")],
                 [qsTr("Alt+Up, Alt+Down"), qsTr("Move the selected clip to the track above or below")],
                 [qsTr("S"), qsTr("Split the selected clip at the playhead")],
+                [qsTr("H"), qsTr("Hold the picture at the playhead for two seconds. What follows moves")],
                 [qsTr("Q, W"), qsTr("Bring the start or the end of the selected clip to the playhead")],
                 [qsTr("E"), qsTr("Move the nearest cut to the playhead. With the mouse, drag it with Alt")],
                 [qsTr("X, C"), qsTr("Show an earlier or later part of the file in the same place, by one frame or ten with Shift. With the mouse, drag the clip with Alt")],
@@ -374,6 +375,7 @@ ApplicationWindow {
         readonly property bool file: any && placing.file
         width: 270
         Entry { objectName: "splitHere"; text: qsTr("Split here"); keys: qsTr("S"); enabled: actions.any; onTriggered: timeline.splitAtPlayhead() }
+        Entry { objectName: "freezeHere"; text: qsTr("Hold this picture"); keys: qsTr("H"); enabled: actions.file && timeline.levels.volume === undefined; onTriggered: timeline.freezeAtPlayhead() }
         Entry { objectName: "startHere"; text: qsTr("Start here"); keys: qsTr("Q"); enabled: actions.any; onTriggered: timeline.trimToPlayhead(true) }
         Entry { objectName: "endHere"; text: qsTr("End here"); keys: qsTr("W"); enabled: actions.any; onTriggered: timeline.trimToPlayhead(false) }
         Entry { objectName: "cutHere"; text: qsTr("Move the nearest cut here"); keys: qsTr("E"); enabled: actions.any; onTriggered: timeline.rollToPlayhead() }
@@ -391,7 +393,7 @@ ApplicationWindow {
         Entry { objectName: "unlink"; text: qsTr("Unlink"); keys: qsTr("Ctrl+U"); enabled: actions.any && (timeline.selection.linked ?? false); onTriggered: timeline.link(false) }
         MenuSeparator {}
         Entry { text: qsTr("Cut silences…"); enabled: actions.file; onTriggered: silences.open() }
-        Entry { text: placing.values.reversed ? qsTr("Play forwards") : qsTr("Play backwards"); enabled: actions.file; onTriggered: timeline.setReversed(!placing.values.reversed) }
+        Entry { text: placing.values.reversed ? qsTr("Play forwards") : qsTr("Play backwards"); enabled: actions.file && timeline.levels.held === undefined; onTriggered: timeline.setReversed(!placing.values.reversed) }
         MenuSeparator {}
         Entry { text: qsTr("Add a text"); keys: qsTr("T"); enabled: !window.editor.readOnly; onTriggered: timeline.type() }
         Entry { text: qsTr("Add a blur"); keys: qsTr("B"); enabled: !window.editor.readOnly; onTriggered: timeline.addCover() }
@@ -876,6 +878,7 @@ ApplicationWindow {
                     { field: "even", label: qsTr("Even level (%)"), from: 0, to: 100, step: 100, hint: qsTr("Raises quiet words and lowers loud ones, in every part of this recording on the track. Start with 50, 0 is off") },
                     { field: "under", label: qsTr("Lower under (dB)"), from: 0, to: 40, step: 30, hint: qsTr("For music. It plays this much lower while a sound without this is heard, and comes back in longer pauses. 12 suits most music, 0 is off") },
                     { field: "speed", label: qsTr("Speed (%)"), from: 10, to: 1000 },
+                    { field: "held", label: qsTr("Stands still (s)"), from: 0.1, to: 3600, hint: qsTr("How long this picture is shown. What follows on the track moves") },
                     { field: "fadeIn", label: qsTr("Fade in (s)"), from: 0, to: 3600, step: 1 },
                     { field: "fadeOut", label: qsTr("Fade out (s)"), from: 0, to: 3600, step: 1 },
                     { field: "crossfade", label: qsTr("Crossfade (s)"), from: 0, to: 3600, step: 1 },
@@ -904,7 +907,7 @@ ApplicationWindow {
                     Layout.leftMargin: 8
                     // Only what the selected clip has.
                     visible: (placing.file || modelData.field !== "speed") && placing.values[modelData.field] !== undefined && !(modelData.field === "blur" && placing.values.blur === 0)
-                             || (placing.values.fadeIn === undefined && !["volume", "here", "balance", "lowCut", "denoise", "bass", "clarity", "treble", "even", "under", "blur", "width", "height"].includes(modelData.field))
+                             || (placing.values.fadeIn === undefined && !["volume", "here", "balance", "lowCut", "denoise", "bass", "clarity", "treble", "even", "under", "held", "blur", "width", "height"].includes(modelData.field))
                     Label { text: line.modelData.label; Layout.preferredWidth: 92; opacity: placing.enabled ? 1 : 0.4 }
                     SpinBox {
                         id: box
@@ -998,7 +1001,7 @@ ApplicationWindow {
                 Layout.columnSpan: 2
                 Layout.leftMargin: 4
                 text: qsTr("Play backwards")
-                visible: placing.file
+                visible: placing.file && placing.values.held === undefined
                 enabled: placing.enabled
                 checked: placing.values.reversed ?? false
                 focusPolicy: Qt.TabFocus
@@ -1401,6 +1404,7 @@ ApplicationWindow {
                     else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && placing.enabled)
                         (placing.text ? content : placing.nextItemInFocusChain()).forceActiveFocus(Qt.TabFocusReason);
                     else if (event.key === Qt.Key_S && event.modifiers === Qt.NoModifier) splitAtPlayhead();
+                    else if (event.key === Qt.Key_H && plain) freezeAtPlayhead();
                     else if (event.key === Qt.Key_Delete) removeSelected(event.modifiers & Qt.ShiftModifier);
                     else if (event.key === Qt.Key_I && event.modifiers === Qt.NoModifier) setMarkIn();
                     else if (event.key === Qt.Key_O && event.modifiers === Qt.NoModifier) setMarkOut();

@@ -54,6 +54,11 @@ struct SpeedClip {
     bool reversed = false;
     std::optional<bool> keepPitch = {}; // of the sounds, or as they are
 };
+// Cuts a picture at a frame, with its linked clips, and shows the picture of that frame
+// for a while in between. What follows on the same tracks moves, with its linked clips.
+struct FreezeFrame { ClipId clip; std::int64_t at = 0; std::int64_t frames = 0; };
+// Changes how long such a picture stands still. What follows on its track moves with it.
+struct HoldClip { ClipId clip; std::int64_t frames = 0; };
 struct PlaceClip {
     ClipId clip;
     Placement placement;
@@ -79,7 +84,7 @@ struct SmoothClip { ClipId clip; bool smooth = true; };
 // Of pictures that come from a file.
 struct SetGrade { std::vector<ClipId> clips; Grade grade; };
 using Command = std::variant<std::vector<InsertClip>, RemoveClip, CutParts, CloseGap, MoveClip, LinkClips, SplitClip,
-                             TrimHead, TrimTail, RollTail, SlideClip, SlipClip, SpeedClip, PlaceClip, SetVolume, SetLowCut, SetDenoise, SetTone, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip, SetGrade>;
+                             TrimHead, TrimTail, RollTail, SlideClip, SlipClip, SpeedClip, FreezeFrame, HoldClip, PlaceClip, SetVolume, SetLowCut, SetDenoise, SetTone, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip, SetGrade>;
 
 // The frame after the last one of all clips.
 std::int64_t lengthOf(const Sequence&);

@@ -334,6 +334,13 @@ std::int64_t Timeline::rollable(const Cut& cut, std::int64_t delta) const {
     return delta;
 }
 
+namespace {
+
+// A picture that stands still changes to the next one.
+Rational slipSpeed(const Clip& clip) { return held(clip) ? Rational{1} : clip.speed; }
+
+} // namespace
+
 std::int64_t Timeline::slippable(std::int64_t frames) const {
     const auto current = chosen();
     if (!current) return 0;
@@ -346,7 +353,7 @@ std::int64_t Timeline::slippable(std::int64_t frames) const {
             for (const auto& clip : track->clips) {
                 if (!linked(clip)) continue;
                 const Asset& asset = sequence->assets.at(clip.asset);
-                const auto room = [&](const Rational& seconds) { return floor(seconds * sequence->rate / named.speed); };
+                const auto room = [&](const Rational& seconds) { return floor(seconds * sequence->rate / slipSpeed(named)); };
                 frames = std::clamp(frames, -room(clip.sourceIn - asset.start),
                                     room(asset.end - clip.sourceIn - sourceSpan(*sequence, clip, clip.frames.end - clip.frames.start)));
             }
@@ -363,7 +370,7 @@ void Timeline::slipSelected(qint64 frames) {
     if (!clip.text.content.empty() || clip.cover) return editor_->tell(tr("This clip has no file"));
     frames = slippable(frames);
     if (!frames) return editor_->tell(tr("The file has nothing more on this side"));
-    editor_->apply(SlipClip{selected_, Rational{clip.reversed ? -frames : frames} * clip.speed / editor_->sequence()->rate});
+    editor_->apply(SlipClip{selected_, Rational{clip.reversed ? -frames : frames} * slipSpeed(clip) / editor_->sequence()->rate});
 }
 
 void Timeline::slideSelected(qint64 frames) {
@@ -611,9 +618,10 @@ QVariantMap Timeline::levels() const {
     if (const auto measured = takesLoudness(); measured && levels.volume > Rational{0})
         values.insert(QStringLiteral("loudness"), *measured + 20 * std::log10(static_cast<double>(levels.volume.num()) / static_cast<double>(levels.volume.den())));
     const Rational& speed = current->clip.speed;
-    values.insert(QStringLiteral("speed"), 100. * static_cast<double>(speed.num()) / static_cast<double>(speed.den()));
+    if (held(current->clip)) values.insert(QStringLiteral("held"), static_cast<double>(current->clip.frames.end - current->clip.frames.start) / framesPerSecond());
+    else values.insert(QStringLiteral("speed"), 100. * static_cast<double>(speed.num()) / static_cast<double>(speed.den()));
     if (values.contains(QStringLiteral("volume")) && speed != Rational{1}) values.insert(QStringLiteral("keepPitch"), levels.keepPitch);
-    values.insert(QStringLiteral("reversed"), current->clip.reversed);
+    if (!held(current->clip)) values.insert(QStringLiteral("reversed"), current->clip.reversed);
     values.insert(QStringLiteral("fadeIn"), static_cast<double>(levels.fadeIn) / framesPerSecond());
     values.insert(QStringLiteral("crossfade"), static_cast<double>(levels.crossfade) / framesPerSecond());
     values.insert(QStringLiteral("fadeOut"), static_cast<double>(levels.fadeOut) / framesPerSecond());
@@ -743,6 +751,11 @@ void Timeline::setLevel(const QString& name, double value) {
     if (name == QStringLiteral("speed")) {
         const Rational speed(std::llround(value * 10), 1000);
         if (speed == clip.speed || !editor_->apply(SpeedClip{selected_, speed, clip.reversed, clip.speed == Rational{1} ? std::optional(true) : std::nullopt})) Q_EMIT selectionChanged();
+        return;
+    }
+    if (name == QStringLiteral("held")) {
+        const std::int64_t length = std::max<std::int64_t>(1, std::llround(value * framesPerSecond()));
+        if (length == clip.frames.end - clip.frames.start || !editor_->apply(HoldClip{selected_, length})) Q_EMIT selectionChanged();
         return;
     }
     if (name == QStringLiteral("lowCut")) {
@@ -1077,6 +1090,20 @@ bool Timeline::goToTime(const QString& text) {
 
 void Timeline::splitAtPlayhead() {
     if (editor_ && selected_) editor_->apply(SplitClip{selected_, playhead_});
+}
+
+void Timeline::freezeAtPlayhead() {
+    const auto current = chosen();
+    if (!current || !editor_->apply(FreezeFrame{selected_, playhead_, std::max<std::int64_t>(1, std::llround(2 * framesPerSecond()))})) return;
+    // The still picture is selected, so that its length can be changed at once.
+    const auto sequence = editor_->sequence();
+    for (const auto& track : sequence->tracks)
+        for (const Clip& clip : track->clips)
+            if (held(clip) && clip.frames.start == playhead_ && clip.asset == current->clip.asset) {
+                choose(clip, false);
+                Q_EMIT selectionChanged();
+                return update();
+            }
 }
 
 void Timeline::setMarkIn() {

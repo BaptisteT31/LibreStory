@@ -1545,6 +1545,23 @@ int main(int argc, char** argv) {
         CHECK(clips(editor, 0)[0].reversed && goTo(0) == 39 && goTo(5) == 29 && editor.undo());
         CHECK(QMetaObject::invokeMethod(backwards, "click") && !clips(editor, 0)[0].reversed && !backwards->property("checked").toBool());
         CHECK(goTo(5) == 5 && editor.undo() && backwards->property("checked").toBool() && editor.undo() && !editor.canUndo());
+        // A picture that stands still, by key. It is selected, and its length moves the rest.
+        CHECK(goTo(7) == 7);
+        timeline->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_H);
+        auto* stands = named(window->contentItem(), QStringLiteral("held"));
+        const auto rest = [&] { return clips(editor, 0)[2].frames; };
+        const int two = static_cast<int>(std::lround(2 * timeline->framesPerSecond()));
+        CHECK(clips(editor, 0).size() == 3 && rest() == (Range{7 + two, 40 + two}) && stands->isVisible() && stands->property("value") == 20 && !speed->isVisible() && !backwards->isVisible());
+        for (const int frame : {7, 8, 6 + two}) CHECK(goTo(frame) == 7);
+        CHECK(goTo(6) == 6 && goTo(8 + two) == 8);
+        timeline->setLevel(QStringLiteral("held"), 2.5);
+        const int more = static_cast<int>(std::lround(2.5 * timeline->framesPerSecond()));
+        CHECK(rest() == (Range{7 + more, 40 + more}) && goTo(6 + more) == 7 && goTo(8 + more) == 8);
+        // Another picture instead, one by one.
+        timeline->slipSelected(3);
+        CHECK(goTo(7) == 10 && goTo(6 + more) == 10);
+        CHECK(editor.undo() && editor.undo() && editor.undo() && !editor.canUndo() && clips(editor, 0).size() == 1);
         // A picture that is alone and as large as the canvas is still placed.
         Placement half;
         half.top = Rational(1, 2); // where the number is drawn

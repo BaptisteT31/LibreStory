@@ -359,6 +359,59 @@ void changesSpeed() {
     CHECK(h.clips(0)[0].frames == (Range{0, 20}) && h.clips(1)[0].frames == (Range{0, 20}));
 }
 
+void holdsAPicture() {
+    Fixture f;
+    const TrackId music = f.session.addTrack(TrackKind::Audio);
+    const ClipId a = f.pair({10, 110}, Rational{2});
+    f.pair({115, 125}, Rational{0});
+    CHECK(f.apply(std::vector<InsertClip>{{music, {{}, {}, f.asset, {0, 160}, Rational{0}, Rational{1}, false}}}));
+    const auto start = f.session.snapshot();
+    const auto undone = [&] { return f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *start); };
+    const Clip whole = f.clips(0)[0];
+    const auto shows = [&](const Clip& clip, std::int64_t frame) { return pictureTime(*start, clip, frame); };
+
+    // Three pictures and three sounds, and silence under the one that stands still.
+    CHECK(f.apply(FreezeFrame{a, 40, 60}));
+    const auto pictures = f.clips(0), sounds = f.clips(1);
+    CHECK(pictures.size() == 4 && sounds.size() == 3 && f.clips(2)[0].frames == (Range{0, 160}));
+    CHECK(pictures[0].frames == (Range{10, 40}) && pictures[1].frames == (Range{40, 100}) && pictures[2].frames == (Range{100, 170}) && pictures[3].frames == (Range{175, 185}));
+    CHECK(sounds[0].frames == (Range{10, 40}) && sounds[1].frames == (Range{100, 170}) && sounds[2].frames == (Range{175, 185}));
+    CHECK(held(pictures[1]) && !pictures[1].link && !held(pictures[0]) && pictures[0].link == sounds[0].link && pictures[2].link == sounds[1].link && pictures[0].link != pictures[2].link);
+    // It is the picture that was there, and the clip goes on with the same one.
+    const Rational moment = shows(whole, 40), little(1, 10000);
+    for (const std::int64_t frame : {40, 70, 99}) CHECK(shows(pictures[1], frame) >= moment && shows(pictures[1], frame) < moment + little);
+    CHECK(shows(pictures[0], 39) == shows(whole, 39) && shows(pictures[2], 100) == moment);
+    // Longer and shorter, and what follows goes with it.
+    const ClipId still = pictures[1].id;
+    CHECK(f.apply(HoldClip{still, 90}) && f.clips(0)[1].frames == (Range{40, 130}) && f.clips(0)[2].frames == (Range{130, 200}) && f.clips(1)[1].frames == (Range{130, 200}) && f.clips(0)[3].frames.start == 205);
+    CHECK(f.apply(HoldClip{still, 1}) && f.clips(0)[1].frames == (Range{40, 41}) && f.clips(0)[2].frames == (Range{41, 111}) && f.clips(1)[2].frames == (Range{116, 126}));
+    rejected(f, HoldClip{still, 0}, Error::InvalidArgument);
+    rejected(f, HoldClip{a, 10}, Error::InvalidArgument);
+    CHECK(f.session.undo(f.session.revision()) && f.session.undo(f.session.revision()) && undone());
+
+    // Also from the sound, backwards, and at another speed.
+    CHECK(f.apply(FreezeFrame{start->tracks[1]->clips[0].id, 40, 5}) && f.clips(0).size() == 4 && undone());
+    for (const Rational& speed : {Rational{1}, Rational{2}, Rational(1, 2)})
+        for (const bool backwards : {false, true}) {
+            CHECK(f.apply(SpeedClip{a, speed, backwards}));
+            const Clip other = f.clips(0)[0];
+            CHECK(f.apply(FreezeFrame{a, 30, 50}) && f.clips(0)[1].frames == (Range{30, 80}));
+            const Rational off = shows(f.clips(0)[1], 79) - shows(other, 30);
+            CHECK(off >= Rational{0} && off < little && f.session.undo(f.session.revision()) && undone());
+        }
+    // It keeps the look of its moment, without the path that led there.
+    Placement large;
+    large.scale = Rational{3};
+    CHECK(f.apply(PlaceClip{a, {}, {}, {{shows(whole, 20), {}}, {shows(whole, 60), large}}}));
+    CHECK(f.apply(FreezeFrame{a, 40, 5}) && f.clips(0)[1].path.empty() && f.clips(0)[1].placement.scale == Rational{2} && !f.clips(0)[2].path.empty());
+    CHECK(f.session.undo(f.session.revision()) && undone());
+
+    rejected(f, FreezeFrame{a, 10, 5}, Error::NoEditPoint);
+    rejected(f, FreezeFrame{a, 110, 5}, Error::NoEditPoint);
+    rejected(f, FreezeFrame{a, 40, 0}, Error::InvalidArgument);
+    rejected(f, FreezeFrame{f.clips(2)[0].id, 40, 5}, Error::NoEditPoint);
+}
+
 void rejectionsChangeNothing() {
     Fixture f;
     const ClipId a = f.pair({0, 50}, Rational{0});
@@ -906,6 +959,7 @@ int main() {
     splitMakesIndependentHalves(true);
     closesGaps();
     changesSpeed();
+    holdsAPicture();
     textBelongsToOneClip();
     mediaCanMove();
     markersStay();

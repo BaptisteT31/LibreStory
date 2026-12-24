@@ -173,6 +173,11 @@ struct Sequence {
 bool active(const Sequence&, const Track&);
 // Source time covered by a number of frames at the speed of a clip.
 Rational sourceSpan(const Sequence&, const Clip&, std::int64_t frames);
+// The moment of the source whose picture a clip shows at a frame of the sequence.
+Rational pictureTime(const Sequence&, const Clip&, std::int64_t frame);
+// A picture that stands still is a clip that is so slow that an hour of it covers 3.6 ms
+// of its file. Everything else about it works as for other clips.
+bool held(const Clip&);
 // Frames of levels.crossfade that can be shown. The clip before must end where this
 // one starts, without a fade, and its source must go on after its end. Otherwise
 // this is 0 and the cut is a plain one. The wish stays in the project, so moving a
