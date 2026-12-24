@@ -3,6 +3,8 @@
 
 #include <QStringDecoder>
 #include <algorithm>
+#include <string_view>
+#include <set>
 #include <map>
 
 #include "apps/desktop/media_service.hpp"
@@ -119,7 +121,24 @@ Result<Session> sample() {
 
 } // namespace
 
-Editor::Editor(std::shared_ptr<Files> files, QObject* parent) : QObject(parent), files_(std::move(files)) {}
+Editor::Editor(std::shared_ptr<Files> files, QObject* parent) : QObject(parent), files_(std::move(files)) {
+    connect(this, &Editor::changed, this, &Editor::listMedia);
+}
+
+void Editor::listMedia() {
+    QVariantList now;
+    std::set<std::string_view> listed;
+    const auto sequence = session_ ? session_->snapshot() : nullptr;
+    if (sequence)
+        for (const auto& [id, asset] : sequence->assets)
+            if (!asset.file.empty() && listed.insert(asset.file).second)
+                now.push_back(QVariantMap{{QStringLiteral("file"), QString::fromStdString(asset.file)},
+                                          {QStringLiteral("name"), fileName(asset.file)},
+                                          {QStringLiteral("missing"), std::ranges::find(missing_, asset.file) != missing_.end()}});
+    if (now == media_) return;
+    media_ = std::move(now);
+    Q_EMIT mediaChanged();
+}
 
 bool Editor::say(const QString& message, bool success) {
     message_ = message;
@@ -185,8 +204,26 @@ bool Editor::importMedia(const QList<QUrl>& files) {
     }
     // Subtitles last: a picture sets the frame rate only in an empty edit.
     std::ranges::stable_partition(paths, [](const auto& file) { return !isSubtitles(file); });
+    return read(std::move(paths), std::nullopt);
+}
+
+bool Editor::addMedia(const QString& file, qint64 frame) {
+    if (!session_ || frame < 0) return false;
+    if (readOnly()) return say(tr("This project is read-only"), false);
+    if (importing_) return say(tr("An import is already running"), false);
+    const std::string name = file.toStdString();
+    for (const auto& [id, asset] : session_->snapshot()->assets) {
+        if (asset.file.empty() || asset.file != name) continue;
+        const auto found = mediaPath(asset);
+        if (found.empty() || !files_->exists(found)) return say(tr("%1 is missing").arg(fileName(name)), false);
+        return read({found}, frame);
+    }
+    return false;
+}
+
+bool Editor::read(std::vector<std::filesystem::path> paths, std::optional<std::int64_t> frame) {
     importing_ = true;
-    importer_ = std::jthread([this, paths, project = project_](std::stop_token stop) {
+    importer_ = std::jthread([this, paths, frame, project = project_](std::stop_token stop) {
         MediaProcess media(mediaServices());
         for (std::size_t i = 0; i < paths.size() && !stop.stop_requested(); ++i) {
             std::optional<std::string> words;
@@ -194,17 +231,17 @@ bool Editor::importMedia(const QList<QUrl>& files) {
             if (isSubtitles(paths[i])) words = files_->read(paths[i], 20u << 20);
             else source = media.inspect(paths[i], stop, importLimits);
             // Runs on the interface thread, or never if the editor is gone.
-            QMetaObject::invokeMethod(this, [this, words, source, project, stop, file = paths[i], last = i + 1 == paths.size()] {
+            QMetaObject::invokeMethod(this, [this, words, source, project, frame, stop, file = paths[i], last = i + 1 == paths.size()] {
                 if (project != project_ || stop.stop_requested()) return;
                 if (last) importing_ = false;
                 if (words) insertSubtitles(file, *words);
-                else if (source) insert(file, *source);
+                else if (source) insert(file, *source, frame);
                 else say(tr("%1: %2").arg(QString::fromStdWString(file.filename().wstring()), explain(source.error())), false);
             }, Qt::QueuedConnection);
         }
     });
-    return say(files.size() == 1 ? tr("Reading %1…").arg(files.front().fileName())
-                                 : tr("Reading %1 files…").arg(files.size()), true);
+    return say(paths.size() == 1 ? tr("Reading %1…").arg(QString::fromStdWString(paths.front().filename().wstring()))
+                                 : tr("Reading %1 files…").arg(paths.size()), true);
 }
 
 void Editor::cancelImport() {
@@ -282,7 +319,7 @@ bool Editor::relink(const std::filesystem::path& from, bool search) {
     return say(tr("Searching…"), true);
 }
 
-bool Editor::insert(const std::filesystem::path& file, const MediaSource& source) {
+bool Editor::insert(const std::filesystem::path& file, const MediaSource& source, std::optional<std::int64_t> frame) {
     if (readOnly()) return say(tr("This project is read-only"), false);
     // Everything happens on a copy, so a refused import leaves nothing behind.
     Session next = *session_;
@@ -302,13 +339,29 @@ bool Editor::insert(const std::filesystem::path& file, const MediaSource& source
     const Rational rate = next.snapshot()->rate;
 
 
-    std::int64_t start = 0;
-    for (const auto& track : before->tracks)
-        if (!track->clips.empty()) start = std::max(start, track->clips.back().frames.end);
-    const auto trackOf = [&](TrackKind kind) {
-        for (const auto& track : next.snapshot()->tracks)
-            if (track->kind == kind) return track->id;
-        return next.addTrack(kind);
+    std::int64_t start = frame.value_or(0);
+    if (!frame)
+        for (const auto& track : before->tracks)
+            if (!track->clips.empty()) start = std::max(start, track->clips.back().frames.end);
+    const auto trackOf = [&](TrackKind kind, const Range& frames) {
+        TrackId found;
+        for (const auto& track : next.snapshot()->tracks) {
+            if (track->kind != kind) continue;
+            if (!frame) return track->id;
+            const bool room = !track->state.locked && std::ranges::none_of(track->clips, [&](const Clip& other) {
+                return other.frames.start < frames.end && other.frames.end > frames.start;
+            });
+            // A picture below another one could stay hidden, so only the top track counts.
+            if (room && (kind == TrackKind::Video || !found)) found = track->id;
+            else if (!room && kind == TrackKind::Video) found = {};
+        }
+        return found ? found : next.addTrack(kind);
+    };
+    // A file that is used twice is one asset.
+    const auto assetOf = [&](const Asset& wanted) -> Result<AssetId> {
+        for (const auto& [id, asset] : next.snapshot()->assets)
+            if (asset == wanted) return id;
+        return next.addAsset(wanted);
     };
     // Both clips count from the same source time, which keeps them in sync.
     const StreamExtent& lead = source.video ? *source.video : *source.audio;
@@ -322,9 +375,9 @@ bool Editor::insert(const std::filesystem::path& file, const MediaSource& source
         const std::int64_t first = std::max<std::int64_t>(0, ceiling(frames(extent.start)));
         const std::int64_t last = std::min(endOf(lead), endOf(extent));
         if (last <= first) return kind == TrackKind::Video || !source.video ? std::optional(Error::EmptyClip) : std::nullopt;
-        const auto asset = next.addAsset({extent.start, std::max(extent.end, lead.start + Rational{last} / rate), stored(file), extent.stream});
+        const auto asset = assetOf({extent.start, std::max(extent.end, lead.start + Rational{last} / rate), stored(file), extent.stream});
         if (!asset) return asset.error();
-        inserts.push_back({trackOf(kind), {{}, link, *asset, {start + first, start + last},
+        inserts.push_back({trackOf(kind, {start + first, start + last}), {{}, link, *asset, {start + first, start + last},
                                            lead.start + Rational{first} / rate, Rational{1}, false}});
         return std::nullopt;
     };

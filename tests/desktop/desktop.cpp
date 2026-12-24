@@ -912,6 +912,57 @@ int main(int argc, char** argv) {
             wait([&] { return preview->settled(); });
             CHECK(!named(window->contentItem(), QStringLiteral("fill"))->isEnabled());
         }
+        // The files of the project, used again at the playhead.
+        {
+            CHECK(place.mkdir(QStringLiteral("again")) && editor.createProject(url("again")) && editor.media().isEmpty());
+            const auto reading = [&] { wait([&] { return !editor.importing(); }); };
+            CHECK(editor.importMedia({url("picture.mkv"), url("noise.wav"), url("play/both.mkv")}));
+            reading();
+            auto* list = named(window->contentItem(), QStringLiteral("media"));
+            CHECK(list && !list->isVisible());
+            const QSize size = window->size();
+            window->resize(1000, 600);
+            wait([&] { return list->isVisible(); });
+            const auto names = [&] { QStringList all; for (const auto& entry : editor.media()) all.push_back(entry.toMap()[QStringLiteral("name")].toString()); return all; };
+            CHECK(names() == QStringList({"picture.mkv", "noise.wav", "both.mkv"}));
+            const auto assets = editor.sequence()->assets.size();
+            const auto imported = digest(*editor.sequence());
+            CHECK(assets == 4 && editor.sequence()->tracks.size() == 2 && clips(editor, 0).size() == 2);
+            goTo(20);
+            const auto press = [&](const char* name) {
+                QTest::qWait(50); // the list is laid out
+                auto* add = named(window->contentItem(), QLatin1String(name));
+                CHECK(add && add->isEnabled());
+                QTest::mouseClick(window, Qt::LeftButton, {}, add->mapToScene({add->width() / 2, add->height() / 2}).toPoint());
+                CHECK(editor.importing());
+                reading();
+            };
+            // There is a picture and a sound at this frame, so both parts go on new tracks.
+            press("put2");
+            CHECK(editor.sequence()->tracks.size() == 4 && clips(editor, 2).size() == 1 && clips(editor, 3).size() == 1);
+            CHECK(clips(editor, 2)[0].frames == (Range{20, 110}) && clips(editor, 3)[0].frames == (Range{20, 110}) && clips(editor, 2)[0].link == clips(editor, 3)[0].link);
+            CHECK(editor.sequence()->assets.size() == assets && timeline->playhead() == 20 && onScreen() == 0);
+            // Where the top track has room, there is no new one.
+            goTo(110);
+            press("put0");
+            CHECK(editor.sequence()->tracks.size() == 4 && clips(editor, 2).size() == 2 && clips(editor, 2)[1].frames == (Range{110, 200}) && onScreen() == 0);
+            save("window-media.png");
+            // Room on a lower track only, where the picture would be hidden.
+            goTo(90);
+            press("put0");
+            CHECK(editor.sequence()->tracks.size() == 5 && clips(editor, 0).size() == 2 && clips(editor, 4)[0].frames == (Range{90, 180}) && onScreen() == 0);
+            CHECK(editor.undo() && editor.undo() && editor.undo() && editor.sequence()->tracks.size() == 5 && names().size() == 3); // the empty tracks stay
+            CHECK(clips(editor, 0).size() == 2 && digest(*editor.sequence()) != imported);
+            // A file that is gone is marked and refused.
+            CHECK(QFile::rename(place.filePath(QStringLiteral("noise.wav")), place.filePath(QStringLiteral("away.wav"))));
+            editor.checkMedia();
+            QTest::qWait(50);
+            CHECK(editor.media()[1].toMap()[QStringLiteral("missing")].toBool() && !named(window->contentItem(), QStringLiteral("put1"))->isEnabled());
+            CHECK(!editor.addMedia(editor.media()[1].toMap()[QStringLiteral("file")].toString(), 0) && !editor.addMedia(QStringLiteral("other.wav"), 0) && !editor.importing());
+            CHECK(QFile::rename(place.filePath(QStringLiteral("away.wav")), place.filePath(QStringLiteral("noise.wav"))));
+            window->resize(size);
+            wait([&] { return !list->isVisible(); });
+        }
         // Subtitles, read after the picture that sets the frame rate.
         const auto put = [&](const char* name, const QByteArray& content) {
             QFile target(place.filePath(QLatin1String(name)));
