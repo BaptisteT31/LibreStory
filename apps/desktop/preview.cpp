@@ -112,6 +112,7 @@ void Preview::request() {
         {
             const std::lock_guard lock(mutex_);
             waiting_.reset();
+            ready_.clear();
             release_ = true;
         }
         wake_.notify_one();
@@ -124,17 +125,18 @@ void Preview::request() {
                            ? canvas : canvas.scaled(box, Qt::KeepAspectRatio).expandedTo({1, 1});
     if (!plan || (*plan)->spans().front().video.empty()) return publish(number, frame_, {}, {}, {});
     const auto pathOf = [this](const Asset& asset) { return editor_->mediaPath(asset); };
-    Job job{number, frame_, Renderer::targets(*sequence, **plan, frame_, size, pathOf), {}, {}, size, reading_.get_token()};
-    if (std::ranges::all_of(job.layers, [](const Renderer::Target& target) { return target.empty(); }))
-        return publish(number, frame_, {}, job.layers.empty() ? QString() : job.layers.front().problem, {});
+    Job job{number, {frame_, Renderer::targets(*sequence, **plan, frame_, size, pathOf)}, {}, {}, size, reading_.get_token(), sequence};
+    if (std::ranges::all_of(job.now.layers, [](const Renderer::Target& target) { return target.empty(); }))
+        return publish(number, frame_, {}, job.now.layers.empty() ? QString() : job.now.layers.front().problem, {});
     if (playing_) {
         // Half of the cache, so that pictures stay until they are shown.
         std::int64_t room = Renderer::cacheBytes / 2;
         for (std::int64_t i = 1; i <= lookahead; ++i) {
             Renderer::Targets next = Renderer::targets(*sequence, **plan, frame_ + i, size, pathOf);
             for (const Renderer::Target& target : next) room -= Renderer::bytes(target.box);
+            if (next.size() > 1) room -= Renderer::bytes(size); // the composed picture
             if (room < 0) break;
-            if (!next.empty()) job.next.push_back(std::move(next));
+            if (!next.empty()) job.next.push_back({frame_ + i, std::move(next)});
         }
         for (const Span& span : (*plan)->spans()) {
             if (span.frames.start <= frame_ || std::ranges::none_of(span.video, [](const Layer& layer) { return bool(layer.partner); })) continue;
@@ -143,11 +145,41 @@ void Preview::request() {
             break;
         }
     }
+    std::optional<Ready> found;
     {
         const std::lock_guard lock(mutex_);
+        std::erase_if(ready_, [&](const Ready& r) { return r.sequence != sequence || r.size != size || r.frame < frame_ || r.frame > frame_ + lookahead; });
+        const auto now = std::ranges::find(ready_, frame_, &Ready::frame);
+        if (now != ready_.end()) {
+            found = std::move(*now);
+            ready_.erase(now);
+        }
+        if (!playing_) ready_.clear();
+        job.done = found.has_value();
         waiting_ = std::move(job);
     }
     wake_.notify_one();
+    if (found) publish(number, frame_, found->image, {}, std::move(found->sizes));
+}
+
+std::size_t Preview::prepared() {
+    const std::lock_guard lock(mutex_);
+    return ready_.size();
+}
+
+Preview::Finished Preview::stored(const Moment& moment, const Job& job) {
+    const std::lock_guard lock(mutex_);
+    const auto found = std::ranges::find_if(ready_, [&](const Ready& r) { return r.sequence == job.sequence && r.size == job.size && r.frame == moment.frame; });
+    return found == ready_.end() ? Finished{} : Finished{found->image, {}, found->sizes};
+}
+
+Preview::Finished Preview::finish(const Moment& moment, const Job& job) {
+    const auto layers = renderer_.visible(moment.layers, job.size, job.stop);
+    Sizes sizes;
+    for (const auto& picture : layers.pictures) sizes.emplace_back(picture.clip, picture.cover ? job.size : picture.image->fullWidth ? QSize(picture.image->fullWidth, picture.image->fullHeight)
+                                                                                                        : QSize(picture.image->width, picture.image->height));
+    auto drawn = Renderer::draw(layers, job.size);
+    return {drawn ? wrapped(std::move(drawn)) : QImage(), layers.problem, std::move(sizes)};
 }
 
 void Preview::publish(std::uint64_t number, std::int64_t frame, QImage image, const QString& message, Sizes sizes) {
@@ -176,26 +208,26 @@ void Preview::work(std::stop_token stop) {
         if (release) renderer_.clear();
         if (!next) continue;
         const Job& job = *next;
-        QImage image;
-        QString message;
-        Sizes sizes;
-        {
-            const auto layers = renderer_.visible(job.layers, job.size, job.stop);
-            message = layers.problem;
-            for (const auto& picture : layers.pictures) sizes.emplace_back(picture.clip, picture.cover ? job.size : picture.image->fullWidth ? QSize(picture.image->fullWidth, picture.image->fullHeight)
-                                                                                                                : QSize(picture.image->width, picture.image->height));
-            if (auto drawn = Renderer::draw(layers, job.size)) image = wrapped(std::move(drawn));
+        if (!job.done) {
+            // It may have been the last one that was prepared.
+            auto result = stored(job.now, job);
+            if (std::get<0>(result).isNull()) result = finish(job.now, job);
+            const auto& [image, message, sizes] = result;
+            if (job.stop.stop_requested()) continue;
+            QMetaObject::invokeMethod(this, [this, number = job.number, frame = job.now.frame, stopped = job.stop, image = image, message = message, sizes = sizes] {
+                if (!stopped.stop_requested()) publish(number, frame, image, message, sizes);
+            }, Qt::QueuedConnection);
         }
-        if (job.stop.stop_requested()) continue;
         for (const Renderer::Target& target : job.soon)
-            if (std::ranges::none_of(job.layers, [&](const Renderer::Target& now) { return now.track == target.track && now.side == target.side; }))
+            if (std::ranges::none_of(job.now.layers, [&](const Renderer::Target& now) { return now.track == target.track && now.side == target.side; }))
                 renderer_.prepare(target, job.stop);
-        QMetaObject::invokeMethod(this, [this, job = job, image, message, sizes] {
-            if (!job.stop.stop_requested()) publish(job.number, job.frame, image, message, sizes);
-        }, Qt::QueuedConnection);
-        for (const Renderer::Targets& later : job.next) {
+        for (const Moment& later : job.next) {
             if (stop.stop_requested() || superseded()) break;
-            renderer_.visible(later, job.size, job.stop);
+            if (!std::get<0>(stored(later, job)).isNull()) continue;
+            const auto [image, message, sizes] = finish(later, job);
+            if (image.isNull() || !message.isEmpty()) continue; // tried again when its time comes
+            const std::lock_guard lock(mutex_);
+            if (!job.stop.stop_requested()) ready_.push_back({job.sequence, later.frame, job.size, image, sizes});
         }
     }
 }

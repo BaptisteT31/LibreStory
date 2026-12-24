@@ -427,6 +427,24 @@ int main(int argc, char** argv) {
     CHECK(onScreen() == 30);
     CHECK(editor.undo() && editor.undo() && onScreen() == 20);
 
+    // While playing, a finished picture is shown at once, without the worker.
+    preview->setPlaying(true);
+    for (int frame = 21; frame < 40; ++frame) {
+        wait([&] { return preview->prepared() == 8; });
+        timeline->goTo(frame);
+        CHECK(preview->settled() && preview->shownFrame() == frame && preview->message().isEmpty());
+        if (frame % 6 == 0) CHECK(onScreen() == frame);
+    }
+    // Not after an edit, or a jump past it.
+    wait([&] { return preview->prepared() == 8; });
+    CHECK(editor.apply(SlipClip{clips(editor, 0)[0].id, Rational{0}}) && editor.apply(TrimHead{clips(editor, 0)[0].id, 10}) && editor.apply(MoveClip{clips(editor, 0)[0].id, -10}));
+    timeline->goTo(40);
+    CHECK(onScreen() == 50 && editor.undo() && editor.undo() && onScreen() == 40);
+    wait([&] { return preview->prepared() == 8; });
+    CHECK(goTo(60) == 60);
+    preview->setPlaying(false);
+    CHECK(goTo(61) == 61 && preview->prepared() == 0);
+
     // The second import goes after the first, with an absolute path.
     CHECK(editor.importMedia({url("picture.mkv"), url("sound.wav")}));
     wait([&] { return !editor.importing(); });
