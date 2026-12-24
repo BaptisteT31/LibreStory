@@ -326,8 +326,62 @@ ApplicationWindow {
         }
     }
 
+    // The files of the project. A small window has no room for it.
+    ColumnLayout {
+        id: media
+        objectName: "media"
+        anchors { left: parent.left; top: parent.top; bottom: editing.top }
+        width: visible ? 200 : 0
+        visible: window.editor.open && window.width >= 1000
+        spacing: 0
+        Label { text: qsTr("Media"); color: "#aebacd"; Layout.margins: 8 }
+        ListView {
+            id: mediaList
+            objectName: "mediaList"
+            function add(file) { window.editor.addMedia(file, timeline.playhead); }
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            activeFocusOnTab: true
+            model: window.editor.media
+            ScrollBar.vertical: ScrollBar {}
+            Keys.onReturnPressed: if (currentItem) add(currentItem.modelData.file)
+            delegate: ItemDelegate {
+                id: medium
+                required property var modelData
+                required property int index
+                width: ListView.view.width
+                height: 28
+                leftPadding: 8
+                rightPadding: 32
+                highlighted: ListView.isCurrentItem && ListView.view.activeFocus
+                focusPolicy: Qt.NoFocus // Space plays
+                text: modelData.missing ? qsTr("%1 (missing)").arg(modelData.name) : modelData.name
+                contentItem: Label { text: medium.text; elide: Text.ElideMiddle; verticalAlignment: Text.AlignVCenter; color: medium.modelData.missing ? "#ffb363" : "#f1f4f7" }
+                background: Rectangle { color: medium.hovered || medium.highlighted ? "#2a323c" : "transparent" }
+                ToolTip.visible: hovered
+                ToolTip.delay: 600
+                ToolTip.text: modelData.file
+                onDoubleClicked: if (put.enabled) mediaList.add(modelData.file)
+                Tool {
+                    id: put
+                    objectName: "put" + medium.index
+                    anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
+                    height: 24
+                    text: "+"
+                    enabled: importFiles.allowed && !medium.modelData.missing
+                    Accessible.name: qsTr("Add %1 at the playhead").arg(medium.modelData.name)
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Add at the playhead")
+                    onClicked: mediaList.add(medium.modelData.file)
+                }
+            }
+        }
+    }
+
     Rectangle {
-        anchors { left: parent.left; right: placing.left; top: parent.top; bottom: editing.top }
+        anchors { left: media.right; right: placing.left; top: parent.top; bottom: editing.top }
         visible: window.editor.open
         color: "#000000"
         Rectangle {

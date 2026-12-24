@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QStringList>
 #include <QUrl>
+#include <QVariantList>
 #include <optional>
 #include <thread>
 
@@ -25,6 +26,9 @@ class Editor : public QObject {
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY changed)
     // Names of the media files of the project that are not where they were.
     Q_PROPERTY(QStringList missing READ missing NOTIFY changed)
+    // The media files of the project, in the order of their import, also those that no
+    // clip uses now: file as stored, name, missing.
+    Q_PROPERTY(QVariantList media READ media NOTIFY mediaChanged)
     Q_PROPERTY(QString message READ message NOTIFY changed)
 
 public:
@@ -36,6 +40,7 @@ public:
     bool canUndo() const { return session_ && !readOnly() && session_->canUndo(); }
     bool canRedo() const { return session_ && !readOnly() && session_->canRedo(); }
     QStringList missing() const;
+    QVariantList media() const { return media_; }
     QString message() const { return message_; }
     // Null while no project is open.
     std::shared_ptr<const Sequence> sequence() const { return session_ ? session_->snapshot() : nullptr; }
@@ -61,6 +66,9 @@ public:
     // The first picture of an empty project sets its frame rate and its canvas.
     // Subtitles (.srt) become texts on a new track, at their own times.
     Q_INVOKABLE bool importMedia(const QList<QUrl>& files);
+    // Reads a file of the project again and adds it at a frame, on the top picture
+    // track and a sound track with room there, or on new ones.
+    Q_INVOKABLE bool addMedia(const QString& file, qint64 frame);
     Q_INVOKABLE void cancelImport();
     // Looks again whether the files are there.
     Q_INVOKABLE void checkMedia();
@@ -87,6 +95,7 @@ public:
 
 Q_SIGNALS:
     void changed();
+    void mediaChanged();
     void imported(qint64 frame); // where the new clip starts
 
 private:
@@ -95,7 +104,10 @@ private:
     void findMissing();
     std::string stored(const std::filesystem::path& file) const;
     bool relink(const std::filesystem::path& from, bool search);
-    bool insert(const std::filesystem::path& file, const MediaSource&);
+    bool read(std::vector<std::filesystem::path>, std::optional<std::int64_t> frame);
+    // After the last clip, or at a frame.
+    bool insert(const std::filesystem::path& file, const MediaSource&, std::optional<std::int64_t> frame);
+    void listMedia();
     bool insertSubtitles(const std::filesystem::path& file, const std::string& content);
     bool finish(const Result<ChangeSet>&);
     bool say(const QString& message, bool success);
@@ -107,6 +119,7 @@ private:
     std::filesystem::path folder_;
     std::uint64_t project_ = 0;
     std::vector<std::string> missing_; // as stored in the project
+    QVariantList media_;
     bool importing_ = false;
     std::jthread importer_; // last, so that it stops first
 };
