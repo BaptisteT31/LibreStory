@@ -394,6 +394,7 @@ struct Builder {
             const Rational start = origin + (Rational{clip.frames.start} - origin) / factor;
             const Rational end = origin + (Rational{clip.frames.end} - origin) / factor;
             clip.speed = clip.speed * factor;
+            if (command.keepPitch && track(member.track).kind == TrackKind::Audio) clip.levels.keepPitch = *command.keepPitch;
             clip.frames = {-floor(Rational{0} - start), floor(end)};
             const Rational lost = clip.reversed ? end - Rational{clip.frames.end} : Rational{clip.frames.start} - start;
             clip.sourceIn = clip.sourceIn + lost / sequence.rate * clip.speed;
@@ -569,7 +570,7 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
         }
     }
     const Levels& levels = clip.levels;
-    if (kind == TrackKind::Video && (levels.volume != Rational{1} || levels.balance != Rational{0} || levels.lowCut || levels.even != Rational{0} || levels.under)) throw Rejected{Error::InvalidArgument};
+    if (kind == TrackKind::Video && (levels.volume != Rational{1} || levels.balance != Rational{0} || levels.lowCut || levels.even != Rational{0} || levels.under || levels.keepPitch)) throw Rejected{Error::InvalidArgument};
     if (levels.volume < Rational{0} || levels.volume > Rational{10}) throw Rejected{Error::InvalidArgument};
     if (levels.balance < Rational{-1} || levels.balance > Rational{1}) throw Rejected{Error::InvalidArgument};
     if (levels.under < 0 || levels.under > 40) throw Rejected{Error::InvalidArgument};
@@ -851,6 +852,7 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(clip.levels.even);
             hash.add(clip.levels.usual);
             hash.add(clip.levels.under);
+            hash.add(std::uint64_t{clip.levels.keepPitch});
             hash.add(std::uint64_t{clip.text.content.size()});
             for (const char c : clip.text.content) hash.add(std::uint64_t{static_cast<unsigned char>(c)});
             hash.add(clip.text.size);

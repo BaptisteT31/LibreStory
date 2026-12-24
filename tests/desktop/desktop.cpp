@@ -1601,6 +1601,22 @@ int main(int argc, char** argv) {
             timeline->setLevel(QStringLiteral("under"), 12);
             CHECK(under && under->isVisible() && under->property("value") == 120 && std::ranges::all_of(clips(editor, 2), [](const Clip& c) { return c.levels.under == 12; }));
             CHECK(editor.undo() && under->property("value") == 0);
+            // A new speed keeps the pitch, until the box is cleared. It stays cleared at the next speed.
+            auto* pitch = named(window->contentItem(), QStringLiteral("keepPitch"));
+            CHECK(pitch && !pitch->isVisible());
+            const auto keeps = [&] {
+                const Clip chosenPart = *std::ranges::find(clips(editor, 2), timeline->selected(), &Clip::id);
+                CHECK(pitch->isVisible() == (chosenPart.speed != Rational{1}) && (!pitch->isVisible() || pitch->property("checked").toBool() == chosenPart.levels.keepPitch));
+                return chosenPart.levels.keepPitch;
+            };
+            timeline->setLevel(QStringLiteral("speed"), 125);
+            CHECK(keeps() && QMetaObject::invokeMethod(pitch, "click") && !keeps());
+            timeline->setLevel(QStringLiteral("speed"), 150);
+            CHECK(!keeps() && QMetaObject::invokeMethod(pitch, "click") && keeps());
+            timeline->resetSelected(); // the speed stays, and so does this
+            CHECK(keeps());
+            for (int i = 0; i < 5; ++i) CHECK(editor.undo());
+            CHECK(!keeps());
             CHECK(editor.undo() && editor.undo() && editor.undo() && parts(0) && editor.undo() && clips(editor, 2)[0].levels.volume == Rational(1, 2));
         }
         const auto partial = [&](const char* name) { return QFile::exists(place.filePath(QLatin1String(name)) + QStringLiteral(".librestory-partial")); };

@@ -61,6 +61,7 @@ struct Levels {
     Rational even{0}, usual{0};
     // Sounds only. How many decibels lower it plays while a sound without this is heard.
     std::int64_t under = 0;
+    bool keepPitch = false; // sounds only, at another speed
     friend bool operator==(const Levels&, const Levels&) = default;
 };
 

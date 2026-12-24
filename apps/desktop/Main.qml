@@ -960,6 +960,20 @@ ApplicationWindow {
                 onClicked: timeline.setCover("blur", placing.values.blur === 0 ? 5 : 0)
             }
             CheckBox {
+                objectName: "keepPitch"
+                Layout.columnSpan: 2
+                Layout.leftMargin: 4
+                text: qsTr("Keep the pitch")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("A faster voice does not sound higher, and a slower one not deeper")
+                visible: placing.values.keepPitch !== undefined
+                enabled: placing.enabled
+                checked: placing.values.keepPitch ?? false
+                focusPolicy: Qt.TabFocus
+                nextCheckState: () => checkState // stays as stored until the edit is done
+                onClicked: timeline.setKeepPitch(!checked)
+            }
+            CheckBox {
                 objectName: "reversed"
                 Layout.columnSpan: 2
                 Layout.leftMargin: 4

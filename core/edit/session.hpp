@@ -49,6 +49,7 @@ struct SpeedClip {
     ClipId clip;
     Rational speed{1}; // of the named clip. Linked clips change by the same factor.
     bool reversed = false;
+    std::optional<bool> keepPitch = {}; // of the sounds, or as they are
 };
 struct PlaceClip {
     ClipId clip;

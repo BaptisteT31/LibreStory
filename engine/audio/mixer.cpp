@@ -162,6 +162,32 @@ const float* Mixer::window(Source& source, std::int64_t first, std::int64_t last
     return source.samples.data();
 }
 
+// The effects see the file, not the clip, so a cut inside a shot stays inaudible.
+const float* Mixer::affected(Source& source, const Levels& levels, std::int64_t low, std::int64_t high, std::vector<float>& changed, std::stop_token stop) {
+    const int rate = source.reader->rate();
+    const LowCut* filter = nullptr;
+    if (levels.lowCut) filter = &cuts_.try_emplace({rate, levels.lowCut}, rate, static_cast<int>(levels.lowCut)).first->second;
+    const Leveler leveler(rate);
+    const std::int64_t more = levels.even == Rational{0} ? 0 : leveler.reach(), all = more + (filter ? filter->reach() : 0);
+    // Everything at once, so that the reader only goes forward.
+    const float* input = window(source, low - all, high + all, stop) + all * 2;
+    if (!all) return input;
+    const auto heard = [&](std::int64_t from, std::int64_t to) {
+        const float* const begin = input + (from - low) * 2;
+        return filter ? filter->apply(begin - filter->reach() * 2, from, to - from) : std::vector<float>(begin, begin + (to - from) * 2);
+    };
+    changed = heard(low, high);
+    if (more) {
+        const auto real = [](const Rational& value) { return static_cast<double>(value.num()) / static_cast<double>(value.den()); };
+        if (source.powersCut != levels.lowCut || source.powers.size() > 256) source.powers.clear();
+        source.powersCut = levels.lowCut;
+        const auto gains = leveler.gains(low, high - low, real(levels.even), real(levels.usual), source.powers, heard);
+        for (std::size_t i = 0; i < changed.size(); ++i) changed[i] = static_cast<float>(static_cast<double>(changed[i]) * gains[i / 2]);
+        if (source.first == unknown) source.powers.clear(); // the read was not complete
+    }
+    return changed.data();
+}
+
 void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vector<float>& out, std::stop_token stop) {
     const Clip& clip = layer.clip;
     const Asset& asset = sequence_->assets.at(clip.asset);
@@ -175,8 +201,10 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
     const Rational hz{sequence_->sampleRate}, rate{source->reader->rate()};
     const Rational into = clip.reversed ? Rational{clip.frames.end} / sequence_->rate - Rational{samples.start + 1} / hz
                                         : Rational{samples.start} / hz - Rational{clip.frames.start} / sequence_->rate;
-    const Rational start = (clip.sourceIn + into * clip.speed) * rate;
-    const Rational step = clip.speed * rate / hz;
+    // With the same pitch, positions are those in the stretched file.
+    const bool stretch = clip.levels.keepPitch && clip.speed != Rational{1} && clip.speed <= Rational{10}; // beyond, nothing can be understood
+    const Rational start = stretch ? (clip.sourceIn / clip.speed + into) * rate : (clip.sourceIn + into * clip.speed) * rate;
+    const Rational step = stretch ? rate / hz : clip.speed * rate / hz;
     const std::int64_t whole = floor(step);
     const Rational part = step - Rational{whole};
 
@@ -187,28 +215,29 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
     const std::int64_t low = checkedSub(std::min(floor(start), far), reach);
     const std::int64_t high = checkedAdd(std::max(floor(start), far), reach + 2);
     if (high - low > rate.num() * 60) throw std::overflow_error("speed");
-    // The effects see the file, not the clip, so a cut inside a shot stays inaudible.
-    const Levels& levels = clip.levels;
-    const LowCut* filter = nullptr;
-    if (levels.lowCut) filter = &cuts_.try_emplace({source->reader->rate(), levels.lowCut}, source->reader->rate(), static_cast<int>(levels.lowCut)).first->second;
-    const Leveler leveler(source->reader->rate());
-    const std::int64_t more = levels.even == Rational{0} ? 0 : leveler.reach(), all = more + (filter ? filter->reach() : 0);
-    // Everything at once, so that the reader only goes forward.
-    const float* input = window(*source, low - all, high + all, stop) + all * 2;
     std::vector<float> changed;
-    if (all) {
-        const auto heard = [&](std::int64_t from, std::int64_t to) {
-            const float* const begin = input + (from - low) * 2;
-            return filter ? filter->apply(begin - filter->reach() * 2, from, to - from) : std::vector<float>(begin, begin + (to - from) * 2);
-        };
-        changed = heard(low, high);
-        if (more) {
-            const auto real = [](const Rational& value) { return static_cast<double>(value.num()) / static_cast<double>(value.den()); };
-            if (source->powersCut != levels.lowCut || source->powers.size() > 256) source->powers.clear();
-            source->powersCut = levels.lowCut;
-            const auto gains = leveler.gains(low, high - low, real(levels.even), real(levels.usual), source->powers, heard);
-            for (std::size_t i = 0; i < changed.size(); ++i) changed[i] = static_cast<float>(static_cast<double>(changed[i]) * gains[i / 2]);
-            if (source->first == unknown) source->powers.clear(); // the read was not complete
+    const float* input = nullptr;
+    if (!stretch) {
+        input = affected(*source, clip.levels, low, high, changed, stop);
+    } else {
+        const Stretcher stretcher(source->reader->rate(), clip.speed);
+        const std::tuple wanted{clip.speed, clip.levels.lowCut, clip.levels.even, clip.levels.usual};
+        if (source->stretchedFor != wanted || source->stretched.size() > 8) source->stretched.clear();
+        source->stretchedFor = wanted;
+        for (std::int64_t at = low; at < high;) {
+            const std::int64_t each = stretcher.length(), block = floor(Rational{at} / Rational{each});
+            auto found = source->stretched.find(block);
+            if (found == source->stretched.end()) {
+                const auto [from, to] = stretcher.needs(block);
+                std::vector<float> heard;
+                const float* file = affected(*source, clip.levels, from, to, heard, stop);
+                if (file != heard.data()) heard.assign(file, file + (to - from) * 2);
+                found = source->stretched.emplace(block, stretcher.block(block, heard)).first;
+            }
+            const std::int64_t end = std::min(high, (block + 1) * each);
+            changed.insert(changed.end(), found->second.begin() + (at - block * each) * 2, found->second.begin() + (end - block * each) * 2);
+            if (source->first == unknown) source->stretched.clear(); // the read was not complete
+            at = end;
         }
         input = changed.data();
     }

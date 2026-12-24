@@ -318,6 +318,12 @@ void changesSpeed() {
     // A length that is not whole loses less than a frame. Backwards, it is lost where the clip ends.
     CHECK(f.apply(SpeedClip{a, Rational{3}, true}) && both(0, {10, 43}) && f.clips(0)[0].sourceIn + sourceSpan(*start, f.clips(0)[0], 33) == end && undone());
     CHECK(f.apply(SpeedClip{a, Rational{3}}) && both(0, {10, 43}) && f.clips(0)[0].sourceIn == Rational{2} && undone());
+    // The pitch belongs to the sound, and can change without the speed.
+    CHECK(f.apply(SpeedClip{a, Rational{2}, false, true}) && !f.clips(0)[0].levels.keepPitch && f.clips(1)[0].levels.keepPitch);
+    const auto kept = f.session.snapshot();
+    CHECK(f.apply(SpeedClip{a, Rational{2}, false, false}) && !f.clips(1)[0].levels.keepPitch && f.clips(1)[0].frames == kept->tracks[1]->clips[0].frames);
+    CHECK(digest(*kept) != digest(*f.session.snapshot()) && f.session.undo(f.session.revision()) && f.apply(SpeedClip{a, Rational{3}}) && f.clips(1)[0].levels.keepPitch);
+    CHECK(f.session.undo(f.session.revision()) && undone());
     rejected(f, SpeedClip{a, Rational{0}}, Error::InvalidArgument);
     rejected(f, SpeedClip{a, Rational{101}}, Error::EmptyClip);
     rejected(f, SpeedClip{{999}, Rational{2}}, Error::UnknownClip);
