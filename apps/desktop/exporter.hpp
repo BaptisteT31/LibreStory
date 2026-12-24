@@ -39,8 +39,9 @@ public:
     // Replaces an existing file, but never one that the project uses.
     // The side is the shorter one of the picture in pixels, or 0 for the canvas.
     // The quality multiplies the usual bit rate of an .mp4. The frames are
-    // half-open, and a negative end means the end of the edit.
-    Q_INVOKABLE bool start(const QUrl& file, int side = 0, double quality = 1, qint64 first = 0, qint64 end = -1);
+    // half-open, and a negative end means the end of the edit. The loudness of the
+    // file is from -40 to -5 LUFS, or 0 to leave the mix as it is.
+    Q_INVOKABLE bool start(const QUrl& file, int side = 0, double quality = 1, qint64 first = 0, qint64 end = -1, double loudness = 0);
     // Size of the .mp4 that start() would write, in bytes. Simple pictures take
     // much less, pure noise can take more. 0 without an edit.
     Q_INVOKABLE double estimate(int side, double quality, qint64 first, qint64 end) const;
@@ -66,10 +67,14 @@ private:
         std::int64_t bitRate = 0;
         bool lossless = false;
         bool sound = false; // and no picture
+        double loudness = 0; // see start()
+        double gain = 1;     // that gives it, set by measure()
         std::shared_ptr<Files> files;
         std::uint64_t number = 0;
     };
-    void work(const Job&, std::stop_token);
+    void work(Job, std::stop_token);
+    // Mixes the sound once to find the gain. Why it failed, or nothing.
+    std::optional<QString> measure(Job&, std::stop_token);
     // Why it failed, or nothing.
     std::optional<QString> write(const Job&, bool hardware, bool& encoderFailed, std::optional<double>& loudness, std::stop_token);
     std::optional<QString> writeSound(const Job&, std::optional<double>& loudness, std::stop_token);

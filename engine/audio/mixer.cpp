@@ -382,6 +382,8 @@ Result<std::vector<float>> Mixer::read(std::int64_t first, int count, std::stop_
         if (const auto error = fill(sum_, {first - 2 * reach, checkedAdd(last, 2 * reach)}, false, stop)) return *error;
         const std::vector<float>& sum = sum_.samples;
         std::vector<float> out(sum.begin() + 4 * reach, sum.end() - 4 * reach);
+        if (gain_ != 1)
+            for (float& value : out) value = static_cast<float>(static_cast<double>(value) * gain_);
         reduction_ = 1;
 
         // How much each sample is too loud, as a share to take away.
@@ -389,7 +391,7 @@ Result<std::vector<float>> Mixer::read(std::int64_t first, int count, std::stop_
         std::vector<double> excess(size);
         bool loud = false;
         for (std::size_t i = 0; i < size; ++i) {
-            const double peak = std::max(std::abs(sum[i * 2]), std::abs(sum[i * 2 + 1]));
+            const double peak = gain_ * static_cast<double>(std::max(std::abs(sum[i * 2]), std::abs(sum[i * 2 + 1])));
             if (peak > 1) {
                 excess[i] = 1 - 1 / peak;
                 loud = true;

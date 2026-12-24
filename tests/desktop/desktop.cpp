@@ -2071,6 +2071,22 @@ int main(int argc, char** argv) {
             CHECK(exporter->start(url("loud.wav"), 0, 1, 0, 250));
             wait([&] { return !exporter->running(); });
             CHECK(exporter->succeeded() && std::abs(told() + 23) < .15);
+            // Or a loudness that is chosen for the file, higher or lower. The edit stays.
+            for (const char* name : {"chosen.wav", "chosen.mkv"})
+                for (const double target : {-30., -20.}) {
+                    CHECK(exporter->start(url(name), 0, 1, 0, 250, target));
+                    wait([&] { return !exporter->running(); });
+                    CHECK(exporter->succeeded() && std::abs(told() - target) < .06 && !exporter->message().contains(QStringLiteral("because")));
+                }
+            CHECK(!exporter->start(url("chosen.wav"), 0, 1, 0, 250, -41) && !exporter->start(url("chosen.wav"), 0, 1, 0, 250, 3));
+            // Not more than 40 dB louder, and the message says so. This is about -63 LUFS.
+            std::vector<ClipId> all;
+            for (const Clip& c : clips(editor, 0)) all.push_back(c.id);
+            CHECK(editor.apply(SetVolume{all, clips(editor, 0)[0].levels.volume / Rational{100}}));
+            CHECK(exporter->start(url("chosen.wav"), 0, 1, 0, 250, -14));
+            wait([&] { return !exporter->running(); });
+            std::printf("Raised by 40 dB at most: %.1f LUFS\n", told());
+            CHECK(exporter->succeeded() && std::abs(told() + 23) < .15 && exporter->message().endsWith(QStringLiteral("too quiet for -14")) && editor.undo());
             CHECK(editor.apply(SetVolume{{clips(editor, 0)[0].id}, Rational{0}}) && !timeline->levels().contains(QStringLiteral("loudness")));
             // Too quiet for the target: the limit, and it says so.
             timeline->setLoudness(0);

@@ -698,6 +698,21 @@ int main() {
             CHECK(piece && std::equal(piece->begin(), piece->end(), all->begin() + at * 2));
         }
         CHECK(m.read(0, 1000) && m.reduction() == 1);
+        // A gain counts before the limit: lower, there is nothing to limit.
+        m.setGain(.125);
+        const auto low = m.read(0, 96000);
+        CHECK(low && m.reduction() == 1);
+        for (int n = 0; n < 96000; ++n)
+            for (std::size_t c = 0; c < 2; ++c) {
+                const auto at = static_cast<std::size_t>(n) * 2 + c;
+                const float sum = wave.samples[at] + (n >= from && n < to ? 4 * wave.samples[at - static_cast<std::size_t>(from) * 2] : 0);
+                CHECK((*low)[at] == sum / 8);
+            }
+        m.setGain(8);
+        const auto high = m.read(0, 96000);
+        CHECK(high && m.reduction() < .1 && std::ranges::all_of(*high, [](float v) { return std::abs(v) <= 1; }));
+        m.setGain(1);
+        CHECK(*m.read(0, 96000) == *all);
     }
 
     { // A cut inside a shot changes nothing, at a rate whose frames are not whole samples.

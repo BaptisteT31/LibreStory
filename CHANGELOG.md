@@ -31,6 +31,7 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Balance between the left and the right side for each sound.
 - The loudness of a recording in LUFS, and a button that sets its volume for online video, podcasts or television.
 - The editor no longer sometimes stays in the background after its window is closed.
+- The loudness of an exported file can be chosen, such as -14 LUFS for online video.
 - Playback of heavy videos: a slow picture no longer holds up those that are ready.
 - Less noise: a fan or hiss behind a voice gets lower. Projects are written as schema 20.
 - Exports with colors or a green screen are faster.
