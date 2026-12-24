@@ -82,7 +82,7 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.Open]; onActivated: openFolder.open() }
 
     Shortcut { sequences: [StandardKey.New]; onActivated: newFolder.open() }
-    Shortcut { sequence: "Ctrl+E"; enabled: window.editor.open && !exporter.running; onActivated: exportOptions.open() }
+    Shortcut { sequence: "Ctrl+E"; enabled: window.editor.open; onActivated: exportOptions.open() }
     Shortcut { sequence: "Ctrl+T"; enabled: window.editor.open && !window.editor.readOnly; onActivated: window.editor.addTrack(true) }
     Shortcut { sequences: [StandardKey.HelpContents]; onActivated: keys.open() }
 
@@ -431,9 +431,9 @@ ApplicationWindow {
             }
             Tool {
                 objectName: "export"
-                text: exporter.running ? qsTr("Stop export") : qsTr("Export…")
-                enabled: exporter.running || window.editor.open
-                onClicked: exporter.running ? exporter.cancel() : exportOptions.open()
+                text: qsTr("Export…")
+                enabled: window.editor.open
+                onClicked: exportOptions.open()
             }
             ToolSeparator {}
             Tool { text: qsTr("Undo"); enabled: window.editor.canUndo; onClicked: window.editor.undo() }
@@ -1441,6 +1441,15 @@ ApplicationWindow {
                 color: "#aebacd"
                 Accessible.role: Accessible.StatusBar
                 Accessible.name: text
+            }
+            Tool {
+                objectName: "stopExport"
+                Layout.fillHeight: true
+                implicitHeight: 28
+                flat: true
+                visible: exporter.running
+                text: exporter.waiting > 0 ? qsTr("Stop all exports") : qsTr("Stop export")
+                onClicked: exporter.cancel()
             }
             Tool {
                 objectName: "showKeys"
