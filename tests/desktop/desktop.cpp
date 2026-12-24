@@ -2079,6 +2079,85 @@ int main(int argc, char** argv) {
         wait([&] { return !menu->property("visible").toBool(); });
     }
 
+    // Cuts and contents that move while everything else stays.
+    {
+        Session exact = *Session::create({25}, 48000);
+        const AssetId any = *exact.addAsset({Rational{0}, Rational{40}}), brief = *exact.addAsset({Rational{0}, Rational{4}});
+        const TrackId top = exact.addTrack(TrackKind::Video), sounds = exact.addTrack(TrackKind::Audio);
+        const LinkId left = exact.newLink(), right = exact.newLink();
+        const Rational one{1};
+        CHECK(exact.apply(exact.revision(), std::vector<InsertClip>{
+            {top, {{}, left, any, {0, 50}, Rational{10}, one, false}}, {sounds, {{}, left, any, {0, 50}, Rational{10}, one, false}},
+            {top, {{}, right, any, {50, 100}, Rational{20}, one, false}}, {sounds, {{}, right, any, {50, 100}, Rational{20}, one, false}},
+            {top, {{}, {}, brief, {100, 150}, Rational{1}, one, true}}}));
+        CHECK(place.mkdir(QStringLiteral("exact")) && ProjectStore::create(files, file("exact"), exact));
+        CHECK(editor.openProject(url("exact")));
+        timeline->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Z);
+        const auto frames = [&](std::size_t track) {
+            std::vector<Range> all;
+            for (const Clip& c : clips(editor, track)) all.push_back(c.frames);
+            return all;
+        };
+        using Ranges = std::vector<Range>;
+        const auto source = [&](std::size_t track, std::size_t n) { return clips(editor, track)[n].sourceIn; };
+        const Ranges begin{{0, 50}, {50, 100}, {100, 150}};
+        const auto drag = [&](std::int64_t frame, std::size_t track, std::int64_t by, Qt::KeyboardModifiers with) {
+            const QPoint low = at(frame, track) + QPoint(3, 0), high = at(frame + by, track) + QPoint(3, 0);
+            QTest::mousePress(window, Qt::LeftButton, with, low);
+            for (const QPoint to : {(low + high) / 2, high}) {
+                QMouseEvent move(QEvent::MouseMove, QPointF(to), window->mapToGlobal(QPointF(to)), Qt::NoButton, Qt::LeftButton, with);
+                QCoreApplication::sendEvent(window, &move);
+            }
+            QTest::qWait(20);
+        };
+        const auto drop = [&](std::int64_t frame, std::size_t track) { QTest::mouseRelease(window, Qt::LeftButton, Qt::AltModifier, at(frame, track)); };
+        // The cut between two pairs, from either side. The end of the edit stays.
+        const auto rolled = [&](std::int64_t by) {
+            return frames(0) == (Ranges{{0, 50 + by}, {50 + by, 100}, {100, 150}}) && frames(1) == (Ranges{{0, 50 + by}, {50 + by, 100}}) &&
+                   source(0, 0) == Rational{10} && source(0, 1) == Rational{20} + Rational(by, 25) && source(1, 1) == source(0, 1);
+        };
+        drag(49, 0, 20, Qt::AltModifier);
+        save("window-roll.png");
+        drop(69, 0);
+        const std::int64_t later = frames(0)[0].end - 50; // whole pixels are not whole frames
+        CHECK(later >= 18 && later <= 21 && rolled(later) && editor.undo() && frames(0) == begin && !editor.canUndo());
+        drag(50, 1, -20, Qt::AltModifier);
+        drop(30, 1);
+        const std::int64_t earlier = frames(0)[0].end - 50;
+        CHECK(earlier >= -21 && earlier <= -18 && rolled(earlier) && editor.undo());
+        // As far as both clips allow: each keeps a frame, and files end.
+        drag(49, 0, 90, Qt::AltModifier);
+        drop(139, 0);
+        CHECK(rolled(49) && editor.undo());
+        // The content under a clip that stays.
+        drag(75, 0, 20, Qt::AltModifier);
+        drop(95, 0);
+        CHECK(frames(0) == begin && source(0, 1) <= Rational{20} - Rational(18, 25) && source(0, 1) >= Rational{20} - Rational(21, 25) && source(1, 1) == source(0, 1) && editor.undo());
+        // The same drag without Alt moves the clip, or nothing if there is no room.
+        drag(75, 0, 20, {});
+        drop(95, 0);
+        CHECK(source(0, 1) == Rational{20});
+        // By key, backwards and up to the end of the file.
+        timeline->goTo(120);
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(120, 0));
+        QTest::keyClick(window, Qt::Key_C);
+        CHECK(source(0, 2) == Rational(24, 25) && editor.undo());
+        for (int i = 0; i < 4; ++i) QTest::keyClick(window, Qt::Key_X, Qt::ShiftModifier);
+        CHECK(source(0, 2) == Rational{2} && frames(0) == begin);
+        CHECK(editor.message() == QStringLiteral("The file has nothing more on this side"));
+        while (editor.canUndo()) CHECK(editor.undo());
+        // The nearest cut of the selected clip.
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(80, 0));
+        timeline->goTo(60);
+        QTest::keyClick(window, Qt::Key_E);
+        CHECK(rolled(10) && editor.undo());
+        // A pair cannot lose its sync, so a cut of only one of them stays.
+        timeline->goTo(95);
+        QTest::keyClick(window, Qt::Key_E);
+        CHECK(frames(0) == begin && !editor.message().isEmpty());
+    }
+
     // More tracks than fit: they scroll, and their names with them.
     {
         Session tall = *Session::create({25}, 48000);

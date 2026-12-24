@@ -311,6 +311,8 @@ ApplicationWindow {
                 [qsTr("Alt+Up, Alt+Down"), qsTr("Move the selected clip to the track above or below")],
                 [qsTr("S"), qsTr("Split the selected clip at the playhead")],
                 [qsTr("Q, W"), qsTr("Bring the start or the end of the selected clip to the playhead")],
+                [qsTr("E"), qsTr("Move the nearest cut to the playhead. With the mouse, drag it with Alt")],
+                [qsTr("X, C"), qsTr("Show an earlier or later part of the file in the same place, by one frame or ten with Shift. With the mouse, drag the clip with Alt")],
                 [qsTr("Delete"), qsTr("Delete the selected clip. With Shift, close the gap too")],
                 [qsTr("T"), qsTr("Add a text at the playhead")],
                 [qsTr("B"), qsTr("Add a blur at the playhead")],
@@ -359,6 +361,7 @@ ApplicationWindow {
         Entry { objectName: "splitHere"; text: qsTr("Split here"); keys: qsTr("S"); enabled: actions.any; onTriggered: timeline.splitAtPlayhead() }
         Entry { objectName: "startHere"; text: qsTr("Start here"); keys: qsTr("Q"); enabled: actions.any; onTriggered: timeline.trimToPlayhead(true) }
         Entry { objectName: "endHere"; text: qsTr("End here"); keys: qsTr("W"); enabled: actions.any; onTriggered: timeline.trimToPlayhead(false) }
+        Entry { objectName: "cutHere"; text: qsTr("Move the nearest cut here"); keys: qsTr("E"); enabled: actions.any; onTriggered: timeline.rollToPlayhead() }
         MenuSeparator {}
         Entry { text: qsTr("Delete"); keys: qsTr("Delete"); enabled: actions.any; onTriggered: timeline.removeSelected() }
         Entry {
@@ -1287,6 +1290,9 @@ ApplicationWindow {
                     else if (event.key === Qt.Key_Z && plain) zoomToFit();
                     else if (event.key === Qt.Key_Q && plain) trimToPlayhead(true);
                     else if (event.key === Qt.Key_W && plain) trimToPlayhead(false);
+                    else if (event.key === Qt.Key_E && plain) rollToPlayhead();
+                    else if (event.key === Qt.Key_X && !(event.modifiers & Qt.ControlModifier)) slipSelected(-far);
+                    else if (event.key === Qt.Key_C && !(event.modifiers & Qt.ControlModifier)) slipSelected(far);
                     else if (event.key === Qt.Key_T && plain && edit) type();
                     else if (event.key === Qt.Key_B && plain && edit) addCover();
                     else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && placing.enabled)

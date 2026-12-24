@@ -100,6 +100,11 @@ public:
     // Brings the start or the end of the selected clip to the playhead, as far as its
     // file and its neighbors allow.
     Q_INVOKABLE void trimToPlayhead(bool head);
+    // Moves the nearest cut between the selected clip and one that touches it to the
+    // playhead, as far as both files allow. Nothing else moves.
+    Q_INVOKABLE void rollToPlayhead();
+    // Shows a later part of the file, or an earlier one, at the same place.
+    Q_INVOKABLE void slipSelected(qint64 frames);
     // The next place where a clip starts or ends, or the one before.
     Q_INVOKABLE void goToEdit(int direction);
     Q_INVOKABLE void goToEnd();
@@ -218,8 +223,21 @@ private:
     QRectF handle(const Clip&, Edge) const;
     // The drag of a handle, as far as the clip and its other fade allow.
     std::int64_t fadable(const Clip&, std::int64_t delta) const;
-    // The drag of an edge, as far as the neighbors and the file of the clip allow.
-    std::int64_t trimmable(const Hit&, std::int64_t delta) const;
+    // The drag of an edge, as far as the neighbors and the file of the clip allow. In a
+    // roll the neighbor gives way.
+    std::int64_t trimmable(const Hit&, std::int64_t delta, Edge, bool roll = false) const;
+    // A cut between two clips that touch, and what is linked to them.
+    struct Cut {
+        ClipId left, right;
+        LinkId leftLink, rightLink;
+        std::int64_t frame;
+        bool before(const Clip& c) const { return c.id == left || (leftLink && c.link == leftLink); }
+        bool after(const Clip& c) const { return c.id == right || (rightLink && c.link == rightLink); }
+    };
+    std::optional<Cut> cutAt(const Hit&, Edge) const;
+    std::int64_t rollable(const Cut&, std::int64_t delta) const;
+    // How far the files of the selected clip and its links reach. Positive is later.
+    std::int64_t slippable(std::int64_t frames) const;
     // The same for all clips that follow, because linked ones are trimmed together.
     std::int64_t trimmableTogether(std::int64_t delta) const;
     // Whether this is the selected clip or linked to it.
@@ -266,6 +284,8 @@ private:
     std::optional<std::int64_t> snapped_;   // frame that the drag holds on to
     std::optional<std::int64_t> beforeGrab_; // playhead, which a drag puts back
     Edge edge_ = Edge::None; // or fade that the drag changes, or the whole clip
+    std::optional<Cut> cut_; // that the drag of an edge rolls
+    bool slip_ = false;      // the drag moves the content of the clip
     std::optional<std::size_t> dragTrack_; // where the selected clip would go, if not its own track
     std::map<AssetId, std::shared_ptr<const Waveforms::Shape>> shapes_;
     Waveforms waveforms_;
