@@ -751,6 +751,12 @@ void severalSoundsGetOneVolume() {
     for (const std::int64_t decibels : {-1, 41}) rejected(f, SetDenoise{{first}, decibels}, Error::InvalidArgument);
     rejected(f, SetDenoise{{f.clips(0)[0].id}, 12}, Error::InvalidArgument);
     CHECK(f.session.undo(f.session.revision()));
+    for (const Tone tone : {Tone{-12, 0, 0}, Tone{0, 12, 0}, Tone{0, 0, 3}}) {
+        CHECK(f.apply(SetTone{{first}, tone}) && f.clips(1)[0].levels.tone == tone && f.clips(1)[1].levels.tone == Tone{} && digest(*f.session.snapshot()) != noisy);
+        rejected(f, SetTone{{f.clips(0)[0].id}, tone}, Error::InvalidArgument);
+        CHECK(f.session.undo(f.session.revision()));
+    }
+    for (const Tone tone : {Tone{-13, 0, 0}, Tone{0, 13, 0}, Tone{0, 0, 13}}) rejected(f, SetTone{{first}, tone}, Error::InvalidArgument);
     CHECK(f.session.undo(f.session.revision()));
     CHECK(f.apply(SetEven{{first, third}, Rational(1, 2), Rational{-18}}) && f.clips(1)[2].levels.even == Rational(1, 2) && f.clips(1)[2].levels.usual == Rational{-18} && f.clips(1)[1].levels.even == Rational{0});
     for (const auto& [even, usual] : {std::pair{Rational{2}, Rational{-18}}, {Rational{-1}, Rational{-18}}, {Rational{1}, Rational{1}}, {Rational{1}, Rational{-71}}, {Rational{0}, Rational{-18}}})

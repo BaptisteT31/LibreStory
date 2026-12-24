@@ -44,8 +44,6 @@ struct Placement {
     friend bool operator==(const Placement&, const Placement&) = default;
 };
 
-// How loud a sound is, and how a clip appears and disappears. A picture fades
-// through its opacity.
 // The volume of a sound at one moment of its file.
 struct VolumePoint {
     Rational at;
@@ -53,6 +51,14 @@ struct VolumePoint {
     friend bool operator==(const VolumePoint&, const VolumePoint&) = default;
 };
 
+// How much a sound is raised in each part, in decibels from -12 to 12. See Equalizer.
+struct Tone {
+    std::int64_t bass = 0, clarity = 0, treble = 0;
+    friend auto operator<=>(const Tone&, const Tone&) = default;
+};
+
+// How loud a sound is, and how a clip appears and disappears. A picture fades
+// through its opacity.
 struct Levels {
     Rational volume{1};       // factor, sounds only
     std::int64_t fadeIn = 0;  // frames at the start of the clip
@@ -75,6 +81,7 @@ struct Levels {
     std::vector<VolumePoint> line = {};
     // Sounds only. By how many decibels a noise that is always there gets lower.
     std::int64_t denoise = 0;
+    Tone tone = {}; // sounds only
     friend bool operator==(const Levels&, const Levels&) = default;
 };
 

@@ -47,6 +47,7 @@ Click a sound clip. Its values are at the right.
 - **Loudness:** choose where the video will be shown and click **Set**. All parts of the same recording on the track get the same volume. The value is known once the file was read, which can take a moment for a long one.
 - **Rumble:** set **Low cut (Hz)** to 80 to remove hum from fans and knocks on the desk. Use less for a very deep voice.
 - **Fan or hiss:** set **Less noise (dB)** to 12. It lowers what is always there and keeps the voice. Do not use it on music, because a long tone counts as noise.
+- **Sound of a voice:** **Bass**, **Clarity** and **Treble** raise or lower a part of it. Raise the clarity by 3 for a dull voice.
 - **Quiet and loud words:** set **Even level (%)** to 50, for a voice that moves away from the microphone. Do this before the loudness.
 - **Speed:** a faster or slower voice keeps its pitch. Uncheck **Keep the pitch** to hear it change.
 - **Volume over time:** check it on a sound, then set **At playhead (%)** at each moment that needs another volume. It changes evenly from one point to the next. The points stay with the file when you cut the clip. Drag a point on the clip to another moment.
@@ -94,7 +95,7 @@ If the project folder contains the recordings, you can move it as a whole. Other
 
 ## What it cannot do yet
 
-- The only sound effects are the low cut, less noise, the even level and music that goes down under a voice. There are no color curves, no scopes and no HDR.
+- The only sound effects are the low cut, less noise, the tone, the even level and music that goes down under a voice. There are no color curves, no scopes and no HDR.
 - Files on network paths cannot be imported.
 - It has been tested on one Windows 11 computer. Keep copies of projects that matter to you.
 

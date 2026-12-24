@@ -9,6 +9,7 @@
 #include <QGuiApplication>
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 #include "engine/audio/leveler.hpp"
 #include "engine/audio/loudness.hpp"
@@ -602,6 +603,9 @@ QVariantMap Timeline::levels() const {
         values.insert(QStringLiteral("under"), static_cast<double>(levels.under));
         values.insert(QStringLiteral("lowCut"), static_cast<double>(levels.lowCut));
         values.insert(QStringLiteral("denoise"), static_cast<double>(levels.denoise));
+        values.insert(QStringLiteral("bass"), static_cast<double>(levels.tone.bass));
+        values.insert(QStringLiteral("clarity"), static_cast<double>(levels.tone.clarity));
+        values.insert(QStringLiteral("treble"), static_cast<double>(levels.tone.treble));
         values.insert(QStringLiteral("even"), 100. * static_cast<double>(levels.even.num()) / static_cast<double>(levels.even.den()));
     }
     if (const auto measured = takesLoudness(); measured && levels.volume > Rational{0})
@@ -731,8 +735,10 @@ void Timeline::setLoudness(double target) {
 }
 
 void Timeline::setLevel(const QString& name, double value) {
+    static const std::map<QString, std::int64_t Tone::*> parts{{QStringLiteral("bass"), &Tone::bass}, {QStringLiteral("clarity"), &Tone::clarity}, {QStringLiteral("treble"), &Tone::treble}};
+    const auto part = parts.find(name);
     const auto current = chosen();
-    if (!current || !(value >= (name == QStringLiteral("balance") ? -100 : 0) && value <= 1e6)) return;
+    if (!current || !(value >= (name == QStringLiteral("balance") || part != parts.end() ? -100 : 0) && value <= 1e6)) return;
     const Clip& clip = current->clip;
     if (name == QStringLiteral("speed")) {
         const Rational speed(std::llround(value * 10), 1000);
@@ -745,6 +751,14 @@ void Timeline::setLevel(const QString& name, double value) {
         const auto ids = takes();
         const auto& all = editor_->sequence()->tracks[current->track]->clips;
         if (ids.empty() || std::ranges::all_of(all, [&](const Clip& c) { return c.asset != clip.asset || c.levels.lowCut == hz; }) || !editor_->apply(SetLowCut{ids, hz})) Q_EMIT selectionChanged();
+        return;
+    }
+    if (part != parts.end()) {
+        Tone tone = clip.levels.tone;
+        tone.*part->second = std::clamp<std::int64_t>(std::llround(value), -12, 12);
+        const auto ids = takes();
+        const auto& all = editor_->sequence()->tracks[current->track]->clips;
+        if (ids.empty() || std::ranges::all_of(all, [&](const Clip& c) { return c.asset != clip.asset || c.levels.tone == tone; }) || !editor_->apply(SetTone{ids, tone})) Q_EMIT selectionChanged();
         return;
     }
     if (name == QStringLiteral("denoise")) {

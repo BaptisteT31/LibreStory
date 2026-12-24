@@ -1669,6 +1669,11 @@ int main(int argc, char** argv) {
             timeline->setLevel(QStringLiteral("denoise"), 12);
             CHECK(denoise && denoise->isVisible() && denoise->property("value") == 120 && std::ranges::all_of(clips(editor, 2), [](const Clip& c) { return c.levels.denoise == 12; }));
             CHECK(editor.undo() && denoise->property("value") == 0);
+            // And each part of the tone, which leaves the others alone.
+            for (const char* name : {"bass", "clarity", "treble"}) timeline->setLevel(QLatin1String(name), name[0] == 'b' ? -20 : name[0] == 'c' ? 3 : 2);
+            CHECK(std::ranges::all_of(clips(editor, 2), [](const Clip& c) { return c.levels.tone == Tone{-12, 3, 2}; }));
+            CHECK(named(window->contentItem(), QStringLiteral("bass"))->property("value") == -120 && named(window->contentItem(), QStringLiteral("treble"))->isVisible());
+            CHECK(editor.undo() && editor.undo() && editor.undo() && clips(editor, 2)[0].levels.tone == Tone{});
             // So does the way music goes under a voice.
             auto* under = named(window->contentItem(), QStringLiteral("under"));
             timeline->setLevel(QStringLiteral("under"), 12);

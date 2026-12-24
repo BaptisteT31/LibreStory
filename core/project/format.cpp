@@ -183,6 +183,8 @@ std::string text(const Levels& levels) {
     for (const VolumePoint& point : levels.line)
         line += (line.empty() ? ",\"line\":[{\"at\":" : ",{\"at\":") + text(point.at) + ",\"volume\":" + text(point.volume) + "}";
     if (!line.empty()) line += "]";
+    if (const Tone& tone = levels.tone; tone != Tone{})
+        line += ",\"tone\":{\"bass\":" + std::to_string(tone.bass) + ",\"clarity\":" + std::to_string(tone.clarity) + ",\"treble\":" + std::to_string(tone.treble) + "}";
     return ",\"levels\":{\"volume\":" + text(levels.volume) + ",\"fadeIn\":" + std::to_string(levels.fadeIn) +
            ",\"fadeOut\":" + std::to_string(levels.fadeOut) + ",\"crossfade\":" + std::to_string(levels.crossfade) +
            ",\"balance\":" + text(levels.balance) + ",\"lowCut\":" + std::to_string(levels.lowCut) +
@@ -241,6 +243,11 @@ Levels levels(const Json& json) {
     std::vector<VolumePoint> line;
     if (found.has("line"))
         for (const Json& item : found["line"].as<Json::Array>()) line.push_back({item["at"].rational(), item["volume"].rational()});
+    Tone tone;
+    if (found.has("tone")) {
+        const Json& parts = found["tone"];
+        tone = {parts["bass"].as<std::int64_t>(), parts["clarity"].as<std::int64_t>(), parts["treble"].as<std::int64_t>()};
+    }
     return {found["volume"].rational(), found["fadeIn"].as<std::int64_t>(), found["fadeOut"].as<std::int64_t>(),
             found.has("crossfade") ? found["crossfade"].as<std::int64_t>() : 0,
             found.has("balance") ? found["balance"].rational() : Rational{0},
@@ -248,7 +255,7 @@ Levels levels(const Json& json) {
             found.has("even") ? found["even"].rational() : Rational{0}, found.has("even") ? found["usual"].rational() : Rational{0},
             found.has("under") ? found["under"].as<std::int64_t>() : 0,
             found.has("keepPitch") && found["keepPitch"].as<bool>(), std::move(line),
-            found.has("denoise") ? found["denoise"].as<std::int64_t>() : 0};
+            found.has("denoise") ? found["denoise"].as<std::int64_t>() : 0, tone};
 }
 
 Text words(const Json& json) {

@@ -452,6 +452,10 @@ struct Builder {
         each(command.clips, [&](Clip& clip) { clip.levels.lowCut = command.hz; });
     }
 
+    void operator()(const SetTone& command) {
+        each(command.clips, [&](Clip& clip) { clip.levels.tone = command.tone; });
+    }
+
     void operator()(const SetDenoise& command) {
         each(command.clips, [&](Clip& clip) { clip.levels.denoise = command.decibels; });
     }
@@ -600,10 +604,12 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
         }
     }
     const Levels& levels = clip.levels;
-    if (kind == TrackKind::Video && (levels.volume != Rational{1} || levels.balance != Rational{0} || levels.lowCut || levels.even != Rational{0} || levels.under || levels.keepPitch || !levels.line.empty() || levels.denoise)) throw Rejected{Error::InvalidArgument};
+    if (kind == TrackKind::Video && (levels.volume != Rational{1} || levels.balance != Rational{0} || levels.lowCut || levels.even != Rational{0} || levels.under || levels.keepPitch || !levels.line.empty() || levels.denoise || levels.tone != Tone{})) throw Rejected{Error::InvalidArgument};
     if (levels.volume < Rational{0} || levels.volume > Rational{10}) throw Rejected{Error::InvalidArgument};
     if (levels.balance < Rational{-1} || levels.balance > Rational{1}) throw Rejected{Error::InvalidArgument};
     if (levels.denoise < 0 || levels.denoise > 40) throw Rejected{Error::InvalidArgument};
+    for (const std::int64_t decibels : {levels.tone.bass, levels.tone.clarity, levels.tone.treble})
+        if (decibels < -12 || decibels > 12) throw Rejected{Error::InvalidArgument};
     if (levels.under < 0 || levels.under > 40) throw Rejected{Error::InvalidArgument};
     if (levels.lowCut && (levels.lowCut < 10 || levels.lowCut > 500)) throw Rejected{Error::InvalidArgument};
     if (levels.even < Rational{0} || levels.even > Rational{1} || levels.usual > Rational{0} || levels.usual < Rational{-70}) throw Rejected{Error::InvalidArgument};
@@ -927,6 +933,7 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(clip.levels.under);
             hash.add(std::uint64_t{clip.levels.keepPitch});
             hash.add(clip.levels.denoise);
+            for (const std::int64_t decibels : {clip.levels.tone.bass, clip.levels.tone.clarity, clip.levels.tone.treble}) hash.add(decibels);
             hash.add(std::uint64_t{clip.levels.line.size()});
             for (const VolumePoint& point : clip.levels.line) {
                 hash.add(point.at);
