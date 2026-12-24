@@ -54,6 +54,8 @@ struct Levels {
     std::int64_t crossfade = 0;
     // Sounds only. -1 leaves the left channel alone, 1 the right one, 0 changes nothing.
     Rational balance{0};
+    // Sounds only. Removes what lies below this frequency in the file, in hertz. 0 is off.
+    std::int64_t lowCut = 0;
     friend bool operator==(const Levels&, const Levels&) = default;
 };
 

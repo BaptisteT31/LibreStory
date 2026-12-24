@@ -1037,10 +1037,19 @@ int main(int argc, char** argv) {
             CHECK(assets == 4 && editor.sequence()->tracks.size() == 2 && clips(editor, 0).size() == 2);
             goTo(20);
             const auto press = [&](const char* name) {
-                QTest::qWait(50); // the list is laid out
-                auto* add = named(window->contentItem(), QLatin1String(name));
-                CHECK(add && add->isEnabled());
-                QTest::mouseClick(window, Qt::LeftButton, {}, add->mapToScene({add->width() / 2, add->height() / 2}).toPoint());
+                // The list is laid out once the button stays in place.
+                QTest::qWait(50);
+                QPoint spot;
+                int still = 0;
+                wait([&] {
+                    const auto* add = named(window->contentItem(), QLatin1String(name));
+                    const QPoint now = add && add->isEnabled() ? add->mapToScene({add->width() / 2, add->height() / 2}).toPoint() : QPoint();
+                    still = !now.isNull() && now == spot ? still + 1 : 0;
+                    spot = now;
+                    return still >= 3;
+                });
+                QTest::mouseClick(window, Qt::LeftButton, {}, spot);
+                if (!editor.importing()) std::fprintf(stderr, "%s at %d, %d: %s\n", name, spot.x(), spot.y(), qPrintable(editor.message()));
                 CHECK(editor.importing());
                 reading();
             };
@@ -1524,6 +1533,20 @@ int main(int argc, char** argv) {
         timeline->setLevel(QStringLiteral("balance"), -101);
         CHECK(clips(editor, 2)[0].levels == (Levels{Rational(1, 2), 0, 0, 0, Rational(-1, 4)}));
         CHECK(editor.undo() && balance->property("value") == 0);
+        // A low cut goes to all parts of the recording, in one edit.
+        {
+            auto* low = named(window->contentItem(), QStringLiteral("lowCut"));
+            CHECK(low && low->isVisible() && low->property("value") == 0);
+            const auto parts = [&](std::int64_t hz) { return std::ranges::all_of(clips(editor, 2), [&](const Clip& c) { return c.levels.lowCut == hz; }); };
+            CHECK(editor.apply(SplitClip{clips(editor, 2)[0].id, clips(editor, 2)[0].frames.start + 5}) && clips(editor, 2).size() >= 2);
+            timeline->setLevel(QStringLiteral("lowCut"), 80);
+            CHECK(parts(80) && low->property("value") == 800 && clips(editor, 2)[0].levels.volume == Rational(1, 2));
+            timeline->setLevel(QStringLiteral("lowCut"), 4);
+            CHECK(parts(10) && low->property("value") == 100);
+            timeline->setLevel(QStringLiteral("lowCut"), 900);
+            CHECK(parts(500));
+            CHECK(editor.undo() && editor.undo() && editor.undo() && parts(0) && editor.undo() && clips(editor, 2)[0].levels.volume == Rational(1, 2));
+        }
         const auto partial = [&](const char* name) { return QFile::exists(place.filePath(QLatin1String(name)) + QStringLiteral(".librestory-partial")); };
         const auto finish = [&] { wait([&] { return !exporter->running(); }); };
         const auto samples = [&](int frame) { return *sampleBoundary(frame, empty.rate, 48000); };

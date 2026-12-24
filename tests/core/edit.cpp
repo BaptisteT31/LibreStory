@@ -633,6 +633,10 @@ void severalSoundsGetOneVolume() {
     rejected(f, SetVolume{{first, {999}}, Rational{1}}, Error::UnknownClip);
     rejected(f, SetVolume{{first}, Rational{11}}, Error::InvalidArgument);
     rejected(f, SetVolume{{f.clips(0)[0].id}, Rational{2}}, Error::InvalidArgument); // a picture
+    CHECK(f.apply(SetLowCut{{first, third}, 80}) && f.clips(1)[0].levels == (Levels{Rational(3, 2), 5, 7, 0, Rational{0}, 80}) && f.clips(1)[1].levels.lowCut == 0 && f.clips(1)[2].levels.lowCut == 80);
+    for (const std::int64_t hz : {-80, 9, 501}) rejected(f, SetLowCut{{first}, hz}, Error::InvalidArgument);
+    rejected(f, SetLowCut{{f.clips(0)[0].id}, 80}, Error::InvalidArgument);
+    CHECK(f.apply(SetLowCut{{first}, 0}) && f.session.undo(f.session.revision()) && f.session.undo(f.session.revision()));
     CHECK(f.session.undo(f.session.revision()) && f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *before));
     CHECK(f.session.setState(f.audio, {.locked = true}));
     rejected(f, SetVolume{{first}, Rational{2}}, Error::LockedTrack);

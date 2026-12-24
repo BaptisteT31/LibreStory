@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <numbers>
@@ -133,6 +134,68 @@ int main() {
                 for (std::size_t i = 0; i < got->size(); ++i)
                     CHECK(std::abs(static_cast<double>((*got)[i]) - (i % 2 ? right : left) * static_cast<double>((*middle)[i])) < 1e-6);
             }
+        }
+    }
+
+    { // A low cut takes away what lies below it and leaves the rest where it was.
+        for (const int rate : {8000, 44100, 48000, 96000})
+            for (const int below : {10, 80, 500})
+                // One tone at a time on the left, and a constant value on the right.
+                for (const double part : {.25, .5, 1., 1.5, 2., 5.}) {
+                    const LowCut filter(rate, below);
+                    const std::int64_t first = -1234, reach = filter.reach();
+                    std::vector<float> input;
+                    const auto value = [&](std::int64_t n) { return static_cast<float>(tone(static_cast<double>(n) / rate, below * part)); };
+                    for (std::int64_t n = first - reach; n < first + rate + reach; ++n) {
+                        input.push_back(value(n));
+                        input.push_back(.25f);
+                    }
+                    const auto got = filter.apply(input.data(), first, rate);
+                    CHECK(got.size() == static_cast<std::size_t>(rate) * 2);
+                    double most = 0;
+                    for (std::int64_t n = 0; n < rate; ++n) {
+                        const double want = part <= .5 ? 0 : (part == 1 ? .5 : 1) * static_cast<double>(value(first + n));
+                        most = std::max(most, std::abs(static_cast<double>(got[static_cast<std::size_t>(n * 2)]) - want));
+                        CHECK(std::abs(got[static_cast<std::size_t>(n * 2 + 1)]) < 1e-5f);
+                    }
+                    if (rate == 48000 && below == 80) std::printf("%.0f Hz through a low cut at 80 Hz: off by at most %.5f of .5\n", below * part, most);
+                    CHECK(most < .002);
+                }
+        // The mixer uses it on the file, before the clip changes its volume.
+        Edit e = edit(Rational{25}, 48000);
+        CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {0, 25}, Rational{1, 2}, Rational{1}, false, {}, {Rational(1, 2), 0, 0, 0, Rational{0}, 80}}}));
+        const auto got = mixer(e, file).read(0, 48000);
+        const LowCut filter(48000, 80);
+        const auto want = filter.apply(noise.samples.data() + (24000 - filter.reach()) * 2, 24000, 48000);
+        CHECK(got);
+        for (std::size_t i = 0; i < want.size(); ++i) CHECK((*got)[i] == want[i] / 2);
+    }
+
+    { // However it is read, and across a cut that changes nothing. Also at another speed and backwards.
+        for (const auto& [speed, reversed] : {std::pair{Rational{1}, false}, {Rational(11, 10), false}, {Rational{1}, true}}) {
+            const Levels cut{Rational{1}, 0, 0, 0, Rational{0}, 80};
+            Edit e = edit(Rational{25}, 48000);
+            CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {0, 40}, Rational{0}, speed, reversed, {}, cut}}));
+            Mixer m = mixer(e, file);
+            const auto all = m.read(0, 76800);
+            CHECK(all);
+            for (int i = 0; i < 60; ++i) {
+                const auto at = static_cast<std::int64_t>(random() % 70000);
+                const int count = static_cast<int>(1 + random() % 5000);
+                const auto part = m.read(at, count);
+                CHECK(part && std::equal(part->begin(), part->end(), all->begin() + at * 2));
+            }
+            CHECK(e.apply(SplitClip{e.session.snapshot()->tracks[0]->clips[0].id, 17}));
+            CHECK(e.session.snapshot()->tracks[0]->clips.size() == 2 && *mixer(e, file).read(0, 76800) == *all);
+        }
+        Edit e = edit(Rational{25}, 48000);
+        for (const int below : {0, 80}) {
+            CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {0, 50}, Rational{0}, Rational{1}, false, {}, {Rational{1}, 0, 0, 0, Rational{0}, below}}}));
+            Mixer m = mixer(e, file);
+            const auto start = std::chrono::steady_clock::now();
+            for (int at = 0; at < 96000; at += 960) CHECK(m.read(at, 960));
+            std::printf("2 s of sound in parts of 20 ms, low cut at %d Hz: %.1f ms\n", below, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+            CHECK(e.session.undo(e.session.revision()));
         }
     }
 

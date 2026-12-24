@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "core/plan/plan.hpp"
+#include "engine/audio/low_cut.hpp"
 #include "engine/media/media.hpp"
 
 namespace librestory {
@@ -85,6 +86,7 @@ private:
     Paths paths_;
     std::set<std::filesystem::path> failed_;
     std::list<Source> sources_; // most recent first
+    std::map<std::pair<int, std::int64_t>, LowCut> cuts_; // by sample rate and frequency
     std::int64_t sumFirst_ = 0;
     std::vector<float> sum_; // before the limit, around the last request
     double reduction_ = 1;

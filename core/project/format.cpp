@@ -181,7 +181,7 @@ std::string text(const Levels& levels) {
     if (levels == Levels{}) return {};
     return ",\"levels\":{\"volume\":" + text(levels.volume) + ",\"fadeIn\":" + std::to_string(levels.fadeIn) +
            ",\"fadeOut\":" + std::to_string(levels.fadeOut) + ",\"crossfade\":" + std::to_string(levels.crossfade) +
-           ",\"balance\":" + text(levels.balance) + "}";
+           ",\"balance\":" + text(levels.balance) + ",\"lowCut\":" + std::to_string(levels.lowCut) + "}";
 }
 
 std::string text(const Text& words) {
@@ -227,7 +227,8 @@ Levels levels(const Json& json) {
     const Json& found = json["levels"];
     return {found["volume"].rational(), found["fadeIn"].as<std::int64_t>(), found["fadeOut"].as<std::int64_t>(),
             found.has("crossfade") ? found["crossfade"].as<std::int64_t>() : 0,
-            found.has("balance") ? found["balance"].rational() : Rational{0}};
+            found.has("balance") ? found["balance"].rational() : Rational{0},
+            found.has("lowCut") ? found["lowCut"].as<std::int64_t>() : 0};
 }
 
 Text words(const Json& json) {
