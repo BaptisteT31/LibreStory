@@ -1,0 +1,89 @@
+# User guide
+
+How to make a first edit with LibreStory, from a recording to a video file. There is no installer yet, so [build the desktop window](../CONTRIBUTING.md#build-the-desktop-window) first.
+
+In the editor, press `F1` for the full list of keys.
+
+## Make a first edit
+
+1. Click **New…** and choose an empty folder for the project.
+2. Click **Import…** and choose your recording, or drop the file on the window. The first video sets the size and the frame rate of the edit.
+3. Press `Space` to play and to stop. Click on the timeline to go to a place.
+4. Click a clip where you want to cut and press `S`.
+5. Click the part that you do not want and press `Shift+Delete`. What follows moves back.
+6. Click **Export…**, keep **MP4, for sharing** and choose the name of the file.
+
+Every edit is saved at once. The line at the bottom says "All changes saved". `Ctrl+Z` takes an edit back.
+
+LibreStory never changes your recordings. It does not copy them into the project either, so keep them.
+
+## Work on the timeline
+
+Video tracks are above, sound tracks below. A video track covers the ones under it. The picture and the sound of a recording are linked: they are cut, moved and deleted together.
+
+| To do this | Do that |
+|---|---|
+| Zoom | `Ctrl` and the mouse wheel, or `+` and `-`. `Z` shows the whole edit |
+| Move a clip | Drag it. It jumps to nearby cuts, and `Shift` stops that |
+| Shorten or extend a clip | Drag its left or right edge, or press `Q` or `W` to bring that edge to the playhead |
+| Select several clips | `Ctrl` and a click on each. `Ctrl+A` selects all |
+| Close a gap | Click the gap and press `Delete` |
+| Edit picture and sound apart | Right-click the clip and choose **Unlink** |
+| Link them again | Select both and choose **Link** |
+| Hide or mute a track, show or play only that one, or lock it | **M**, **S** and **L** beside its name |
+| Remember a place | `M` adds a marker. Double-click the marker to name it |
+
+A right click opens a menu with what is possible at that place.
+
+## Improve the sound
+
+Click a sound clip. Its values are at the right.
+
+- **Loudness:** choose where the video will be shown and click **Set**. All parts of the same recording on the track get the same volume. The value is known once the file was read, which can take a moment for a long one.
+- **Silences:** click **Cut silences…**. The parts that would go are red on the timeline. Change the level until only the pauses are red, then click **Cut them**.
+- **Fades:** drag the two white handles at the top of the selected clip.
+
+The meter beside the picture shows the level of the whole edit.
+
+If a recording has several sounds, such as a game and a microphone, the first one plays. The others are on muted tracks, up to eight sounds in all. Click **M** to hear them.
+
+## Work on the picture
+
+Click a picture clip, then drag the picture or one of its corners in the preview.
+
+- **Text:** `T` adds five seconds of text at the playhead. Write at the right.
+- **Subtitles:** import an `.srt` file like any other file. To write one, export and choose **SRT, only the texts**.
+- **Hide something:** `B` adds a blurred area. Choose **Plain black** for passwords and names, because a weak blur can sometimes be read.
+- **Follow something that moves:** check **Move over time**, go to another moment and drag the area there. It moves from one place to the next.
+- **Crossfade:** put two clips next to each other and set **Crossfade (s)** on the second one. The first one needs more material after its cut in its file, and no fade out.
+
+## Export
+
+| Format | Use |
+|---|---|
+| MP4 | Sharing. H.264 picture and AAC sound |
+| MKV | Archives and other editors. Lossless and very large |
+| SRT | Only the texts, as subtitles |
+
+To export a part, press `I` on its first frame and `O` on its last one before you export. The file gets its name only when it is complete, so a stopped export never looks like a finished one.
+
+## Projects and recovery
+
+A project is a folder. Copy the whole folder to back it up, and copy your recordings as well.
+
+- **After a crash:** open the project again. The edits that were saved are there.
+- **"Damage was found":** the editor shows the last version that it can read and does not change it. Copy the folder before you do anything else.
+- **Missing files:** a bar above the picture names the media that was moved or renamed. **Search a folder…** finds files with the same name. **Replace…** takes one with another name.
+- **"The project is open in another window":** close the other window first.
+
+If the project folder contains the recordings, you can move it as a whole. Otherwise, use **Search a folder…** after a move to another computer.
+
+## What it cannot do yet
+
+- There are no sound effects, no color correction and no HDR.
+- Files on network paths cannot be imported.
+- A change of speed also changes the pitch.
+- The tracks do not scroll, so many tracks need a large window.
+- It has been tested on one Windows 11 computer. Keep copies of projects that matter to you.
+
+The [roadmap](../ROADMAP.md) has the order of what comes next. Report problems in an [issue](https://github.com/BaptisteT31/LibreStory/issues), without private recordings.

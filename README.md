@@ -2,15 +2,15 @@
 
 LibreStory is an open-source desktop video editor for Windows. Its first goal is to cut a screen recording while the microphone, face camera and captions stay in sync.
 
-**Stage: early development.** The desktop editor imports, cuts, plays and exports. There is no release or installer yet, so you have to [build it](CONTRIBUTING.md#build-and-test-on-windows). It has been tested on one Windows 11 computer, mostly with generated media. Keep copies of projects that matter to you.
+**Stage: early development.** The desktop editor imports, cuts, plays and exports. There is no release or installer yet, so you have to [build it](CONTRIBUTING.md#build-and-test-on-windows). The [user guide](docs/USER_GUIDE.md) then shows a first edit. It has been tested on one Windows 11 computer, mostly with generated media. Keep copies of projects that matter to you.
 
 ## What works today
 
 | Area | Features |
 |---|---|
-| Timeline | Several picture and sound tracks, linked clips, split, trim, move with snapping, ripple delete, markers, undo |
+| Timeline | Several picture and sound tracks, linked clips, several clips at once, split, trim, move with snapping, ripple delete, markers, undo, all of it also by keyboard |
 | Pictures | Position, scale, crop, opacity, movement over time, crossfades, fades, blurred or black areas, texts, SRT subtitles in and out, speed from 10 to 1000 percent, backwards |
-| Sound | Choice of the sound device, volume, balance, fades, waveforms, level meter, mute and solo, finding and cutting silences |
+| Sound | Choice of the sound device, volume, balance, fades, waveforms, level meter, mute and solo, loudness for online video, finding and cutting silences |
 | Files | H.264, HEVC and other common formats, variable frame rates, search for missing media, [crash-safe projects](docs/PROJECT_FORMAT.md) |
 | Export | H.264 and AAC in MP4, or lossless FFV1 and FLAC in MKV, whole or between two marks |
 
@@ -42,6 +42,7 @@ The five checks cover fractional frame rates, adjacent cuts, variable frame dura
 
 | Question | Start here |
 |---|---|
+| How do I make a first edit? | [User guide](docs/USER_GUIDE.md) |
 | What comes next? | [Roadmap and open decisions](ROADMAP.md) |
 | How does the editor work? | [Architecture](docs/ARCHITECTURE_PROPOSAL.md) · [Decisions](docs/adr/README.md) · [Technology review](docs/TECHNOLOGY_BENCHMARK.md) · [Phase 1 results](docs/PHASE_1_RESULTS.md) |
 | How will editing behavior and files be preserved? | [Migration plan](docs/MIGRATION_PLAN.md) · [Risk register](docs/RISK_REGISTER.md) |
