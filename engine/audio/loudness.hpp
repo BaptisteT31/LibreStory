@@ -32,4 +32,18 @@ private:
 // Nothing for silence.
 std::optional<double> integratedLoudness(const std::vector<double>& tenths);
 
+// The same for stereo sound that comes in parts of any length.
+class LoudnessMeter {
+public:
+    explicit LoudnessMeter(int rate) : filter_(rate, 2), tenth_(rate / 10) {}
+    void add(const std::vector<float>& samples);
+    std::optional<double> value() const { return integratedLoudness(tenths_); }
+
+private:
+    LoudnessFilter filter_;
+    int tenth_, count_ = 0; // samples in a tenth, and in the one that is not complete
+    double sum_ = 0;
+    std::vector<double> tenths_;
+};
+
 } // namespace librestory

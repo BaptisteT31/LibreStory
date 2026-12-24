@@ -75,7 +75,7 @@ Click a picture clip, then drag the picture or one of its corners in the preview
 | WAV | Only the sound, with 24 bits, up to 4 GB |
 | SRT | Only the texts, as subtitles |
 
-To export a part, press `I` on its first frame and `O` on its last one before you export. You can start another export while one is running. It waits for its turn, and holds the edit as it was when you started it. The file gets its name only when it is complete, so a stopped export never looks like a finished one.
+To export a part, press `I` on its first frame and `O` on its last one before you export. The message at the end tells how loud the whole mix is. Around -14 LUFS suits online video. You can start another export while one is running. It waits for its turn, and holds the edit as it was when you started it. The file gets its name only when it is complete, so a stopped export never looks like a finished one.
 
 ## Projects and recovery
 
