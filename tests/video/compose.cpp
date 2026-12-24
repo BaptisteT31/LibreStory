@@ -188,7 +188,7 @@ void rowsAreShared() {
                     if (worker < 0 || worker >= workers || inside[static_cast<std::size_t>(worker)]++ != 0) ++wrong;
                     if (worker > most) most = worker;
                     ++seen[static_cast<std::size_t>(y)];
-                    if (round % 50 == 0 && y % 16 == 0) std::this_thread::sleep_for(std::chrono::microseconds{200}); // so that the others get some
+                    if (round % 50 == 0 && y % 16 == 0) std::this_thread::sleep_for(std::chrono::milliseconds{1}); // so that the others get some. Less does not wait at all here
                     --inside[static_cast<std::size_t>(worker)];
                 });
                 if (!std::ranges::all_of(seen, [](int times) { return times == 1; })) ++wrong;
@@ -203,7 +203,7 @@ void rowsAreShared() {
         bool caught = false;
         try {
             runTogether(8, [&](int worker) {
-                std::this_thread::sleep_for(std::chrono::microseconds{500});
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
                 if (worker == 0) throw std::runtime_error("row");
                 ++busy;
                 ++helped;
@@ -215,6 +215,7 @@ void rowsAreShared() {
         }
         CHECK(caught && busy == 0);
     }
+    std::printf("Helped %d times in 50 calls\n", helped.load());
     CHECK(helped > 0 || std::thread::hardware_concurrency() < 2);
     int left = 0;
     forRows(5, 1, [&](int, int) { ++left; });

@@ -6,18 +6,18 @@
 #include <mutex>
 #include <system_error>
 #include <thread>
-#include <vector>
 
 namespace librestory {
 namespace {
 
 int most() { return static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u)); }
 
+// Never destroyed, see runTogether().
 class Pool {
 public:
     Pool() {
         try {
-            for (int i = 1; i < most(); ++i) threads_.emplace_back([this](std::stop_token stop) { help(stop); });
+            for (int i = 1; i < most(); ++i) std::thread([this] { help(); }).detach();
         } catch (const std::system_error&) {
             // Fewer threads do the same work.
         }
@@ -48,7 +48,7 @@ private:
         int workers, next = 1, busy = 0;
     };
 
-    void help(std::stop_token stop) {
+    void help() {
         std::unique_lock lock(mutex_);
         for (;;) {
             auto batch = batches_.end();
@@ -56,7 +56,7 @@ private:
                 batch = std::find_if(batches_.begin(), batches_.end(), [](const Batch& b) { return b.next < b.workers; });
                 return batch != batches_.end();
             };
-            if (!wanted_.wait(lock, stop, open)) return;
+            wanted_.wait(lock, open);
             const int worker = batch->next++;
             ++batch->busy;
             lock.unlock();
@@ -67,17 +67,17 @@ private:
     }
 
     std::mutex mutex_;
-    std::condition_variable_any wanted_;
-    std::condition_variable left_;
+    std::condition_variable wanted_, left_;
     std::list<Batch> batches_; // of all callers, oldest first
-    std::vector<std::jthread> threads_; // last, so that they stop first
 };
 
 } // namespace
 
 void runTogether(int workers, const std::function<void(int)>& run) {
     if (workers <= 1) return run(0);
-    static Pool pool;
+    // The threads end with the process. Stopping them while it exits can wait forever:
+    // the C runtime holds a lock then, which the standard library needs to stop a thread.
+    static Pool& pool = *new Pool;
     pool.run(workers, run);
 }
 
