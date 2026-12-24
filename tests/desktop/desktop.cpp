@@ -29,9 +29,10 @@ namespace {
 class FullDisk : public WindowsFiles {
 public:
     bool full = false;
+    std::wstring fullFor; // or only for files whose name begins like this
     bool write(const std::filesystem::path& p, std::string_view d) override { return !full && WindowsFiles::write(p, d); }
     bool writeAt(const std::filesystem::path& p, std::uint64_t o, std::string_view d) override {
-        return !full && WindowsFiles::writeAt(p, o, d);
+        return !full && (fullFor.empty() || !p.filename().wstring().starts_with(fullFor)) && WindowsFiles::writeAt(p, o, d);
     }
 };
 
@@ -1624,7 +1625,7 @@ int main(int argc, char** argv) {
         const auto samples = [&](int frame) { return *sampleBoundary(frame, empty.rate, 48000); };
         for (const char* name : {"out.mkv", "out été.mp4"}) {
             const QString target = place.filePath(QString::fromUtf8(name));
-            CHECK(exporter->start(QUrl::fromLocalFile(target)) && exporter->running() && !exporter->start(url("other.mkv")));
+            CHECK(exporter->start(QUrl::fromLocalFile(target)) && exporter->running() && !exporter->start(QUrl::fromLocalFile(target)) && exporter->message().contains(QStringLiteral("already")));
             CHECK(editor.apply(SplitClip{clips(editor, 0)[0].id, 30}) && editor.undo()); // editing goes on
             finish();
             if (!exporter->succeeded()) std::fprintf(stderr, "%s\n", qPrintable(exporter->message()));
@@ -1749,6 +1750,32 @@ int main(int argc, char** argv) {
             CHECK(!exporter->succeeded());
         }
         CHECK(untouched());
+        { // One after the other, each with the edit of its moment. A failure does not stop the rest.
+            auto* halt = window->findChild<QQuickItem*>(QStringLiteral("stopExport"));
+            CHECK(halt && !halt->isVisible());
+            files->fullFor = L"bad.wav";
+            CHECK(exporter->start(url("first.wav"), 0, 1, 0, 30) && exporter->start(url("bad.wav"), 0, 1, 0, 10) && exporter->waiting() == 1);
+            CHECK(!exporter->start(url("BAD.wav"), 0, 1, 0, 10) && !exporter->start(url("out.avi")) && exporter->waiting() == 1);
+            const ClipId loudOne = clips(editor, 2)[0].id;
+            Levels silent;
+            silent.volume = Rational{0};
+            const auto beforeEdit = clips(editor, 2)[0].levels;
+            CHECK(exporter->start(url("second.wav"), 0, 1, 0, 30) && editor.apply(PlaceClip{loudOne, {}, silent}) && exporter->start(url("third.wav"), 0, 1, 0, 30));
+            CHECK(exporter->waiting() == 3 && editor.undo() && clips(editor, 2)[0].levels == beforeEdit);
+            CHECK(halt->isVisible());
+            finish();
+            files->fullFor.clear();
+            CHECK(exporter->waiting() == 0 && !exporter->succeeded() && exporter->message().contains(QStringLiteral("3 of 4")) && exporter->message().contains(QStringLiteral("bad.wav")));
+            CHECK(bytes("first.wav") == bytes("second.wav") && bytes("third.wav").size() == bytes("first.wav").size() && bytes("third.wav") != bytes("first.wav"));
+            CHECK(!QFile::exists(place.filePath(QStringLiteral("bad.wav"))));
+            // Stopping forgets the others.
+            CHECK(exporter->start(url("out.mkv")) && exporter->start(url("later.wav")));
+            exporter->cancel();
+            CHECK(!exporter->running() && !halt->isVisible() && exporter->waiting() == 0 && exporter->message().contains(QStringLiteral("1 waiting")));
+            wait([&] { return !partial("out.mkv"); });
+            QTest::qWait(100);
+            CHECK(untouched() && !QFile::exists(place.filePath(QStringLiteral("later.wav"))));
+        }
         CHECK(exporter->start(url("out.mkv")));
         wait([&] { return partial("out.mkv"); });
         exporter->cancel();

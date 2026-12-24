@@ -140,13 +140,13 @@ void Exporter::setEditor(Editor* editor) {
 
 bool Exporter::refuse(const QString& why) {
     message_ = why;
+    if (running_) refusal_.setRemainingTime(5000);
     Q_EMIT changed();
     return false;
 }
 
 bool Exporter::start(const QUrl& url, int side, double quality, qint64 first, qint64 end) {
-    if (running_ || !editor_ || !editor_->isOpen()) return false;
-    succeeded_ = false;
+    if (!editor_ || !editor_->isOpen()) return false;
     Job job;
     job.sequence = editor_->sequence();
     job.file = url.toLocalFile().toStdWString();
@@ -171,13 +171,29 @@ bool Exporter::start(const QUrl& url, int side, double quality, qint64 first, qi
             return refuse(tr("%1 is used by this project. Choose another name").arg(shown(job.file)));
         job.paths.emplace(id, path);
     }
+    // Names in other letters are one file, which may not exist yet.
+    const auto lower = [](const std::filesystem::path& file) { return QString::fromStdWString(file.lexically_normal().wstring()).toCaseFolded(); };
+    if (running_ && (lower(current_) == lower(job.file) || std::ranges::any_of(waiting_, [&](const Job& other) { return lower(other.file) == lower(job.file); })))
+        return refuse(tr("%1 is already being exported. Choose another name").arg(shown(job.file)));
     job.files = editor_->files();
+    if (running_) {
+        waiting_.push_back(std::move(job));
+        Q_EMIT changed();
+        return true;
+    }
+    done_ = 0;
+    problems_.clear();
+    launch(std::move(job));
+    return true;
+}
+
+void Exporter::launch(Job job) {
     job.number = ++number_;
+    current_ = job.file;
     running_ = true;
     message_ = tr("Exporting %1: %2 %").arg(shown(job.file)).arg(0);
     Q_EMIT changed();
     worker_ = std::jthread([this, job = std::move(job)](std::stop_token stop) { work(job, stop); });
-    return true;
 }
 
 void Exporter::cancel() {
@@ -185,7 +201,10 @@ void Exporter::cancel() {
     worker_.request_stop();
     ++number_;
     running_ = false;
-    message_ = tr("Export stopped");
+    done_ = 0;
+    message_ = waiting_.empty() ? tr("Export stopped") : tr("Export stopped, and %n waiting", nullptr, waiting());
+    waiting_.clear();
+    refusal_ = {};
     Q_EMIT changed();
 }
 
@@ -193,9 +212,21 @@ void Exporter::report(const Job& job, bool finished, bool success, const QString
     // Runs on the interface thread, or never if this object is gone.
     QMetaObject::invokeMethod(this, [this, number = job.number, finished, success, text] {
         if (number != number_) return;
-        running_ = !finished;
-        succeeded_ = success;
-        message_ = text;
+        if (finished) {
+            ++done_;
+            if (!success) problems_.push_back(text);
+            if (!waiting_.empty()) {
+                Job next = std::move(waiting_.front());
+                waiting_.pop_front();
+                return launch(std::move(next));
+            }
+            running_ = false;
+            refusal_ = {};
+            message_ = done_ == 1 ? text : tr("%1 of %2 exports are finished").arg(done_ - problems_.size()).arg(done_);
+            if (done_ > 1) for (const QString& problem : problems_) message_ += QStringLiteral(". ") + problem;
+        } else if (refusal_.hasExpired()) {
+            message_ = waiting_.empty() ? text : tr("%1. %n more waiting", nullptr, waiting()).arg(text);
+        }
         Q_EMIT changed();
     }, Qt::QueuedConnection);
 }
