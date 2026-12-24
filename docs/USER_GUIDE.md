@@ -69,6 +69,7 @@ Click a picture clip, then drag the picture or one of its corners in the preview
 |---|---|
 | MP4 | Sharing. H.264 picture and AAC sound |
 | MKV | Archives and other editors. Lossless and very large |
+| WAV | Only the sound, with 24 bits, up to 4 GB |
 | SRT | Only the texts, as subtitles |
 
 To export a part, press `I` on its first frame and `O` on its last one before you export. The file gets its name only when it is complete, so a stopped export never looks like a finished one.

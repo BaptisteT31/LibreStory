@@ -1609,6 +1609,32 @@ int main(int argc, char** argv) {
             CHECK(exporter->start(url("part.mkv"), 88, 1, 12, 48));
             finish();
             CHECK(exporter->succeeded());
+            { // The sound alone is the same sound.
+                CHECK(exporter->start(url("part.wav"), 88, 1, 12, 48));
+                finish();
+                CHECK(exporter->succeeded() && !partial("part.wav") && !VideoReader::open(file("part.wav"), 0));
+                auto alone = std::move(AudioReader::open(file("part.wav"), 0)).value();
+                auto beside = std::move(AudioReader::open(file("part.mkv"), 1)).value();
+                const int many = static_cast<int>(alone.end());
+                CHECK(alone.rate() == beside.rate() && alone.end() == beside.end() && std::abs(many - 36. * alone.rate() / timeline->framesPerSecond()) <= 1);
+                CHECK(QFileInfo(place.filePath(QStringLiteral("part.wav"))).size() == 44 + 6 * many);
+                const auto result = alone.read(0, many), aside = beside.read(0, many);
+                CHECK(result && aside && result->channels == 2 && result->samples.size() == aside->samples.size());
+                float loudest = 0;
+                for (std::size_t i = 0; i < result->samples.size(); ++i) {
+                    CHECK(std::abs(result->samples[i] - aside->samples[i]) < 1e-6f);
+                    loudest = std::max(loudest, std::abs(result->samples[i]));
+                }
+                CHECK(loudest > .01f);
+                files->full = true;
+                CHECK(exporter->start(url("part.wav")));
+                finish();
+                files->full = false;
+                CHECK(!exporter->succeeded() && QFileInfo(place.filePath(QStringLiteral("part.wav"))).size() == 44 + 6 * many && !partial("part.wav"));
+            }
+            for (const auto& [share, spent, words] : {std::tuple{.5, 2., "50 %"}, {.005, 100., "0 %"}, {.25, 10., "25 %, about 30 s left"}, {.5, 52., "50 %, about 55 s left"},
+                                                         {.5, 60., "50 %, about 1 min left"}, {.1, 60., "10 %, about 9 min left"}, {.01, 60., "1 %, about 1 h 39 min left"}, {1., 60., "100 %"}})
+                CHECK(Exporter::progress(share, spent) == QLatin1String(words));
             auto reader = std::move(VideoReader::open(file("part.mkv"), 0)).value();
             CHECK(reader.size() == 36 && reader.info().width == 160 && reader.info().height == 88);
             for (int frame = 0; frame < 36; ++frame) {
