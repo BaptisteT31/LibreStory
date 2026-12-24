@@ -575,6 +575,27 @@ void pathsBelongToTheSource() {
     CHECK(!grow(95, {Rational{1}, Rational{0}, {}}, {}) && !grow(95, {Rational{3}, Rational{1}, {}}, {}) && !grow(95, box.cover, to));
 }
 
+void colorsBelongToPictures() {
+    Fixture f;
+    const ClipId first = f.pair({0, 50}, Rational{0}), second = f.pair({50, 90}, Rational{0});
+    const auto before = f.session.snapshot();
+    const Grade grade{Rational(1, 2), Rational{-1}, Rational{1}, Rational(-1, 3)};
+    CHECK(f.apply(SetGrade{{first, second}, grade}) && f.clips(0)[0].grade == grade && f.clips(0)[1].grade == grade && digest(*f.session.snapshot()) != digest(*before));
+    CHECK(f.apply(SplitClip{first, 20}) && f.clips(0)[1].grade == grade && f.session.undo(f.session.revision()));
+    CHECK(!f.apply(SetGrade{{first}, grade}) && !f.apply(SetGrade{{f.clips(1)[0].id}, grade})); // already so, and a sound
+    for (const auto field : {&Grade::brightness, &Grade::contrast, &Grade::saturation, &Grade::warmth})
+        for (const std::int64_t value : {-2, 2}) {
+            Grade bad;
+            bad.*field = Rational{value};
+            CHECK(!f.apply(SetGrade{{first}, bad}));
+        }
+    Clip words{{}, {}, f.asset, {100, 120}, Rational{0}, Rational{1}, false};
+    words.text.content = "words";
+    const auto added = f.apply(std::vector<InsertClip>{{f.video, words}});
+    CHECK(added && !f.apply(SetGrade{{added->clips[0].after->id}, grade}) && f.session.undo(f.session.revision()));
+    CHECK(f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *before));
+}
+
 void severalClipsMoveTogether() {
     Fixture f;
     for (std::int64_t i = 0; i < 5; ++i) f.pair({i * 20, i * 20 + 20}, Rational{0});
@@ -812,6 +833,7 @@ int main() {
     placementBelongsToOnePicture();
     pathsBelongToTheSource();
     severalSoundsGetOneVolume();
+    colorsBelongToPictures();
     severalClipsMoveTogether();
     linksCanChange();
     levelsBelongToOneClip();

@@ -734,7 +734,7 @@ ApplicationWindow {
         readonly property real most: Math.min(480, window.width - 320 - (media.visible ? 120 : 0))
         width: Math.max(240, Math.min(most, panels.fields))
         visible: window.editor.open
-        readonly property var values: Object.assign({}, timeline.placement, timeline.levels, timeline.cover)
+        readonly property var values: Object.assign({}, timeline.placement, timeline.levels, timeline.cover, timeline.grade)
         readonly property bool text: timeline.text.clip !== undefined
         readonly property bool cover: values.width !== undefined
         readonly property bool file: !text && !cover // shows or plays one
@@ -868,6 +868,10 @@ ApplicationWindow {
                     { field: "y", label: qsTr("Vertical (%)"), from: -10000, to: 10000 },
                     { field: "scale", label: qsTr("Scale (%)"), from: 0.1, to: 10000 },
                     { field: "opacity", label: qsTr("Opacity (%)"), from: 0, to: 100 },
+                    { field: "brightness", label: qsTr("Brightness (%)"), from: -100, to: 100, step: 50, hint: qsTr("Lighter or darker, without losing black and white, in every part of this recording on the track. 0 changes nothing") },
+                    { field: "contrast", label: qsTr("Contrast (%)"), from: -100, to: 100, step: 50, hint: qsTr("More or less difference between dark and light, in every part of this recording on the track. 0 changes nothing") },
+                    { field: "saturation", label: qsTr("Saturation (%)"), from: -100, to: 100, step: 50, hint: qsTr("Stronger or weaker colors, -100 is gray, in every part of this recording on the track. 0 changes nothing") },
+                    { field: "warmth", label: qsTr("Warmth (%)"), from: -100, to: 100, step: 50, hint: qsTr("More orange or more blue, in every part of this recording on the track. 0 changes nothing") },
                     { field: "left", label: qsTr("Crop left (%)"), from: 0, to: 99.9 },
                     { field: "right", label: qsTr("Crop right (%)"), from: 0, to: 99.9 },
                     { field: "top", label: qsTr("Crop top (%)"), from: 0, to: 99.9 },
@@ -899,6 +903,7 @@ ApplicationWindow {
                         valueFromText: (text, locale) => Math.round(Number.fromLocaleString(locale, text) * 10)
                         validator: DoubleValidator { decimals: 1; notation: DoubleValidator.StandardNotation }
                         onValueModified: line.modelData.field in timeline.levels ? timeline.setLevel(line.modelData.field, value / 10)
+                                         : line.modelData.field in timeline.grade ? timeline.setGrade(line.modelData.field, value / 10)
                                          : line.modelData.field in timeline.cover ? timeline.setCover(line.modelData.field, value / 10)
                                                                                 : timeline.place(line.modelData.field, value / 10)
                         Accessible.name: line.modelData.label

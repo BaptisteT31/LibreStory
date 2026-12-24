@@ -419,34 +419,34 @@ struct Builder {
     }
 
     void operator()(const SetVolume& command) {
-        level(command.clips, [&](Levels& levels) { levels.volume = command.volume; });
+        each(command.clips, [&](Clip& clip) { clip.levels.volume = command.volume; });
     }
 
     void operator()(const SetLowCut& command) {
-        level(command.clips, [&](Levels& levels) { levels.lowCut = command.hz; });
+        each(command.clips, [&](Clip& clip) { clip.levels.lowCut = command.hz; });
     }
 
     void operator()(const SetUnder& command) {
-        level(command.clips, [&](Levels& levels) { levels.under = command.decibels; });
+        each(command.clips, [&](Clip& clip) { clip.levels.under = command.decibels; });
     }
 
     void operator()(const SetEven& command) {
-        level(command.clips, [&](Levels& levels) {
-            levels.even = command.even;
-            levels.usual = command.usual;
+        each(command.clips, [&](Clip& clip) {
+            clip.levels.even = command.even;
+            clip.levels.usual = command.usual;
         });
     }
 
-    // Changes the levels of several clips.
+    // Changes several clips in the same way.
     template <class Set>
-    void level(const std::vector<ClipId>& clips, const Set& set) {
+    void each(const std::vector<ClipId>& clips, const Set& set) {
         std::set<ClipId> wanted(clips.begin(), clips.end());
         if (wanted.empty()) throw Rejected{Error::InvalidArgument};
         for (const auto& track : sequence.tracks)
             for (const auto& found : track->clips) {
                 if (!wanted.erase(found.id)) continue;
                 Clip clip = found;
-                set(clip.levels);
+                set(clip);
                 if (clip != found) change({track->id, &found}, clip);
             }
         if (!wanted.empty()) throw Rejected{Error::UnknownClip};
@@ -482,6 +482,10 @@ struct Builder {
             return;
         }
         throw Rejected{Error::UnknownClip};
+    }
+
+    void operator()(const SetGrade& command) {
+        each(command.clips, [&](Clip& clip) { clip.grade = command.grade; });
     }
 
     void operator()(const SmoothClip& command) {
@@ -539,6 +543,11 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
         if (cover.width <= none || cover.width > Rational{2} || cover.height <= none || cover.height > Rational{2} ||
             cover.blur < none || cover.blur > Rational(1, 2))
             throw Rejected{Error::InvalidArgument};
+    }
+    if (clip.grade != Grade{}) {
+        if (kind != TrackKind::Video || !clip.text.content.empty() || clip.cover) throw Rejected{Error::InvalidArgument};
+        for (const Rational& value : {clip.grade.brightness, clip.grade.contrast, clip.grade.saturation, clip.grade.warmth})
+            if (value < Rational{-1} || value > Rational{1}) throw Rejected{Error::InvalidArgument};
     }
     if (clip.smooth && clip.path.empty()) throw Rejected{Error::InvalidArgument};
     if (!clip.path.empty()) {
@@ -849,6 +858,7 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(std::uint64_t{clip.text.box});
             for (const Rational& value : {clip.cover.width, clip.cover.height, clip.cover.blur}) hash.add(value);
             hash.add(std::uint64_t{clip.smooth});
+            for (const Rational& value : {clip.grade.brightness, clip.grade.contrast, clip.grade.saturation, clip.grade.warmth}) hash.add(value);
             hash.add(std::uint64_t{clip.path.size()});
             for (const Pose& pose : clip.path) {
                 hash.add(pose.at);

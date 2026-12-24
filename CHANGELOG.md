@@ -30,7 +30,8 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Volume for each sound, and fades for sounds and pictures.
 - Balance between the left and the right side for each sound.
 - The loudness of a recording in LUFS, and a button that sets its volume for online video, podcasts or television.
-- Music that goes down while a voice is heard. Projects are written as schema 15.
+- Brightness, contrast, saturation and warmth of a picture. Projects are written as schema 16.
+- Music that goes down while a voice is heard.
 - Movements that start and stop gently.
 - Export the sound alone as WAV, and see about how long an export still takes.
 - An even level that raises quiet words and lowers loud ones, but not the noise in pauses. Projects are written as schema 13.

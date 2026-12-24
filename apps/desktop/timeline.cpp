@@ -521,6 +521,41 @@ std::int64_t Timeline::shownCrossfade(std::size_t track, const Clip& clip) const
     }
 }
 
+namespace {
+
+constexpr std::array<std::pair<const char*, Rational Grade::*>, 4> shades{{
+    {"brightness", &Grade::brightness}, {"contrast", &Grade::contrast}, {"saturation", &Grade::saturation}, {"warmth", &Grade::warmth}}};
+
+} // namespace
+
+QVariantMap Timeline::grade() const {
+    QVariantMap values;
+    const auto current = chosen();
+    if (!current || editor_->sequence()->tracks[current->track]->kind != TrackKind::Video || current->clip.cover || !current->clip.text.content.empty()) return values;
+    for (const auto& [name, field] : shades) {
+        const Rational& value = current->clip.grade.*field;
+        values.insert(QLatin1String(name), 100. * static_cast<double>(value.num()) / static_cast<double>(value.den()));
+    }
+    return values;
+}
+
+void Timeline::setGrade(const QString& name, double percent) {
+    if (grade().isEmpty() || !(std::abs(percent) <= 100)) return;
+    const auto current = chosen();
+    Grade wanted = current->clip.grade;
+    for (const auto& [known, field] : shades)
+        if (name == QLatin1String(known)) wanted.*field = Rational(std::llround(percent * 10), 1000);
+    // The whole recording, because cuts leave many parts of it.
+    std::vector<ClipId> ids;
+    bool same = true;
+    for (const Clip& clip : editor_->sequence()->tracks[current->track]->clips) {
+        if (clip.asset != current->clip.asset || clip.cover || !clip.text.content.empty()) continue;
+        ids.push_back(clip.id);
+        same = same && clip.grade == wanted;
+    }
+    if (same || !editor_->apply(SetGrade{ids, wanted})) Q_EMIT selectionChanged(); // shows what is stored
+}
+
 std::vector<ClipId> Timeline::takes() const {
     std::vector<ClipId> ids;
     const auto current = chosen();

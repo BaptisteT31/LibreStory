@@ -16,6 +16,7 @@
 #include "apps/desktop/exporter.hpp"
 #include "apps/desktop/player.hpp"
 #include "apps/desktop/preview.hpp"
+#include "engine/video/grade.hpp"
 #include "platform/windows/files.hpp"
 #include "tests/check.hpp"
 #include "tests/media/fixture.hpp"
@@ -1027,6 +1028,38 @@ int main(int argc, char** argv) {
             CHECK(covered && covered->width == 160 && covered->height == 320);
             for (int x = 0; x < 160; ++x)
                 for (const int y : {0, 319}) CHECK((covered->pixels[static_cast<std::size_t>(y * 160 + x)] & 255) > 60);
+            { // Other colors for every part of the recording, on screen and in the export.
+                CHECK(editor.apply(SplitClip{clips(editor, 0)[0].id, 30}));
+                timeline->goTo(0);
+                const auto middle = [&] {
+                    wait([&] { return preview->settled(); });
+                    const QImage grabbed = window->grabWindow();
+                    return grabbed.pixelColor((preview->mapRectToScene(preview->canvas()).center() * grabbed.devicePixelRatio()).toPoint());
+                };
+                const QColor plain = middle();
+                timeline->setGrade(QStringLiteral("brightness"), 50);
+                timeline->setGrade(QStringLiteral("warmth"), 100);
+                CHECK(clips(editor, 0).size() == 2 && std::ranges::all_of(clips(editor, 0), [](const Clip& c) { return c.grade == Grade{Rational(1, 2), {}, {}, Rational{1}}; }));
+                auto* bright = named(window->contentItem(), QStringLiteral("brightness"));
+                CHECK(bright && bright->isVisible() && bright->property("value") == 500);
+                const QColor warm = middle();
+                CHECK(warm.green() > plain.green() + 5 && warm.red() > warm.green() + 5 && warm.blue() < warm.green() - 5);
+                save("window-grade.png");
+                timeline->setGrade(QStringLiteral("brightness"), 101);
+                CHECK(clips(editor, 0)[0].grade.brightness == Rational(1, 2));
+                CHECK(exporter->start(url("graded.mkv"), 0, 1, 0, 2));
+                wait([&] { return !exporter->running(); });
+                auto again = std::move(VideoReader::open(file("graded.mkv"), 0)).value();
+                const auto delivered = toImage(*again.read(0), again.info(), 160, 320);
+                const Image wanted = graded(*covered, clips(editor, 0)[0].grade);
+                CHECK(delivered && delivered->pixels.size() == wanted.pixels.size());
+                for (int shift = 0; shift < 24; shift += 8) {
+                    double off = 0;
+                    for (std::size_t i = 0; i < wanted.pixels.size(); ++i) off += std::abs(static_cast<double>(delivered->pixels[i] >> shift & 255) - static_cast<double>(wanted.pixels[i] >> shift & 255));
+                    CHECK(off / static_cast<double>(wanted.pixels.size()) < 2);
+                }
+                CHECK(editor.undo() && editor.undo() && editor.undo() && middle() == plain);
+            }
             timeline->goTo(70); // not on the clip
             wait([&] { return preview->settled(); });
             CHECK(!named(window->contentItem(), QStringLiteral("fill"))->isEnabled());
