@@ -366,6 +366,31 @@ struct Builder {
                 throw Rejected{Error::BrokenLink};
     }
 
+    void operator()(const SlideClip& command) {
+        std::set<ClipId> moved;
+        std::vector<ClipId> required;
+        for (const auto& member : group(sequence, command.clip)) {
+            const auto& clips = track(member.track).clips;
+            const auto self = std::find(clips.begin(), clips.end(), *member.clip), next = std::next(self);
+            if (self == clips.begin() || next == clips.end() || std::prev(self)->frames.end != self->frames.start || next->frames.start != self->frames.end)
+                throw Rejected{Error::NoEditPoint};
+            const auto before = std::prev(self);
+            Clip clip = *self;
+            clip.frames = {checkedAdd(clip.frames.start, command.delta), checkedAdd(clip.frames.end, command.delta)};
+            change({member.track, &*before}, trimmedTail(sequence, *before, command.delta));
+            change(member, clip);
+            change({member.track, &*next}, trimmedHead(sequence, *next, command.delta));
+            for (const auto& neighbor : {before, next}) {
+                if (neighbor->link && neighbor->link == self->link) throw Rejected{Error::BrokenLink};
+                moved.insert(neighbor->id);
+                for (const auto& linked : group(sequence, neighbor->id)) required.push_back(linked.clip->id);
+            }
+        }
+        // What is linked to a neighbor has to change with it.
+        for (const ClipId id : required)
+            if (!moved.contains(id)) throw Rejected{Error::BrokenLink};
+    }
+
     void operator()(const SlipClip& command) {
         for (const auto& member : group(sequence, command.clip)) {
             Clip clip = *member.clip;

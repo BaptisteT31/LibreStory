@@ -315,6 +315,7 @@ ApplicationWindow {
                 [qsTr("Q, W"), qsTr("Bring the start or the end of the selected clip to the playhead")],
                 [qsTr("E"), qsTr("Move the nearest cut to the playhead. With the mouse, drag it with Alt")],
                 [qsTr("X, C"), qsTr("Show an earlier or later part of the file in the same place, by one frame or ten with Shift. With the mouse, drag the clip with Alt")],
+                [qsTr("D, F"), qsTr("Move the clip earlier or later between the two that touch it, by one frame or ten with Shift. They give way")],
                 [qsTr("Delete"), qsTr("Delete the selected clip. With Shift, close the gap too")],
                 [qsTr("T"), qsTr("Add a text at the playhead")],
                 [qsTr("B"), qsTr("Add a blur at the playhead")],
@@ -1358,6 +1359,8 @@ ApplicationWindow {
                     else if (event.key === Qt.Key_W && plain) trimToPlayhead(false);
                     else if (event.key === Qt.Key_G && plain) wanted.edit();
                     else if (event.key === Qt.Key_E && plain) rollToPlayhead();
+                    else if (event.key === Qt.Key_D && !(event.modifiers & Qt.ControlModifier)) slideSelected(-far);
+                    else if (event.key === Qt.Key_F && !(event.modifiers & Qt.ControlModifier)) slideSelected(far);
                     else if (event.key === Qt.Key_X && !(event.modifiers & Qt.ControlModifier)) slipSelected(-far);
                     else if (event.key === Qt.Key_C && !(event.modifiers & Qt.ControlModifier)) slipSelected(far);
                     else if (event.key === Qt.Key_T && plain && edit) type();

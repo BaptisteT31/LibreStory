@@ -309,6 +309,21 @@ void Timeline::slipSelected(qint64 frames) {
     editor_->apply(SlipClip{selected_, Rational{clip.reversed ? -frames : frames} * clip.speed / editor_->sequence()->rate});
 }
 
+void Timeline::slideSelected(qint64 frames) {
+    const auto current = chosen();
+    if (!current || grabbed_) return;
+    const auto head = cutAt(*current, Edge::Head), tail = cutAt(*current, Edge::Tail);
+    if (!head || !tail) return editor_->tell(tr("A clip has to touch this one on both sides"));
+    const auto sequence = editor_->sequence();
+    for (std::size_t t = 0; t < sequence->tracks.size(); ++t)
+        for (const auto& clip : sequence->tracks[t]->clips) {
+            if (head->before(clip)) frames = trimmable({t, clip}, frames, Edge::Tail, true);
+            if (tail->after(clip)) frames = trimmable({t, clip}, frames, Edge::Head, true);
+        }
+    if (!frames) return editor_->tell(tr("The clips beside it have nothing more to give"));
+    editor_->apply(SlideClip{selected_, frames});
+}
+
 void Timeline::rollToPlayhead() {
     const auto current = chosen();
     if (!current || grabbed_) return;
