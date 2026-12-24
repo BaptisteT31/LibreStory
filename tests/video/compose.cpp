@@ -129,10 +129,15 @@ void colors() {
     const Image light = graded(veil, {Rational(1, 2), Rational(1, 4), Rational{1}, {}});
     CHECK(light.transparent && at(light, 0, 0) >> 24 == 0x40 && (at(light, 0, 0) & 255) > 0x80 && (at(light, 0, 0) & 255) == (at(light, 0, 0) >> 16 & 255));
     const Image large = noise(1920, 1080, random);
-    const auto start = std::chrono::steady_clock::now();
-    const Image done = graded(large, {Rational(1, 2), Rational(1, 4), Rational(1, 4), Rational(1, 4)});
-    std::printf("Colors: %.1f ms for 1920 x 1080\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
-    CHECK(done.pixels.size() == large.pixels.size());
+    std::vector<double> times;
+    for (int i = 0; i < 21; ++i) {
+        const auto start = std::chrono::steady_clock::now();
+        const Image done = graded(large, {Rational(1, 2), Rational(1, 4), Rational(1, 4), Rational(1, 4)});
+        times.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        CHECK(done.pixels.size() == large.pixels.size());
+    }
+    std::ranges::sort(times);
+    std::printf("Colors: 1920 x 1080 in %.1f ms, the median of 21 (%.1f to %.1f)\n", times[10], times.front(), times.back());
 }
 
 int main() {

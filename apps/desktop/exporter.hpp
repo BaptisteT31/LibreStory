@@ -71,8 +71,8 @@ private:
     };
     void work(const Job&, std::stop_token);
     // Why it failed, or nothing.
-    std::optional<QString> write(const Job&, bool hardware, bool& encoderFailed, std::stop_token);
-    std::optional<QString> writeSound(const Job&, std::stop_token);
+    std::optional<QString> write(const Job&, bool hardware, bool& encoderFailed, std::optional<double>& loudness, std::stop_token);
+    std::optional<QString> writeSound(const Job&, std::optional<double>& loudness, std::stop_token);
     void report(const Job&, bool finished, bool success, const QString&);
     bool refuse(const QString&);
     void launch(Job);

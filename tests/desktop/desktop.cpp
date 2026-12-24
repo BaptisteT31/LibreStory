@@ -4,6 +4,7 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
@@ -1922,7 +1923,15 @@ int main(int argc, char** argv) {
             save("window-loudness.png");
             CHECK(exporter->start(url("loud.mkv"), 0, 1, 0, 250));
             wait([&] { return !exporter->running(); });
-            CHECK(exporter->succeeded() && editor.apply(SetVolume{{clips(editor, 0)[0].id}, Rational{0}}) && !timeline->levels().contains(QStringLiteral("loudness")));
+            const auto told = [&] {
+                const auto found = QRegularExpression(QStringLiteral("Loudness: (-[0-9]+[.,][0-9]) LUFS")).match(exporter->message());
+                return found.hasMatch() ? found.captured(1).replace(QLatin1Char(','), QLatin1Char('.')).toDouble() : 0;
+            };
+            CHECK(exporter->succeeded() && std::abs(told() + 23) < .15);
+            CHECK(exporter->start(url("loud.wav"), 0, 1, 0, 250));
+            wait([&] { return !exporter->running(); });
+            CHECK(exporter->succeeded() && std::abs(told() + 23) < .15);
+            CHECK(editor.apply(SetVolume{{clips(editor, 0)[0].id}, Rational{0}}) && !timeline->levels().contains(QStringLiteral("loudness")));
             // Too quiet for the target: the limit, and it says so.
             timeline->setLoudness(0);
             CHECK(clips(editor, 0)[0].levels.volume == Rational{10} && editor.message().contains(QStringLiteral("limit")));

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "apps/desktop/exporter.hpp"
 
+#include <QLocale>
 #include <algorithm>
 #include <cmath>
 #include <condition_variable>
@@ -11,6 +12,7 @@
 #include <new>
 
 #include "apps/desktop/renderer.hpp"
+#include "engine/audio/loudness.hpp"
 #include "engine/media/writer.hpp"
 
 namespace librestory {
@@ -233,9 +235,10 @@ void Exporter::report(const Job& job, bool finished, bool success, const QString
 
 void Exporter::work(const Job& job, std::stop_token stop) {
     bool encoderFailed = false;
+    std::optional<double> loudness;
     const auto attempt = [&](bool hardware) -> std::optional<QString> {
         try {
-            return job.sound ? writeSound(job, stop) : write(job, hardware, encoderFailed, stop);
+            return job.sound ? writeSound(job, loudness, stop) : write(job, hardware, encoderFailed, loudness, stop);
         } catch (const std::bad_alloc&) {
             return tr("there is not enough memory");
         }
@@ -251,10 +254,12 @@ void Exporter::work(const Job& job, std::stop_token stop) {
             problem = tr("%1 could not be written. It may be open in another program, or the disk may be full").arg(shown(job.file));
     }
     if (problem || stop.stop_requested()) job.files->remove(job.partial);
-    report(job, true, !problem, problem ? tr("Export failed: %1").arg(*problem) : tr("Exported to %1").arg(shown(job.file)));
+    report(job, true, !problem, problem ? tr("Export failed: %1").arg(*problem)
+                                        : loudness ? tr("Exported to %1. Loudness: %2 LUFS").arg(shown(job.file), QLocale().toString(*loudness, 'f', 1))
+                                                   : tr("Exported to %1").arg(shown(job.file)));
 }
 
-std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& encoderFailed, std::stop_token stop) {
+std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& encoderFailed, std::optional<double>& loudness, std::stop_token stop) {
     encoderFailed = false;
     const Sequence& sequence = *job.sequence;
     const QSize size = job.size;
@@ -296,6 +301,7 @@ std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& enco
     if (!created) return explain(created.error());
     MediaWriter writer = std::move(created).value();
     Progress progress;
+    LoudnessMeter meter(sequence.sampleRate);
     for (std::int64_t frame = job.frames.start; frame < job.frames.end; ++frame) {
         Made made = pictures.take();
         if (stop.stop_requested()) return std::nullopt;
@@ -309,15 +315,17 @@ std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& enco
         if (stop.stop_requested()) return std::nullopt;
         if (!mixer.failed().empty()) return tr("no sound from %1").arg(shown(*mixer.failed().begin()));
         if (!sound) return explain(sound.error());
+        meter.add(*sound);
         if (const auto error = writer.sound(*sound)) return explain(*error);
         if (const auto now = progress.at(frame + 1 - job.frames.start, job.frames.end - job.frames.start))
             report(job, false, false, tr("Exporting %1: %2").arg(shown(job.file), *now));
     }
     if (const auto error = writer.finish()) return explain(*error);
+    loudness = meter.value();
     return std::nullopt;
 }
 
-std::optional<QString> Exporter::writeSound(const Job& job, std::stop_token stop) {
+std::optional<QString> Exporter::writeSound(const Job& job, std::optional<double>& loudness, std::stop_token stop) {
     const Sequence& sequence = *job.sequence;
     const auto unwritable = [&] { return tr("%1 could not be written. The disk may be full").arg(shown(job.file)); };
     MediaProcess media(mediaServices());
@@ -347,12 +355,14 @@ std::optional<QString> Exporter::writeSound(const Job& job, std::stop_token stop
     put(size, 4);
     std::ofstream out(job.partial, std::ios::binary | std::ios::trunc);
     Progress progress;
+    LoudnessMeter meter(sequence.sampleRate);
     for (std::int64_t at = *first; at < *last;) {
         const auto count = std::min<std::int64_t>(*last - at, sequence.sampleRate);
         const auto sound = mixer.read(at, static_cast<int>(count), stop);
         if (stop.stop_requested()) return std::nullopt;
         if (!mixer.failed().empty()) return tr("no sound from %1").arg(shown(*mixer.failed().begin()));
         if (!sound) return tr("this edit cannot be written to a file");
+        meter.add(*sound);
         for (const float value : *sound) put(std::llround(std::clamp(static_cast<double>(value), -1., 1.) * 8388607), 3);
         if (!out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()))) return unwritable();
         bytes.clear();
@@ -361,6 +371,7 @@ std::optional<QString> Exporter::writeSound(const Job& job, std::stop_token stop
     }
     out.close();
     if (!out) return unwritable();
+    loudness = meter.value();
     return std::nullopt;
 }
 

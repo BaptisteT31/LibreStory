@@ -86,4 +86,14 @@ std::optional<double> integratedLoudness(const std::vector<double>& tenths) {
     return -0.691 + 10 * std::log10(mean(std::max(absolute, loud / 10))); // 10 LU below
 }
 
+void LoudnessMeter::add(const std::vector<float>& samples) {
+    for (std::size_t i = 0; i + 1 < samples.size(); i += 2) {
+        const auto [left, right] = filter_.next(samples.data() + i);
+        sum_ += left + right;
+        if (++count_ < tenth_) continue;
+        tenths_.push_back(sum_ / tenth_);
+        sum_ = count_ = 0;
+    }
+}
+
 } // namespace librestory
