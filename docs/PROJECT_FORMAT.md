@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 14 · Not stable yet.** Schema 1 to 13 projects still open. The first edit or save writes them as schema 14. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 15 · Not stable yet.** Schema 1 to 14 projects still open. The first edit or save writes them as schema 15. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -38,6 +38,7 @@ A clip with another volume or balance, with fades or with a sound effect, has `l
 | `balance` | From -1, the left side only, to 1, the right side only. 0 for a picture. Schema 1 to 9 did not have it |
 | `lowCut` | What lies below this frequency of the file is removed, from 10 to 500 Hz, or 0. 0 for a picture. Schema 1 to 11 did not have it |
 | `even`, `usual` | How far quiet and loud parts are brought to the usual loudness, from 0 to 1, and that loudness in LUFS, from -70 to 0. Both are 0 without this effect and for a picture. Schema 1 to 12 did not have them |
+| `under` | How many decibels lower the clip plays while a sound without this is heard, from 0 to 40. 0 for a picture. Schema 1 to 14 did not have it |
 
 A crossfade is shorter, or a plain cut, if the clip before it does not end there, has a fade out or has too little left in its file.
 

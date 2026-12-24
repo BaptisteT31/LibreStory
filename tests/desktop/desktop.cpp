@@ -1563,6 +1563,11 @@ int main(int argc, char** argv) {
             CHECK(parts(10) && low->property("value") == 100);
             timeline->setLevel(QStringLiteral("lowCut"), 900);
             CHECK(parts(500));
+            // So does the way music goes under a voice.
+            auto* under = named(window->contentItem(), QStringLiteral("under"));
+            timeline->setLevel(QStringLiteral("under"), 12);
+            CHECK(under && under->isVisible() && under->property("value") == 120 && std::ranges::all_of(clips(editor, 2), [](const Clip& c) { return c.levels.under == 12; }));
+            CHECK(editor.undo() && under->property("value") == 0);
             CHECK(editor.undo() && editor.undo() && editor.undo() && parts(0) && editor.undo() && clips(editor, 2)[0].levels.volume == Rational(1, 2));
         }
         const auto partial = [&](const char* name) { return QFile::exists(place.filePath(QLatin1String(name)) + QStringLiteral(".librestory-partial")); };

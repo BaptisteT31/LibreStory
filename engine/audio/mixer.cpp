@@ -57,7 +57,10 @@ void Mixer::load(std::shared_ptr<const Sequence> sequence, Paths paths) {
     sequence_ = std::move(sequence);
     paths_ = std::move(paths);
     failed_.clear();
-    sum_.clear();
+    sum_ = others_ = {};
+    ducks_ = sequence_ && std::ranges::any_of(sequence_->tracks, [](const auto& track) {
+        return std::ranges::any_of(track->clips, [](const Clip& clip) { return clip.levels.under != 0; });
+    });
     sources_.remove_if([&](const Source& source) {
         return std::none_of(paths_.begin(), paths_.end(), [&](const auto& entry) { return entry.second == source.file; });
     });
@@ -227,6 +230,10 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
         // From the position in the sequence, so that it does not depend on the request.
         const double moment = static_cast<double>(samples.start + n) * frame - static_cast<double>(clip.frames.start);
         double gain = volume * faded(clip, moment);
+        if (clip.levels.under) {
+            const double share = low_[static_cast<std::size_t>(samples.start + n - lowFirst_)];
+            if (share > 0) gain *= std::pow(10, -static_cast<double>(clip.levels.under) * share / 20);
+        }
         if (layer.partner) {
             const double turn = layer.entered(moment + static_cast<double>(clip.frames.start)) * std::numbers::pi / 2;
             gain *= layer.leaving ? std::cos(turn) : std::sin(turn);
@@ -267,21 +274,31 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
     }
 }
 
-// Fills sum_ for a range that may begin before the sequence. Requests overlap by
-// the reach of the limiter, and the overlap is not mixed again.
-std::optional<Error> Mixer::sum(Range range, std::stop_token stop) {
+// Fills a bus for a range that may begin before the sequence. Requests overlap by the
+// reach of the limiter, and the overlap is not mixed again. `others` leaves out the
+// clips that go lower under the rest.
+std::optional<Error> Mixer::fill(Bus& bus, Range range, bool others, std::stop_token stop) {
     std::vector<float> out(static_cast<std::size_t>(range.end - range.start) * 2);
     std::int64_t first = range.start;
-    const std::int64_t known = sumFirst_ + static_cast<std::int64_t>(sum_.size() / 2);
-    if (first >= sumFirst_ && first < known) {
+    const std::int64_t known = bus.first + static_cast<std::int64_t>(bus.samples.size() / 2);
+    if (first >= bus.first && first < known) {
         const std::int64_t end = std::min(known, range.end);
-        std::copy(sum_.begin() + (first - sumFirst_) * 2, sum_.begin() + (end - sumFirst_) * 2, out.begin());
+        std::copy(bus.samples.begin() + (first - bus.first) * 2, bus.samples.begin() + (end - bus.first) * 2, out.begin());
         first = end;
     }
     const auto fresh = (first - range.start) * 2;
     first = std::max<std::int64_t>(0, first);
     const std::int64_t last = range.end;
     if (first < last) {
+        const bool rest = ducks_ && !others;
+        if (rest) {
+            const Ducker ducker(sequence_->sampleRate);
+            const Range wider{first - ducker.before(), checkedAdd(last, ducker.after())};
+            if (const auto error = fill(others_, wider, true, stop)) return error;
+            low_ = ducker.shares(first, last - first, others_.samples);
+            lowFirst_ = first;
+            std::copy_n(others_.samples.begin() + (first - wider.start) * 2, (last - first) * 2, out.begin() + (first - range.start) * 2);
+        }
         // One frame more on each side covers the rounding of the boundaries.
         const Rational perSample = sequence_->rate / Rational{sequence_->sampleRate};
         const Range frames{std::max<std::int64_t>(0, floor(Rational{first} * perSample) - 1),
@@ -292,15 +309,15 @@ std::optional<Error> Mixer::sum(Range range, std::stop_token stop) {
             const Range samples{std::max(first, boundary(span.frames.start, *sequence_)),
                                 std::min(last, boundary(span.frames.end, *sequence_))};
             if (samples.empty()) continue;
-            for (const Layer& layer : span.audio) mix(layer, samples, range.start, out, stop);
+            for (const Layer& layer : span.audio)
+                if (!ducks_ || (layer.clip.levels.under != 0) == rest) mix(layer, samples, range.start, out, stop);
         }
     }
     if (stop.stop_requested()) return Error::Cancelled;
     // A damaged file can contain values that are not numbers.
     for (auto value = out.begin() + fresh; value != out.end(); ++value)
         if (!std::isfinite(*value)) *value = 0;
-    sumFirst_ = range.start;
-    sum_ = std::move(out);
+    bus = {range.start, std::move(out)};
     return std::nullopt;
 }
 
@@ -308,16 +325,17 @@ Result<std::vector<float>> Mixer::read(std::int64_t first, int count, std::stop_
     if (!sequence_ || first < 0 || count <= 0 || count > sequence_->sampleRate * 10) return Error::InvalidArgument;
     try {
         const std::int64_t reach = std::max(1, sequence_->sampleRate / 100), last = checkedAdd(first, count);
-        if (const auto error = sum({first - 2 * reach, checkedAdd(last, 2 * reach)}, stop)) return *error;
-        std::vector<float> out(sum_.begin() + 4 * reach, sum_.end() - 4 * reach);
+        if (const auto error = fill(sum_, {first - 2 * reach, checkedAdd(last, 2 * reach)}, false, stop)) return *error;
+        const std::vector<float>& sum = sum_.samples;
+        std::vector<float> out(sum.begin() + 4 * reach, sum.end() - 4 * reach);
         reduction_ = 1;
 
         // How much each sample is too loud, as a share to take away.
-        const std::size_t size = sum_.size() / 2;
+        const std::size_t size = sum.size() / 2;
         std::vector<double> excess(size);
         bool loud = false;
         for (std::size_t i = 0; i < size; ++i) {
-            const double peak = std::max(std::abs(sum_[i * 2]), std::abs(sum_[i * 2 + 1]));
+            const double peak = std::max(std::abs(sum[i * 2]), std::abs(sum[i * 2 + 1]));
             if (peak > 1) {
                 excess[i] = 1 - 1 / peak;
                 loud = true;

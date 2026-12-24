@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "core/plan/plan.hpp"
+#include "engine/audio/ducker.hpp"
 #include "engine/audio/leveler.hpp"
 #include "engine/audio/low_cut.hpp"
 #include "engine/media/media.hpp"
@@ -81,7 +82,11 @@ private:
     };
     Source* open(TrackId, bool side, const Asset&, const std::filesystem::path&, std::stop_token);
     const float* window(Source&, std::int64_t first, std::int64_t last, std::stop_token);
-    std::optional<Error> sum(Range samples, std::stop_token);
+    struct Bus {
+        std::int64_t first = 0;
+        std::vector<float> samples; // stereo, before the limit, around the last request
+    };
+    std::optional<Error> fill(Bus&, Range samples, bool others, std::stop_token);
     void mix(const Layer&, Range samples, std::int64_t first, std::vector<float>& out, std::stop_token);
 
     Open open_;
@@ -90,8 +95,14 @@ private:
     std::set<std::filesystem::path> failed_;
     std::list<Source> sources_; // most recent first
     std::map<std::pair<int, std::int64_t>, LowCut> cuts_; // by sample rate and frequency
-    std::int64_t sumFirst_ = 0;
-    std::vector<float> sum_; // before the limit, around the last request
+    Bus sum_;
+    // Only if a clip goes lower under the others. They are mixed about a second ahead.
+    // ponytail: parts of one file on one track of which only some go lower share one
+    // reader, which then jumps between two places. The window changes all parts at once.
+    bool ducks_ = false;
+    Bus others_;
+    std::int64_t lowFirst_ = 0;
+    std::vector<double> low_; // from Ducker, for the samples that are being mixed
     double reduction_ = 1;
 };
 

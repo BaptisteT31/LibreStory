@@ -59,6 +59,8 @@ struct Levels {
     // Sounds only. How far quiet and loud parts are brought to the usual loudness of the
     // recording, from 0 to 1, and that loudness in LUFS. It is 0 without this effect.
     Rational even{0}, usual{0};
+    // Sounds only. How many decibels lower it plays while a sound without this is heard.
+    std::int64_t under = 0;
     friend bool operator==(const Levels&, const Levels&) = default;
 };
 

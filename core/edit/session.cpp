@@ -426,6 +426,10 @@ struct Builder {
         level(command.clips, [&](Levels& levels) { levels.lowCut = command.hz; });
     }
 
+    void operator()(const SetUnder& command) {
+        level(command.clips, [&](Levels& levels) { levels.under = command.decibels; });
+    }
+
     void operator()(const SetEven& command) {
         level(command.clips, [&](Levels& levels) {
             levels.even = command.even;
@@ -556,9 +560,10 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
         }
     }
     const Levels& levels = clip.levels;
-    if (kind == TrackKind::Video && (levels.volume != Rational{1} || levels.balance != Rational{0} || levels.lowCut || levels.even != Rational{0})) throw Rejected{Error::InvalidArgument};
+    if (kind == TrackKind::Video && (levels.volume != Rational{1} || levels.balance != Rational{0} || levels.lowCut || levels.even != Rational{0} || levels.under)) throw Rejected{Error::InvalidArgument};
     if (levels.volume < Rational{0} || levels.volume > Rational{10}) throw Rejected{Error::InvalidArgument};
     if (levels.balance < Rational{-1} || levels.balance > Rational{1}) throw Rejected{Error::InvalidArgument};
+    if (levels.under < 0 || levels.under > 40) throw Rejected{Error::InvalidArgument};
     if (levels.lowCut && (levels.lowCut < 10 || levels.lowCut > 500)) throw Rejected{Error::InvalidArgument};
     if (levels.even < Rational{0} || levels.even > Rational{1} || levels.usual > Rational{0} || levels.usual < Rational{-70}) throw Rejected{Error::InvalidArgument};
     if (levels.even == Rational{0} && levels.usual != Rational{0}) throw Rejected{Error::InvalidArgument};
@@ -836,6 +841,7 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(clip.levels.lowCut);
             hash.add(clip.levels.even);
             hash.add(clip.levels.usual);
+            hash.add(clip.levels.under);
             hash.add(std::uint64_t{clip.text.content.size()});
             for (const char c : clip.text.content) hash.add(std::uint64_t{static_cast<unsigned char>(c)});
             hash.add(clip.text.size);
