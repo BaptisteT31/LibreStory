@@ -87,3 +87,4 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Architecture decision records 001 to 006.
 - Contributor guide, security policy and repository checks.
 - Phase 1 experiments and results.
+- PNG and JPEG pictures as clips of any length, with their transparency and the direction that a camera stores.

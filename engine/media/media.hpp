@@ -85,9 +85,11 @@ struct MediaSource {
     Rational frameRate{0};
     int width = 0; // of the picture as displayed, upright and with square pixels
     int height = 0;
+    bool still = false; // a PNG or JPEG file. Its picture lasts for a day before and after 0
     int skippedStreams = 0; // other pictures, and sounds that cannot be read or are too many
 };
 
+inline constexpr std::int64_t stillSeconds = 86400;
 inline constexpr std::size_t mostSounds = 8; // of one file
 
 Result<MediaSource> inspect(const MediaFile&, std::stop_token = {}, const ReadLimits& = {});
@@ -140,6 +142,7 @@ public:
     struct View {
         int width, height;
         const std::uint32_t* pixels;
+        bool transparent = false; // see Image
     };
     Result<View> view(const Picture&, const StreamInfo&, int maximumWidth, int maximumHeight);
 
@@ -172,11 +175,13 @@ public:
     Rational end() const;
     // Picture shown at a moment, or nothing outside the range.
     std::optional<std::size_t> indexAt(const Rational& seconds) const;
+    // Not for a still picture, which has only show().
     Result<Picture> read(std::size_t index, std::stop_token = {});
     // The same picture, ready to be drawn: read() and ImageConverter in one step.
     // If the GPU decoded it, the GPU also converts it, which saves the copy of the
     // whole picture. The pixels are valid until the next call.
     Result<ImageConverter::View> show(std::size_t index, int maximumWidth, int maximumHeight, std::stop_token = {});
+    bool still() const; // see MediaSource
     // True if the GPU converted the last picture of show().
     bool converted() const;
     // True if the last picture was decoded by the GPU.

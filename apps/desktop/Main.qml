@@ -111,7 +111,7 @@ ApplicationWindow {
         readonly property bool allowed: window.editor.open && !window.editor.readOnly && !window.editor.importing
         title: qsTr("Import media")
         fileMode: FileDialog.OpenFiles
-        nameFilters: [qsTr("Media files") + " (*.mp4 *.mov *.m4v *.mkv *.webm *.avi *.ts *.mts *.m2ts *.wav *.mp3 *.m4a *.aac *.flac *.ogg *.opus *.srt)", qsTr("All files") + " (*)"]
+        nameFilters: [qsTr("Media files") + " (*.mp4 *.mov *.m4v *.mkv *.webm *.avi *.ts *.mts *.m2ts *.wav *.mp3 *.m4a *.aac *.flac *.ogg *.opus *.png *.jpg *.jpeg *.srt)", qsTr("All files") + " (*)"]
         onAccepted: window.editor.importMedia(selectedFiles)
     }
     FileDialog {

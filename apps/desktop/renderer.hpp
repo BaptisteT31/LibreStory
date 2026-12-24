@@ -97,7 +97,11 @@ private:
     Shared write(const Target&);
 
     std::map<std::pair<TrackId, bool>, Lane> lanes_;
-    std::map<std::tuple<std::filesystem::path, int, int, int>, QSize> sizes_; // of a picture, by file, stream and box
+    struct Known {
+        QSize size;
+        bool transparent = false;
+    };
+    std::map<std::tuple<std::filesystem::path, int, int, int>, Known> known_; // of a picture, by file, stream and box
     std::atomic<std::uint64_t> openings_ = 0;
     LeaseCache<Key, Shared> images_{cacheBytes};
     struct Written {

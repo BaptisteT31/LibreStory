@@ -13,6 +13,8 @@
 namespace librestory {
 namespace {
 
+const Rational stillLength{5}; // seconds of a still picture after its import
+
 QString explain(Error error) {
     switch (error) {
     case Error::Overlap: return Editor::tr("Another clip is in the way");
@@ -394,14 +396,21 @@ bool Editor::insert(const std::filesystem::path& file, const MediaSource& source
     // timestamps, and a strict limit would drop the last picture.
     const auto endOf = [&](const StreamExtent& extent) { return floor(frames(extent.end) + Rational{1, 2}); };
     const auto place = [&](TrackKind kind, const StreamExtent& extent, bool other = false) -> std::optional<Error> {
-        const std::int64_t first = std::max<std::int64_t>(0, ceiling(frames(extent.start)));
-        const std::int64_t last = std::min(endOf(lead), endOf(extent));
+        // A still picture can be as long as one likes, on both sides.
+        const std::int64_t first = source.still ? 0 : std::max<std::int64_t>(0, ceiling(frames(extent.start)));
+        const std::int64_t last = source.still ? std::max<std::int64_t>(1, floor(stillLength * rate)) : std::min(endOf(lead), endOf(extent));
         if (last <= first) return !other && (kind == TrackKind::Video || !source.video) ? std::optional(Error::EmptyClip) : std::nullopt;
         const Range where{start + first, start + last};
-        const auto asset = assetOf({extent.start, std::max(extent.end, lead.start + Rational{last} / rate), stored(file), extent.stream});
+        const auto asset = assetOf({extent.start, source.still ? extent.end : std::max(extent.end, lead.start + Rational{last} / rate), stored(file), extent.stream});
         if (!asset) return asset.error();
         inserts.push_back({other ? trackOfOther(where) : trackOf(kind, where), {{}, link, *asset, where,
-                                           lead.start + Rational{first} / rate, Rational{1}, false}});
+                                           source.still ? Rational{0} : lead.start + Rational{first} / rate, Rational{1}, false}});
+        if (source.still) {
+            // A logo keeps its size, and a photo fits on the canvas.
+            const Sequence& sequence = *next.snapshot();
+            const Rational size = std::max(Rational(source.width, sequence.width), Rational(source.height, sequence.height));
+            if (size < Rational{1}) inserts.back().clip.placement.scale = Rational(std::max<std::int64_t>(1, floor(size * Rational{1000} + Rational(1, 2))), 1000);
+        }
         return std::nullopt;
     };
     try {

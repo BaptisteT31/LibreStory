@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "engine/media/gpu.hpp"
+#include "engine/media/still.hpp"
 
 namespace librestory {
 
@@ -55,12 +56,24 @@ StreamInfo describe(AVFormatContext& file, int index) {
     return info;
 }
 
+StreamInfo describe(const Still& still) {
+    StreamInfo info;
+    info.kind = StreamKind::Video;
+    info.codec = still.format();
+    info.decodable = true;
+    info.width = still.width();
+    info.height = still.height();
+    info.pixelFormat = "bgra";
+    return info;
+}
+
 } // namespace
 
 Result<MediaInfo> probe(const MediaFile& media, std::stop_token stop, const ReadLimits& limits) {
     return guarded([&] {
         Guard guard;
         guard.begin(std::move(stop), limits.open);
+        if (const auto still = Still::open(media, limits)) return MediaInfo{still->format(), {describe(*still)}};
         const Format file = openFile(media, guard);
         MediaInfo info;
         info.container = text(file->iformat->name);
@@ -92,6 +105,7 @@ Result<MediaSource> inspect(const MediaFile& media, std::stop_token stop, const 
             if (!reader) return reader.error();
             source.video = {stream.index, reader->start(), reader->end()};
             source.frameRate = stream.frameRate;
+            source.still = reader->still();
             std::tie(source.width, source.height) = displaySize(stream);
         } else {
             const auto reader = AudioReader::open(media, stream.index, stop, limits);
@@ -133,6 +147,7 @@ struct VideoReader::State {
     ImageConverter converter;
     GpuConverter gpu;
     bool converted = false;
+    std::optional<Still> still; // instead of all that
 
     static AVPixelFormat choose(AVCodecContext*, const AVPixelFormat* formats) {
         // FFmpeg asks again without the hardware format if the GPU refuses the stream.
@@ -372,6 +387,14 @@ Result<VideoReader> VideoReader::open(const MediaFile& media, int stream, std::s
         if (!state->packet || !state->frame) throw std::bad_alloc();
         state->limits = limits;
         state->guard.begin(std::move(stop), limits.open);
+        if ((state->still = Still::open(media, limits))) {
+            if (stream != 0) throw Failed{Error::InvalidArgument};
+            state->info = describe(*state->still);
+            state->timeBase = Rational{1};
+            state->times = {-stillSeconds};
+            state->end = stillSeconds;
+            return VideoReader(std::move(state));
+        }
         state->file = openFile(media, state->guard);
         if (stream < 0 || static_cast<unsigned>(stream) >= state->file->nb_streams) throw Failed{Error::InvalidArgument};
         for (unsigned i = 0; i < state->file->nb_streams; ++i)
@@ -404,12 +427,15 @@ std::uint64_t VideoReader::decoded() const { return state_->decoded; }
 
 std::optional<std::size_t> VideoReader::indexAt(const Rational& seconds) const {
     if (seconds < start() || seconds >= end()) return std::nullopt;
+    if (still()) return 0;
     return state_->map->at(floor(seconds / state_->timeBase));
 }
 
+bool VideoReader::still() const { return state_->still.has_value(); }
 bool VideoReader::converted() const { return state_->converted; }
 
 Result<Picture> VideoReader::read(std::size_t index, std::stop_token stop) {
+    if (still()) return Error::UnsupportedMedia;
     return guarded([&] {
         return state_->with(index, std::move(stop), [&] { return state_->describe(index, state_->hold()); });
     });
@@ -419,6 +445,12 @@ Result<ImageConverter::View> VideoReader::show(std::size_t index, int maximumWid
     if (maximumWidth <= 0 || maximumHeight <= 0) return Error::InvalidArgument;
     State& state = *state_;
     return guarded([&] {
+        if (state.still) {
+            if (index != 0) throw Failed{Error::NoPicture};
+            state.guard.begin(std::move(stop), state.limits.request);
+            state.guard.check();
+            return state.still->show(maximumWidth, maximumHeight);
+        }
         return state.with(index, std::move(stop), [&] {
             state.converted = false;
             const AVFrame& frame = *state.frame;
