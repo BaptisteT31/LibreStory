@@ -15,6 +15,18 @@ Handle open(const std::filesystem::path& path, DWORD access, DWORD share, DWORD 
     return {handle == INVALID_HANDLE_VALUE ? nullptr : handle, &CloseHandle};
 }
 
+// Other programs, such as virus scanners, can hold a new file for a moment. Tries
+// again for about a second. A folder without permission gives the same error.
+template <class Work>
+auto patiently(const Work& work) {
+    for (DWORD pause = 5;; pause *= 2) {
+        auto result = work();
+        const DWORD error = result ? ERROR_SUCCESS : GetLastError();
+        if (pause > 640 || (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED && error != ERROR_LOCK_VIOLATION)) return result;
+        Sleep(pause);
+    }
+}
+
 bool writeAll(HANDLE file, std::string_view data) {
     while (!data.empty()) {
         const DWORD size = static_cast<DWORD>(std::min<std::size_t>(data.size(), 1u << 24));
@@ -50,12 +62,12 @@ std::optional<std::string> WindowsFiles::read(const std::filesystem::path& path,
 }
 
 bool WindowsFiles::write(const std::filesystem::path& path, std::string_view data) {
-    const auto file = open(path, GENERIC_WRITE, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL);
+    const auto file = patiently([&] { return open(path, GENERIC_WRITE, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL); });
     return file && writeAll(file.get(), data);
 }
 
 bool WindowsFiles::writeAt(const std::filesystem::path& path, std::uint64_t offset, std::string_view data) {
-    const auto file = open(path, GENERIC_WRITE, 0, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL);
+    const auto file = patiently([&] { return open(path, GENERIC_WRITE, 0, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL); });
     LARGE_INTEGER position{};
     position.QuadPart = static_cast<LONGLONG>(offset);
     return file && SetFilePointerEx(file.get(), position, nullptr, FILE_BEGIN) && SetEndOfFile(file.get()) &&
@@ -63,7 +75,7 @@ bool WindowsFiles::writeAt(const std::filesystem::path& path, std::uint64_t offs
 }
 
 bool WindowsFiles::replace(const std::filesystem::path& from, const std::filesystem::path& to) {
-    return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    return patiently([&] { return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0; });
 }
 
 bool WindowsFiles::remove(const std::filesystem::path& path) { return DeleteFileW(path.c_str()) != 0; }
