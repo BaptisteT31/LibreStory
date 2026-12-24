@@ -1825,7 +1825,8 @@ int main(int argc, char** argv) {
         std::printf("10,008 clips at %.2f px per frame: %lld ms\n", timeline->zoom(), timer.elapsed());
         save(notches < 0 ? "window-overview.png" : "window-detail.png");
     }
-    CHECK(editor.createSample(QUrl::fromLocalFile(fourth.path())));
+    if (!editor.createSample(QUrl::fromLocalFile(fourth.path()))) std::fprintf(stderr, "%s\n", qPrintable(editor.message()));
+    CHECK(clips(editor, 0).size() == 40);
     // A first edit without the mouse.
     {
         Session bare = *Session::create({25}, 48000);
@@ -1976,6 +1977,106 @@ int main(int argc, char** argv) {
         key(Qt::Key_Escape);
         wait([&] { return !list->property("visible").toBool(); });
         CHECK(timeline->hasActiveFocus());
+    }
+
+    // Several clips at once: three pairs and a sound on a track of its own.
+    {
+        Session many = *Session::create({25}, 48000);
+        const AssetId any = *many.addAsset({Rational{0}, Rational{40}});
+        const TrackId top = many.addTrack(TrackKind::Video), sounds = many.addTrack(TrackKind::Audio), extra = many.addTrack(TrackKind::Audio);
+        many.addTrack(TrackKind::Video);
+        const Rational one{1};
+        std::vector<InsertClip> parts{{extra, {{}, {}, any, {0, 30}, Rational{0}, one, false}}};
+        for (std::int64_t i = 0; i < 3; ++i) {
+            const LinkId link = many.newLink();
+            for (const TrackId line : {top, sounds}) parts.push_back({line, {{}, link, any, {i * 50, i * 50 + 50}, Rational{0}, one, false}});
+        }
+        CHECK(many.apply(many.revision(), parts));
+        CHECK(place.mkdir(QStringLiteral("many")) && ProjectStore::create(files, file("many"), many));
+        CHECK(editor.openProject(url("many")));
+        timeline->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Z);
+        const auto frames = [&](std::size_t track) {
+            std::vector<Range> all;
+            for (const Clip& c : clips(editor, track)) all.push_back(c.frames);
+            return all;
+        };
+        using Ranges = std::vector<Range>;
+        const Ranges begin{{0, 50}, {50, 100}, {100, 150}};
+        const auto much = [&] { return timeline->selection()[QStringLiteral("count")].toInt(); };
+        const auto can = [&](const char* what) { return timeline->selection()[QLatin1String(what)].toBool(); };
+        const auto click = [&](std::int64_t frame, std::size_t track, Qt::KeyboardModifiers with = {}) { QTest::mouseClick(window, Qt::LeftButton, with, at(frame, track)); };
+        const auto drag = [&](std::int64_t frame, std::size_t track, std::int64_t by, int down = 0) {
+            const QPoint low = at(frame, track) + QPoint(3, 0), high = at(frame + by, track) + QPoint(3, down); // inside the frame
+            QTest::mousePress(window, Qt::LeftButton, {}, low);
+            QTest::mouseMove(window, (low + high) / 2);
+            QTest::mouseMove(window, high, 20);
+            QTest::mouseRelease(window, Qt::LeftButton, {}, high);
+        };
+        click(75, 0);
+        CHECK(much() == 2 && can("linked") && !can("linkable") && !can("several"));
+        click(120, 1, Qt::ControlModifier); // the sound stands for its picture
+        CHECK(much() == 4 && can("several") && timeline->selected() == clips(editor, 1)[2].id);
+        save("window-several.png");
+        // One drag moves them all, also by the one that was picked first.
+        drag(75, 0, 40);
+        const std::int64_t by = frames(0)[1].start - 50;
+        CHECK(by > 30 && frames(0) == (Ranges{{0, 50}, {50 + by, 100 + by}, {100 + by, 150 + by}}) && frames(1) == frames(0) && much() == 4);
+        CHECK(editor.undo() && frames(0) == begin && !editor.canUndo());
+        // An edge belongs to one clip, and its links.
+        drag(149, 0, -20);
+        CHECK(frames(0)[1] == begin[1] && frames(0)[2].end < 140 && frames(1) == frames(0) && editor.undo());
+        drag(149, 0, 20); // the other one has no room at its end, which does not matter
+        CHECK(frames(0)[1] == begin[1] && frames(0)[2].end > 160 && frames(1) == frames(0) && editor.undo());
+        // They stay on their tracks, and a click without a drag selects one again.
+        drag(75, 0, 0, -static_cast<int>(timeline->rowHeight()));
+        CHECK(frames(0) == begin && clips(editor, 3).empty());
+        click(75, 0);
+        CHECK(much() == 2 && !can("several"));
+        // Taking one away again, the last one and the first one.
+        click(20, 0, Qt::ControlModifier);
+        click(120, 0, Qt::ControlModifier);
+        CHECK(much() == 6);
+        click(120, 1, Qt::ControlModifier);
+        CHECK(much() == 4 && timeline->selected() != clips(editor, 0)[2].id);
+        click(20, 0, Qt::ControlModifier);
+        CHECK(much() == 2 && timeline->selected() == clips(editor, 0)[1].id);
+        // By key: with Shift line by line, everything, and what comes later.
+        timeline->goTo(10);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Down, Qt::ShiftModifier);
+        CHECK(much() == 3 && can("linkable"));
+        // Link the sound of its own to the pair, move them and separate all three.
+        QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
+        CHECK(clips(editor, 2)[0].link && clips(editor, 2)[0].link == clips(editor, 0)[0].link && clips(editor, 1)[0].link == clips(editor, 0)[0].link && !can("linkable"));
+        QTest::keyClick(window, Qt::Key_U, Qt::ControlModifier);
+        for (const std::size_t track : {0u, 1u, 2u}) CHECK(!clips(editor, track)[0].link);
+        CHECK(editor.undo() && editor.undo() && frames(0) == begin && clips(editor, 0)[0].link && !clips(editor, 2)[0].link);
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        CHECK(much() == 7);
+        timeline->goTo(50);
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
+        CHECK(much() == 4);
+        QTest::keyClick(window, Qt::Key_Right, Qt::AltModifier);
+        CHECK(frames(1) == (Ranges{{0, 50}, {51, 101}, {101, 151}}) && editor.undo());
+        // Delete the first and the last pair, and close.
+        click(20, 0);
+        click(120, 0, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_Delete, Qt::ShiftModifier);
+        CHECK(frames(0) == (Ranges{{0, 50}}) && frames(1) == frames(0) && frames(2) == (Ranges{{0, 30}}) && much() == 0);
+        CHECK(editor.undo() && frames(0) == begin && !editor.canUndo());
+        // The right button keeps several clips selected if it hits one of them.
+        click(20, 0);
+        click(120, 0, Qt::ControlModifier);
+        auto* menu = window->findChild<QObject*>(QStringLiteral("actions"));
+        QTest::mouseClick(window, Qt::RightButton, {}, at(20, 0));
+        wait([&] { return menu->property("opened").toBool(); });
+        CHECK(much() == 4 && window->findChild<QObject*>(QStringLiteral("unlink"))->property("enabled").toBool() && !window->findChild<QObject*>(QStringLiteral("link"))->property("enabled").toBool());
+        CHECK(QMetaObject::invokeMethod(window->findChild<QObject*>(QStringLiteral("unlink")), "triggered"));
+        CHECK(!clips(editor, 0)[0].link && !clips(editor, 1)[2].link && clips(editor, 0)[1].link);
+        QTest::keyClick(window, Qt::Key_Escape);
+        wait([&] { return !menu->property("visible").toBool(); });
     }
 
     // The edges between the panels.

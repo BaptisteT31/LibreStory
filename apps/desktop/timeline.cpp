@@ -76,6 +76,7 @@ void Timeline::refresh() {
         snapped_.reset();
         dragTrack_.reset();
     }
+    refreshOthers();
     Q_EMIT tracksChanged();
     Q_EMIT selectionChanged();
     Q_EMIT viewChanged();
@@ -248,7 +249,7 @@ std::int64_t Timeline::trimmableTogether(std::int64_t delta) const {
     const auto sequence = editor_->sequence();
     for (std::size_t t = 0; t < sequence->tracks.size(); ++t)
         for (const auto& clip : sequence->tracks[t]->clips)
-            if (follows(clip)) delta = trimmable({t, clip}, delta);
+            if (linked(clip)) delta = trimmable({t, clip}, delta);
     return delta;
 }
 
@@ -257,7 +258,7 @@ std::int64_t Timeline::snap(std::int64_t delta) {
     std::vector<std::int64_t> moving; // edges, where the drag puts them
     for (const auto& track : sequence->tracks)
         for (const auto& clip : track->clips)
-            if (follows(clip)) {
+            if (edge_ == Edge::None ? follows(clip) : linked(clip)) {
                 if (edge_ != Edge::Tail) moving.push_back(clip.frames.start + delta);
                 if (edge_ != Edge::Head) moving.push_back(clip.frames.end + delta);
             }
@@ -278,7 +279,7 @@ std::int64_t Timeline::snap(std::int64_t delta) {
     for (const auto& [frame, name] : sequence->markers) offer(frame);
     for (const auto& track : sequence->tracks)
         for (const auto& clip : track->clips)
-            if (!follows(clip)) {
+            if (!(edge_ == Edge::None ? follows(clip) : linked(clip))) {
                 offer(clip.frames.start);
                 offer(clip.frames.end);
             }
@@ -296,7 +297,7 @@ std::optional<Timeline::Hit> Timeline::chosen() const {
 // Another track of the same kind under the pointer.
 std::optional<std::size_t> Timeline::dropTrack(qreal y) const {
     const auto current = chosen();
-    if (!current) return std::nullopt;
+    if (!current || !others_.empty()) return std::nullopt; // several stay on their tracks
     const auto sequence = editor_->sequence();
     const auto line = static_cast<std::size_t>(std::clamp(y / row, 0., static_cast<qreal>(sequence->tracks.size() - 1)));
     const std::size_t track = lines(*sequence)[line];
@@ -548,7 +549,7 @@ QVariantMap Timeline::findSilences(double level, double shortest, double margin)
         for (const auto& track : sequence->tracks)
             if (track->kind == TrackKind::Audio)
                 for (const Clip& clip : track->clips)
-                    if (clip.id == selected_ || (!sound && follows(clip))) sound = &clip;
+                    if (clip.id == selected_ || (!sound && linked(clip))) sound = &clip;
     if (!sound) return problem(tr("Select a sound, or a picture that has one"));
     const auto shape = shapes_.find(sound->asset);
     if (shape == shapes_.end() || !shape->second || !shape->second->whole()) return problem(tr("The sound is still being read"));
@@ -592,6 +593,8 @@ void Timeline::forgetSilences() {
 void Timeline::select(ClipId clip) {
     selected_ = clip;
     selectedLink_ = {};
+    others_.clear();
+    otherLinks_.clear();
     gapTrack_ = {};
     Q_EMIT selectionChanged();
     update();
@@ -768,7 +771,7 @@ void Timeline::clearMarks() {
 }
 
 void Timeline::removeSelected(bool close) {
-    if (editor_ && selected_) editor_->apply(RemoveClip{selected_, close});
+    if (editor_ && selected_) editor_->apply(RemoveClip{selected_, close, others()});
     else if (chosenGap()) editor_->apply(CloseGap{gapTrack_, gapFrame_});
 }
 
@@ -776,6 +779,11 @@ void Timeline::mousePressEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton) return event->ignore(); // the menu's handler lets others in
     forceActiveFocus(Qt::MouseFocusReason);
     const auto target = hit(event->position());
+    if (event->modifiers() & Qt::ControlModifier) {
+        if (target) toggle(target->clip);
+        return;
+    }
+    single_ = target && !others_.empty();
     edge_ = target ? edgeAt(target->clip, event->position()) : Edge::None; // handles need the selection from before
     drag_ = 0;
     dragTrack_.reset();
@@ -787,8 +795,8 @@ void Timeline::mousePressEvent(QMouseEvent* event) {
 
 void Timeline::pick(qreal x, qreal y) {
     const auto target = hit({x, y});
-    selected_ = target ? target->clip.id : ClipId{};
-    selectedLink_ = target ? target->clip.link : LinkId{};
+    if (target) choose(target->clip, !others_.empty() && follows(target->clip));
+    else select({});
     const auto empty = target ? std::nullopt : trackAt(y);
     gapTrack_ = empty ? editor_->sequence()->tracks[*empty]->id : TrackId{};
     gapFrame_ = frameAt(x);
@@ -796,7 +804,102 @@ void Timeline::pick(qreal x, qreal y) {
     setPlayhead(frameAt(x));
 }
 
-void Timeline::pickLine(int direction) {
+void Timeline::choose(const Clip& clip, bool add) {
+    if (!add) others_.clear();
+    else if (selected_ && selected_ != clip.id) others_.insert(selected_.value);
+    others_.erase(clip.id.value);
+    selected_ = clip.id;
+    selectedLink_ = clip.link;
+    gapTrack_ = {};
+    refreshOthers();
+}
+
+void Timeline::toggle(const Clip& clip) {
+    if (!follows(clip)) {
+        choose(clip, true);
+    } else {
+        // Its linked clips go too, because they were shown as selected.
+        const bool first = linked(clip);
+        std::optional<Clip> next;
+        for (const auto& track : editor_->sequence()->tracks)
+            for (const Clip& other : track->clips) {
+                if (other.id == clip.id || (clip.link && other.link == clip.link)) others_.erase(other.id.value);
+                else if (!next && others_.contains(other.id.value)) next = other;
+            }
+        if (first) {
+            selected_ = {};
+            selectedLink_ = {};
+            if (next) choose(*next, true);
+        }
+        refreshOthers();
+    }
+    Q_EMIT selectionChanged();
+    update();
+}
+
+void Timeline::refreshOthers() {
+    std::set<std::uint64_t> kept;
+    otherLinks_.clear();
+    if (const auto sequence = editor_ ? editor_->sequence() : nullptr; sequence && selected_ && !others_.empty())
+        for (const auto& track : sequence->tracks)
+            for (const Clip& clip : track->clips)
+                if (others_.contains(clip.id.value)) {
+                    kept.insert(clip.id.value);
+                    if (clip.link) otherLinks_.insert(clip.link.value);
+                }
+    others_ = std::move(kept);
+}
+
+std::vector<ClipId> Timeline::others() const {
+    std::vector<ClipId> ids;
+    for (const auto id : others_) ids.push_back({id});
+    return ids;
+}
+
+QVariantMap Timeline::selection() const {
+    const auto sequence = editor_ ? editor_->sequence() : nullptr;
+    if (!sequence || !selected_) return {{QStringLiteral("count"), 0}};
+    int count = 0, tracks = 0;
+    std::set<std::uint64_t> links;
+    for (const auto& track : sequence->tracks) {
+        const int before = count;
+        for (const Clip& clip : track->clips)
+            if (follows(clip)) {
+                ++count;
+                links.insert(clip.link.value);
+            }
+        tracks += count > before;
+    }
+    const bool one = links.size() == 1 && !links.contains(0);
+    return {{QStringLiteral("count"), count}, {QStringLiteral("several"), !others_.empty()}, {QStringLiteral("linkable"), !one && count > 1 && tracks == count},
+            {QStringLiteral("linked"), links.size() > 1 || one}};
+}
+
+void Timeline::selectFrom(qint64 frame) {
+    const auto sequence = editor_ ? editor_->sequence() : nullptr;
+    if (!sequence) return;
+    select({});
+    for (const auto& track : sequence->tracks) {
+        if (track->state.locked) continue;
+        for (const Clip& clip : track->clips) {
+            if (clip.frames.start < frame) continue;
+            if (selected_) others_.insert(clip.id.value);
+            else choose(clip, false);
+        }
+    }
+    refreshOthers();
+    Q_EMIT selectionChanged();
+    update();
+}
+
+void Timeline::link(bool together) {
+    if (!chosen()) return;
+    auto clips = others();
+    clips.push_back(selected_);
+    editor_->apply(LinkClips{clips, together});
+}
+
+void Timeline::pickLine(int direction, bool add) {
     const auto sequence = editor_ ? editor_->sequence() : nullptr;
     if (!sequence) return;
     const auto order = lines(*sequence);
@@ -813,22 +916,27 @@ void Timeline::pickLine(int direction) {
         const auto clip = std::ranges::find_if(track.clips, [&](const Clip& c) { return c.frames.contains(playhead_); });
         if (clip == track.clips.end() && !gapAt(track, playhead_)) continue;
         const bool found = clip != track.clips.end();
-        selected_ = found ? clip->id : ClipId{};
-        selectedLink_ = found ? clip->link : LinkId{};
-        gapTrack_ = found ? TrackId{} : track.id;
-        gapFrame_ = playhead_;
+        if (add && !found) continue; // a gap is not one of several
+        if (found) {
+            choose(*clip, add);
+        } else {
+            select({});
+            gapTrack_ = track.id;
+            gapFrame_ = playhead_;
+        }
         Q_EMIT selectionChanged();
         return update();
     }
 }
 
 void Timeline::moveSelected(qint64 frames) {
-    if (chosen()) editor_->apply(MoveClip{selected_, frames, {}});
+    if (chosen()) editor_->apply(MoveClip{selected_, frames, {}, others()});
 }
 
 void Timeline::moveSelectedLine(int direction) {
     const auto current = chosen();
     if (!current) return;
+    if (!others_.empty()) return editor_->tell(tr("One clip at a time can go to another track"));
     const auto sequence = editor_->sequence();
     const auto order = lines(*sequence);
     const auto line = std::find(order.begin(), order.end(), current->track) - order.begin() + direction;
@@ -921,6 +1029,11 @@ void Timeline::mouseReleaseEvent(QMouseEvent*) {
     snapped_.reset();
     // One drag is one edit, so one undo takes it back.
     const Edge edge = std::exchange(edge_, Edge::None);
+    if (std::exchange(single_, false) && !moved)
+        if (const auto target = chosen()) {
+            choose(target->clip, false);
+            Q_EMIT selectionChanged();
+        }
     if (!moved || !editor_) return update();
     if (edge == Edge::Head) editor_->apply(TrimHead{selected_, delta});
     else if (edge == Edge::Tail) editor_->apply(TrimTail{selected_, delta});
@@ -930,7 +1043,7 @@ void Timeline::mouseReleaseEvent(QMouseEvent*) {
             setLevel(in ? QStringLiteral("fadeIn") : QStringLiteral("fadeOut"),
                      static_cast<double>(in ? target->clip.levels.fadeIn + delta : target->clip.levels.fadeOut - delta) / framesPerSecond());
         }
-    } else editor_->apply(MoveClip{selected_, delta, line ? editor_->sequence()->tracks[*line]->id : TrackId{}});
+    } else editor_->apply(MoveClip{selected_, delta, line ? editor_->sequence()->tracks[*line]->id : TrackId{}, others()});
     update();
 }
 
@@ -994,7 +1107,7 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
         for (; clip != clips.end() && clip->frames.start < last; ++clip) {
             if (dragTrack_ && clip->id == selected_) continue; // drawn on its new track below
             const bool chosen = follows(*clip);
-            const auto shift = static_cast<qreal>(chosen ? drag_ : 0);
+            const auto shift = static_cast<qreal>((edge_ == Edge::None ? chosen : linked(*clip)) ? drag_ : 0);
             const qreal head = edge_ == Edge::None || edge_ == Edge::Head ? shift : 0, tail = edge_ == Edge::None || edge_ == Edge::Tail ? shift : 0;
             const qreal left = std::max(-2., (static_cast<qreal>(clip->frames.start) + head - origin_) * zoom_);
             const qreal right = std::min(width() + 2, (static_cast<qreal>(clip->frames.end) + tail - origin_) * zoom_);

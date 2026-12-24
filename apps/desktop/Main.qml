@@ -303,7 +303,9 @@ ApplicationWindow {
                 [qsTr("Page Up, Page Down"), qsTr("Previous or next start or end of a clip")],
                 [qsTr("Home, End"), qsTr("Start or end of the edit")],
                 [qsTr("Ctrl+Left, Ctrl+Right"), qsTr("Previous or next marker")],
-                [qsTr("Up, Down"), qsTr("Select the clip or the gap under the playhead, line by line")],
+                [qsTr("Up, Down"), qsTr("Select the clip or the gap under the playhead, line by line. With Shift, add the clip")],
+                [qsTr("Ctrl+A, Ctrl+Shift+A"), qsTr("Select all clips, or those that start at the playhead or later")],
+                [qsTr("Ctrl+L, Ctrl+U"), qsTr("Link the selected clips, or undo their links")],
                 [qsTr("Enter"), qsTr("Change the values of the selected clip. Escape comes back")],
                 [qsTr("Alt+Left, Alt+Right"), qsTr("Move the selected clip by one frame, by ten with Shift")],
                 [qsTr("Alt+Up, Alt+Down"), qsTr("Move the selected clip to the track above or below")],
@@ -365,6 +367,9 @@ ApplicationWindow {
             enabled: actions.any || timeline.gapSelected && !window.editor.readOnly
             onTriggered: timeline.removeSelected(true)
         }
+        MenuSeparator {}
+        Entry { objectName: "link"; text: qsTr("Link"); keys: qsTr("Ctrl+L"); enabled: actions.any && (timeline.selection.linkable ?? false); onTriggered: timeline.link(true) }
+        Entry { objectName: "unlink"; text: qsTr("Unlink"); keys: qsTr("Ctrl+U"); enabled: actions.any && (timeline.selection.linked ?? false); onTriggered: timeline.link(false) }
         MenuSeparator {}
         Entry { text: qsTr("Cut silences…"); enabled: actions.file; onTriggered: silences.open() }
         Entry { text: placing.values.reversed ? qsTr("Play forwards") : qsTr("Play backwards"); enabled: actions.file; onTriggered: timeline.setReversed(!placing.values.reversed) }
@@ -738,7 +743,7 @@ ApplicationWindow {
             Label {
                 Layout.columnSpan: 2
                 Layout.margins: 8
-                text: placing.enabled ? (placing.text ? qsTr("Selected text") : placing.cover ? qsTr("Selected blur") : placing.values.volume === undefined ? qsTr("Selected picture") : qsTr("Selected sound")) : qsTr("Select a clip")
+                text: timeline.selection.several ? qsTr("%1 clips. Values of the last one").arg(timeline.selection.count) : placing.enabled ? (placing.text ? qsTr("Selected text") : placing.cover ? qsTr("Selected blur") : placing.values.volume === undefined ? qsTr("Selected picture") : qsTr("Selected sound")) : qsTr("Select a clip")
                 color: "#aebacd"
             }
             TextArea {
@@ -1244,8 +1249,11 @@ ApplicationWindow {
                         else if (event.key === Qt.Key_Down) moveSelectedLine(1);
                         else return;
                     }
-                    else if (event.key === Qt.Key_Up) pickLine(-1);
-                    else if (event.key === Qt.Key_Down) pickLine(1);
+                    else if (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_A) selectFrom(event.modifiers & Qt.ShiftModifier ? playhead : 0);
+                    else if (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_L) link(true);
+                    else if (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_U) link(false);
+                    else if (event.key === Qt.Key_Up) pickLine(-1, far > 1);
+                    else if (event.key === Qt.Key_Down) pickLine(1, far > 1);
                     else if (event.key === Qt.Key_PageUp) goToEdit(-1);
                     else if (event.key === Qt.Key_PageDown) goToEdit(1);
                     else if (event.key === Qt.Key_Home) goTo(0);

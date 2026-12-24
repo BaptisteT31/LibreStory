@@ -18,8 +18,10 @@ struct InsertClip {
 struct RemoveClip {
     ClipId clip;
     // Closes the gap: what follows on the same tracks moves back together with its
-    // linked clips, by the length of the clip or as far as there is room.
+    // linked clips, by the length of the clip or as far as there is room. Several clips
+    // leave one gap for each stretch that they fill together.
     bool close = false;
+    std::vector<ClipId> others = {}; // removed too, in the same edit
 };
 // Removes parts of a clip and of its linked clips, and closes each gap like
 // RemoveClip. The parts are sorted, inside the named clip and do not overlap.
@@ -30,7 +32,11 @@ struct MoveClip {
     ClipId clip;
     std::int64_t delta = 0;
     TrackId track = {}; // new track of the named clip, of the same kind. Linked clips stay on theirs.
+    std::vector<ClipId> others = {}; // moved too, on their tracks
 };
+// Links clips on different tracks, with those that are linked to them already, or
+// undoes the links of all of them.
+struct LinkClips { std::vector<ClipId> clips; bool linked = true; };
 struct SplitClip { ClipId clip; std::int64_t at = 0; };
 struct TrimHead { ClipId clip; std::int64_t delta = 0; }; // positive shortens
 struct TrimTail { ClipId clip; std::int64_t delta = 0; }; // positive extends
@@ -59,7 +65,7 @@ struct WriteText { ClipId clip; Text text; };
 struct StyleTexts { ClipId like; };
 // Moves or changes a clip that already is a cover.
 struct CoverClip { ClipId clip; Placement placement; Cover cover; std::vector<Pose> path = {}; };
-using Command = std::variant<std::vector<InsertClip>, RemoveClip, CutParts, CloseGap, MoveClip, SplitClip,
+using Command = std::variant<std::vector<InsertClip>, RemoveClip, CutParts, CloseGap, MoveClip, LinkClips, SplitClip,
                              TrimHead, TrimTail, RollTail, SlipClip, SpeedClip, PlaceClip, SetVolume, WriteText, StyleTexts, CoverClip>;
 
 // The frame after the last one of all clips.

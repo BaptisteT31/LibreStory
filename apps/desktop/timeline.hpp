@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <QQuickItem>
+#include <set>
 
 #include "apps/desktop/editor.hpp"
 #include "apps/desktop/waveforms.hpp"
@@ -41,6 +42,9 @@ class Timeline : public QQuickItem {
     // playhead, and whether the playhead is on the clip. Empty for sound or no selection.
     Q_PROPERTY(QVariantMap path READ path NOTIFY selectionChanged)
     // True if an empty part of a track is selected.
+    // Their `count`, whether the user picked `several`, and whether they are `linkable`,
+    // or `linked` and can be separated.
+    Q_PROPERTY(QVariantMap selection READ selection NOTIFY selectionChanged)
     Q_PROPERTY(bool gapSelected READ gapSelected NOTIFY selectionChanged)
 
 public:
@@ -69,14 +73,21 @@ public:
     QVariantMap text() const;
     QVariantMap cover() const;
     QVariantMap path() const;
+    QVariantMap selection() const;
     QPointF position(std::int64_t frame, std::size_t track) const;
 
-    // Selects what is at a place, a clip or a gap, and moves the playhead there.
+    // Selects what is at a place, a clip or a gap, and moves the playhead there. A clip
+    // that is one of several selected ones leaves the others selected.
     Q_INVOKABLE void pick(qreal x, qreal y);
     // Selects the clip or the gap under the playhead, on the selected line if that is
     // not selected yet, or on the nearest line above (-1) or below (1) that has one.
-    Q_INVOKABLE void pickLine(int direction);
-    // Moves the selected clip, with those linked to it.
+    // With `add`, what was selected before stays selected.
+    Q_INVOKABLE void pickLine(int direction, bool add = false);
+    // Every clip that starts at a frame or later, except on locked tracks.
+    Q_INVOKABLE void selectFrom(qint64 frame);
+    // Links the selected clips, or undoes their links.
+    Q_INVOKABLE void link(bool linked);
+    // Moves the selected clips, with those linked to them.
     Q_INVOKABLE void moveSelected(qint64 frames);
     // To the next track of the same kind above (-1) or below (1).
     Q_INVOKABLE void moveSelectedLine(int direction);
@@ -204,8 +215,16 @@ private:
     std::int64_t trimmable(const Hit&, std::int64_t delta) const;
     // The same for all clips that follow, because linked ones are trimmed together.
     std::int64_t trimmableTogether(std::int64_t delta) const;
-    // Whether the drag of the selected clip takes this one along.
-    bool follows(const Clip& clip) const { return clip.id == selected_ || (selectedLink_ && clip.link == selectedLink_); }
+    // Whether this is the selected clip or linked to it.
+    bool linked(const Clip& clip) const { return clip.id == selected_ || (selectedLink_ && clip.link == selectedLink_); }
+    // The same for all selected clips. The drag of one takes them along.
+    bool follows(const Clip& clip) const { return linked(clip) || others_.contains(clip.id.value) || (clip.link && otherLinks_.contains(clip.link.value)); }
+    // Makes this the selected clip. With `add`, the one before is one of the others.
+    void choose(const Clip&, bool add);
+    void toggle(const Clip&);
+    // Forgets the others that are gone, and finds the links of the rest.
+    void refreshOthers();
+    std::vector<ClipId> others() const;
     // The drag that brings an edge to the nearest one of another clip, the playhead,
     // a mark or the start. Without one in reach, the same drag.
     std::int64_t snap(std::int64_t delta);
@@ -229,6 +248,8 @@ private:
     std::uint64_t project_ = 0; // that the marks belong to
     ClipId selected_;
     LinkId selectedLink_;
+    std::set<std::uint64_t> others_, otherLinks_; // more selected clips, and what they are linked to
+    bool single_ = false; // a click without a drag selects only its clip
     TrackId gapTrack_; // of the selected gap, which is the one around gapFrame_
     std::int64_t gapFrame_ = 0;
     std::optional<QPointF> grabbed_; // where the drag of the selected clip began
