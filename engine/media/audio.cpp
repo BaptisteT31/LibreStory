@@ -137,7 +137,7 @@ struct AudioReader::State {
     }
 
     void seek(std::int64_t anchor) {
-        if (av_seek_frame(file.get(), stream, anchor, AVSEEK_FLAG_BACKWARD) < 0) {
+        if (!jump(*file, stream, anchor)) {
             guard.check();
             throw Failed{Error::DecodeFailed};
         }

@@ -105,6 +105,13 @@ inline Rational rational(AVRational value, Rational fallback) {
 
 inline std::string text(const char* name) { return name ? name : "unknown"; }
 
+// Jumps to the last keyframe before a time. A read that was cancelled leaves its
+// error in the context, and FFmpeg would report it again at the end of the file.
+inline bool jump(AVFormatContext& file, int stream, std::int64_t to) {
+    if (file.pb) file.pb->error = file.pb->eof_reached = 0;
+    return av_seek_frame(&file, stream, to, AVSEEK_FLAG_BACKWARD) >= 0;
+}
+
 inline InputIo openBytes(const std::shared_ptr<ByteSource>& bytes, const Guard& guard) {
     constexpr int size = 1 << 16;
     auto input = std::make_unique<Input>(Input{bytes, &guard});
