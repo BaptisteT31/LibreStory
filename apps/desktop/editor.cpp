@@ -72,19 +72,30 @@ QString fileName(const std::string& stored) { return QString::fromStdString(stor
 std::optional<std::map<AssetId, int>> replacement(const Sequence& sequence, const std::string& file, const MediaSource& source) {
     std::map<AssetId, int> streams;
     const Rational little = Rational{2} / sequence.rate; // containers round their timestamps
+    std::set<int> sounds; // the streams that the edit needs
+    for (const auto& track : sequence.tracks)
+        for (const Clip& clip : track->clips)
+            if (const Asset& asset = sequence.assets.at(clip.asset); track->kind == TrackKind::Audio && asset.file == file) sounds.insert(asset.stream);
+    const auto soundOf = [&](int stream) -> const StreamExtent* {
+        if (source.audio && source.audio->stream == stream) return &*source.audio;
+        for (const auto& other : source.others)
+            if (other.stream == stream) return &other;
+        // Another file can count its streams in another way. That is only clear for one sound.
+        return source.audio && sounds.size() <= 1 ? &*source.audio : nullptr;
+    };
     for (const auto& track : sequence.tracks)
         for (const Clip& clip : track->clips) {
             const Asset& asset = sequence.assets.at(clip.asset);
             if (asset.file != file || streams.contains(clip.asset)) continue;
-            const auto& extent = track->kind == TrackKind::Video ? source.video : source.audio;
+            const StreamExtent* extent = track->kind == TrackKind::Audio ? soundOf(asset.stream) : source.video ? &*source.video : nullptr;
             if (!extent || extent->start > asset.start + little || extent->end + little < asset.end) return std::nullopt;
             streams.emplace(clip.asset, extent->stream);
         }
     // Those that only the undo history still uses follow, if they can.
     for (const auto& [id, asset] : sequence.assets) {
         if (asset.file != file || streams.contains(id)) continue;
-        const bool sound = source.audio && (!source.video || source.audio->stream == asset.stream);
-        streams.emplace(id, sound ? source.audio->stream : source.video ? source.video->stream : asset.stream);
+        const StreamExtent* sound = source.audio ? soundOf(asset.stream) : nullptr;
+        streams.emplace(id, sound && (!source.video || sound->stream == asset.stream) ? sound->stream : source.video ? source.video->stream : asset.stream);
     }
     return streams;
 }
@@ -343,12 +354,13 @@ bool Editor::insert(const std::filesystem::path& file, const MediaSource& source
     if (!frame)
         for (const auto& track : before->tracks)
             if (!track->clips.empty()) start = std::max(start, track->clips.back().frames.end);
+    std::vector<InsertClip> inserts;
     const auto trackOf = [&](TrackKind kind, const Range& frames) {
         TrackId found;
         for (const auto& track : next.snapshot()->tracks) {
             if (track->kind != kind) continue;
             if (!frame) return track->id;
-            const bool room = !track->state.locked && std::ranges::none_of(track->clips, [&](const Clip& other) {
+            const bool room = !track->state.locked && !(kind == TrackKind::Audio && track->state.muted) && std::ranges::none_of(track->clips, [&](const Clip& other) {
                 return other.frames.start < frames.end && other.frames.end > frames.start;
             });
             // A picture below another one could stay hidden, so only the top track counts.
@@ -356,6 +368,17 @@ bool Editor::insert(const std::filesystem::path& file, const MediaSource& source
             else if (!room && kind == TrackKind::Video) found = {};
         }
         return found ? found : next.addTrack(kind);
+    };
+    // More sounds wait on muted tracks: often the first one is already the mix of them all.
+    const auto trackOfOther = [&](const Range& frames) {
+        for (const auto& track : next.snapshot()->tracks)
+            if (track->kind == TrackKind::Audio && track->state.muted && !track->state.locked && std::ranges::none_of(track->clips, [&](const Clip& other) {
+                    return other.frames.start < frames.end && other.frames.end > frames.start;
+                }) && std::ranges::none_of(inserts, [&](const InsertClip& insert) { return insert.track == track->id; }))
+                return track->id;
+        const TrackId made = next.addTrack(TrackKind::Audio);
+        (void)next.setState(made, {.muted = true});
+        return made;
     };
     // A file that is used twice is one asset.
     const auto assetOf = [&](const Asset& wanted) -> Result<AssetId> {
@@ -365,19 +388,19 @@ bool Editor::insert(const std::filesystem::path& file, const MediaSource& source
     };
     // Both clips count from the same source time, which keeps them in sync.
     const StreamExtent& lead = source.video ? *source.video : *source.audio;
-    const LinkId link = source.video && source.audio ? next.newLink() : LinkId{};
+    const LinkId link = source.audio && (source.video || !source.others.empty()) ? next.newLink() : LinkId{};
     const auto frames = [&](const Rational& time) { return (time - lead.start) * rate; };
     // A frame counts if its middle is inside the source. Containers round their
     // timestamps, and a strict limit would drop the last picture.
     const auto endOf = [&](const StreamExtent& extent) { return floor(frames(extent.end) + Rational{1, 2}); };
-    std::vector<InsertClip> inserts;
-    const auto place = [&](TrackKind kind, const StreamExtent& extent) -> std::optional<Error> {
+    const auto place = [&](TrackKind kind, const StreamExtent& extent, bool other = false) -> std::optional<Error> {
         const std::int64_t first = std::max<std::int64_t>(0, ceiling(frames(extent.start)));
         const std::int64_t last = std::min(endOf(lead), endOf(extent));
-        if (last <= first) return kind == TrackKind::Video || !source.video ? std::optional(Error::EmptyClip) : std::nullopt;
+        if (last <= first) return !other && (kind == TrackKind::Video || !source.video) ? std::optional(Error::EmptyClip) : std::nullopt;
+        const Range where{start + first, start + last};
         const auto asset = assetOf({extent.start, std::max(extent.end, lead.start + Rational{last} / rate), stored(file), extent.stream});
         if (!asset) return asset.error();
-        inserts.push_back({trackOf(kind, {start + first, start + last}), {{}, link, *asset, {start + first, start + last},
+        inserts.push_back({other ? trackOfOther(where) : trackOf(kind, where), {{}, link, *asset, where,
                                            lead.start + Rational{first} / rate, Rational{1}, false}});
         return std::nullopt;
     };
@@ -386,6 +409,8 @@ bool Editor::insert(const std::filesystem::path& file, const MediaSource& source
             if (const auto error = place(TrackKind::Video, *source.video)) return say(explain(*error), false);
         if (source.audio)
             if (const auto error = place(TrackKind::Audio, *source.audio)) return say(explain(*error), false);
+        for (const auto& extent : source.others)
+            if (const auto error = place(TrackKind::Audio, extent, true)) return say(explain(*error), false);
     } catch (const std::overflow_error&) {
         return say(explain(Error::Overflow), false);
     }
@@ -394,9 +419,9 @@ bool Editor::insert(const std::filesystem::path& file, const MediaSource& source
     session_ = std::move(next);
     if (!finish(change)) return false;
     if (saved())
-        say(source.skippedStreams ? tr("%1 imported. %n other stream(s) were left out", nullptr, source.skippedStreams)
-                                        .arg(QString::fromStdWString(file.filename().wstring()))
-                                  : tr("%1 imported").arg(QString::fromStdWString(file.filename().wstring())), true);
+        say(tr("%1 imported").arg(QString::fromStdWString(file.filename().wstring())) +
+                (source.others.empty() ? QString() : tr(". %n more sound(s) of it are on muted tracks", nullptr, static_cast<int>(source.others.size()))) +
+                (source.skippedStreams ? tr(". %n other stream(s) were left out", nullptr, source.skippedStreams) : QString()), true);
     Q_EMIT imported(start);
     return true;
 }

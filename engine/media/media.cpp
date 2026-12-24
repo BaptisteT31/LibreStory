@@ -83,7 +83,7 @@ Result<MediaSource> inspect(const MediaFile& media, std::stop_token stop, const 
     for (const auto& stream : info->streams) {
         if (stream.kind == StreamKind::Other) continue;
         const bool picture = stream.kind == StreamKind::Video;
-        if (!stream.decodable || (picture ? source.video : source.audio)) {
+        if (!stream.decodable || (picture ? source.video.has_value() : source.others.size() + 1 >= mostSounds)) {
             ++source.skippedStreams;
             continue;
         }
@@ -96,7 +96,9 @@ Result<MediaSource> inspect(const MediaFile& media, std::stop_token stop, const 
         } else {
             const auto reader = AudioReader::open(media, stream.index, stop, limits);
             if (!reader) return reader.error();
-            source.audio = {stream.index, Rational{reader->start(), reader->rate()}, Rational{reader->end(), reader->rate()}};
+            const StreamExtent extent{stream.index, Rational{reader->start(), reader->rate()}, Rational{reader->end(), reader->rate()}};
+            if (source.audio) source.others.push_back(extent);
+            else source.audio = extent;
         }
     }
     if (!source.video && !source.audio) return Error::UnsupportedMedia;
