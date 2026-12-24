@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+import QtCore
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
@@ -23,6 +24,56 @@ ApplicationWindow {
 
     // Space plays, so it must not press the button that was clicked last.
     component Tool: Button { leftPadding: 7; rightPadding: 7; implicitWidth: contentItem.implicitWidth + 14; focusPolicy: Qt.NoFocus }
+
+    // The edge between two panels. Dragging it or, with the focus, the arrow keys
+    // change their size, and a double click brings the usual one back. It lies on the
+    // panel, because the picture has handles up to its own edge.
+    component Grip: MouseArea {
+        id: grip
+        property bool upright: true // moves sideways
+        property real start
+        signal begun
+        signal moved(real by)
+        signal restored
+        width: upright ? 7 : undefined
+        height: upright ? undefined : 7
+        visible: window.editor.open
+        hoverEnabled: true
+        preventStealing: true
+        activeFocusOnTab: true
+        cursorShape: upright ? Qt.SplitHCursor : Qt.SplitVCursor
+        Accessible.role: Accessible.Splitter
+        onPressed: mouse => { const at = mapToItem(null, mouse.x, mouse.y); start = upright ? at.x : at.y; begun(); }
+        onPositionChanged: mouse => {
+            if (!pressed) return;
+            const at = mapToItem(null, mouse.x, mouse.y);
+            moved((upright ? at.x : at.y) - start);
+        }
+        onDoubleClicked: restored()
+        Keys.onPressed: event => {
+            const less = upright ? Qt.Key_Left : Qt.Key_Up, more = upright ? Qt.Key_Right : Qt.Key_Down;
+            if (event.key !== less && event.key !== more) return;
+            begun();
+            moved(event.key === less ? -20 : 20);
+            event.accepted = true;
+        }
+        Rectangle {
+            anchors.centerIn: parent
+            width: grip.upright ? 3 : parent.width
+            height: grip.upright ? parent.height : 3
+            color: "#ffb363"
+            visible: grip.containsMouse || grip.pressed || grip.activeFocus
+        }
+    }
+
+    // The wanted sizes. A small window shows less without forgetting them.
+    Settings {
+        id: panels
+        category: "panels"
+        property real media: 200
+        property real fields: 240
+        property real tracks: 0 // as high as the tracks need
+    }
 
     Shortcut { sequences: [StandardKey.Undo]; onActivated: window.editor.undo() }
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; onActivated: window.editor.redo() }
@@ -331,7 +382,8 @@ ApplicationWindow {
         id: media
         objectName: "media"
         anchors { left: parent.left; top: parent.top; bottom: editing.top }
-        width: visible ? 200 : 0
+        readonly property real most: window.width - placing.width - 320 // the picture keeps this much
+        width: visible ? Math.max(120, Math.min(most, panels.media)) : 0
         visible: window.editor.open && window.width >= 1000
         spacing: 0
         Label { text: qsTr("Media"); color: "#aebacd"; Layout.margins: 8 }
@@ -341,6 +393,7 @@ ApplicationWindow {
             function add(file) { window.editor.addMedia(file, timeline.playhead); }
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.rightMargin: 7 // the grip
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             activeFocusOnTab: true
@@ -564,7 +617,8 @@ ApplicationWindow {
     ScrollView {
         id: placing
         anchors { right: parent.right; top: parent.top; bottom: editing.top }
-        width: 240
+        readonly property real most: Math.min(480, window.width - 320 - (media.visible ? 120 : 0))
+        width: Math.max(240, Math.min(most, panels.fields))
         visible: window.editor.open
         readonly property var values: Object.assign({}, timeline.placement, timeline.levels, timeline.cover)
         readonly property bool text: timeline.text.clip !== undefined
@@ -846,8 +900,11 @@ ApplicationWindow {
     RowLayout {
         id: editing
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        // Room for every track, up to 60 % of the window.
-        height: Math.min(parent.height * 0.6, Math.max(172, 40 + timeline.trackNames.length * timeline.rowHeight))
+        // Room for every track, up to 60 % of the window. It never takes less than that,
+        // because the tracks do not scroll.
+        readonly property real least: Math.min(parent.height * 0.6, 40 + timeline.trackNames.length * timeline.rowHeight)
+        readonly property real most: parent.height * 0.75
+        height: Math.max(least, Math.min(most, panels.tracks || Math.max(172, least)))
         spacing: 0
         visible: window.editor.open
         Column {
@@ -1046,6 +1103,36 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    Grip {
+        property real was
+        objectName: "mediaGrip"
+        anchors { right: media.right; top: media.top; bottom: media.bottom }
+        visible: media.visible
+        Accessible.name: qsTr("Width of the media list")
+        onBegun: was = media.width
+        onMoved: by => panels.media = Math.max(120, Math.min(media.most, was + by))
+        onRestored: panels.media = 200
+    }
+    Grip {
+        property real was
+        objectName: "fieldsGrip"
+        anchors { left: placing.left; top: placing.top; bottom: placing.bottom }
+        Accessible.name: qsTr("Width of the values")
+        onBegun: was = placing.width
+        onMoved: by => panels.fields = Math.max(240, Math.min(placing.most, was - by))
+        onRestored: panels.fields = 240
+    }
+    Grip {
+        property real was
+        objectName: "tracksGrip"
+        upright: false
+        anchors { left: parent.left; right: parent.right; top: editing.top }
+        Accessible.name: qsTr("Height of the timeline")
+        onBegun: was = editing.height
+        onMoved: by => panels.tracks = Math.max(editing.least, Math.min(editing.most, was - by))
+        onRestored: panels.tracks = 0
     }
 
     Label {

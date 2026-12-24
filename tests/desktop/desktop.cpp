@@ -651,7 +651,7 @@ int main(int argc, char** argv) {
 
     // In real time without a device: every picture is shown, in order.
     CHECK(editor.openProject(folder) && editor.openProject(url("played")));
-    Player::setOutputs([](int, const std::string&) { return nullptr; });
+    Player::setOutputs([](int, const std::string&) { return nullptr; }, std::chrono::seconds{2}, [] { return std::vector<SoundDevice>{}; }); // the lists above are gone
     CHECK(goTo(0) == 0);
     std::vector<qint64> order;
     int blank = 0;
@@ -1769,5 +1769,66 @@ int main(int argc, char** argv) {
         save(notches < 0 ? "window-overview.png" : "window-detail.png");
     }
     CHECK(editor.createSample(QUrl::fromLocalFile(fourth.path())));
+    // The edges between the panels.
+    {
+        wait([&] { return window->width() == 1100; });
+        QTest::qWait(50);
+        const auto item = [&](const char* name) { return named(window->contentItem(), QLatin1String(name)); };
+        const auto size = [&](const char* name) { return QSizeF(item(name)->size()); };
+        const auto drag = [&](const char* name, QPoint by) {
+            auto* grip = item(name);
+            const QPoint begin = grip->mapToScene({grip->width() / 2, grip->height() / 2}).toPoint();
+            QTest::mousePress(window, Qt::LeftButton, {}, begin);
+            QTest::mouseMove(window, begin + by / 2);
+            QTest::mouseMove(window, begin + by);
+            QTest::mouseRelease(window, Qt::LeftButton, {}, begin + by);
+            QTest::qWait(50);
+        };
+        const auto twice = [&](const char* name) {
+            auto* grip = item(name);
+            QTest::mouseDClick(window, Qt::LeftButton, {}, grip->mapToScene({grip->width() / 2, grip->height() / 2}).toPoint());
+            QTest::qWait(600); // the next press is not a third click
+        };
+        const auto* view = window->findChild<Preview*>();
+        const QSizeF seen = view->size();
+        const double high = timeline->height();
+        CHECK(size("media").width() == 200);
+        drag("mediaGrip", {60, 0});
+        CHECK(size("media").width() == 260 && view->width() == seen.width() - 60);
+        drag("fieldsGrip", {-40, 9});
+        CHECK(view->width() == seen.width() - 100 && view->height() == seen.height());
+        drag("tracksGrip", {0, -50});
+        CHECK(timeline->height() == high + 50 && view->height() == seen.height() - 50);
+        save("window-panels.png");
+        // The picture keeps its room, and the tracks theirs.
+        drag("mediaGrip", {900, 0});
+        CHECK(size("media").width() == 1100 - 280 - 320);
+        drag("tracksGrip", {0, 400});
+        const double below = timeline->mapToScene({0, static_cast<double>(timeline->trackNames().size()) * timeline->rowHeight()}).y();
+        CHECK(timeline->height() < high + 50 && below <= window->findChild<QQuickItem*>(QStringLiteral("soundDevice"))->mapToScene({0, 0}).y());
+        // A smaller window shows less without forgetting the size.
+        window->resize(1000, 640);
+        wait([&] { return size("media").width() == 400; });
+        window->resize(1100, 640);
+        wait([&] { return size("media").width() == 500; });
+        item("mediaGrip")->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Left);
+        CHECK(size("media").width() == 480);
+        // They are there again at the next start.
+        wait([&] { return QSettings().value(QStringLiteral("panels/media")).toDouble() == 480; });
+        {
+            Editor other(files);
+            QQmlApplicationEngine again;
+            again.setInitialProperties({{QStringLiteral("editor"), QVariant::fromValue(&other)}});
+            again.load(QUrl::fromLocalFile(QString::fromUtf8(argc > 1 ? argv[1] : MAIN_QML)));
+            CHECK(again.rootObjects().size() == 1);
+            auto* reopened = qobject_cast<QQuickWindow*>(again.rootObjects().constFirst());
+            CHECK(QTest::qWaitForWindowExposed(reopened) && other.openProject(QUrl::fromLocalFile(third.path())));
+            QTest::qWait(50);
+            CHECK(named(reopened->contentItem(), QStringLiteral("media"))->width() == 480);
+        }
+        for (const char* name : {"mediaGrip", "fieldsGrip", "tracksGrip"}) twice(name);
+        CHECK(size("media").width() == 200 && view->size() == seen && timeline->height() == high);
+    }
     CHECK(warnings == 0);
 }
