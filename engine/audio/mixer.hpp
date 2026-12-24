@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "core/plan/plan.hpp"
+#include "engine/audio/leveler.hpp"
 #include "engine/audio/low_cut.hpp"
 #include "engine/media/media.hpp"
 
@@ -75,6 +76,8 @@ private:
         std::unique_ptr<SoundSource> reader;
         std::int64_t first = 0;     // of the kept samples
         std::vector<float> samples; // stereo, the end of the previous request
+        Leveler::Powers powers = {}; // behind the low cut `powersCut`
+        std::int64_t powersCut = 0;
     };
     Source* open(TrackId, bool side, const Asset&, const std::filesystem::path&, std::stop_token);
     const float* window(Source&, std::int64_t first, std::int64_t last, std::stop_token);

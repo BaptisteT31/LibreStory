@@ -133,7 +133,7 @@ public:
     // Three values of placement() in one edit, for the mouse.
     Q_INVOKABLE void placeAt(double x, double y, double scale);
     // One value of levels(). A fade is cut to the room that the other one leaves. A low
-    // cut goes to all parts of the same recording on the track.
+    // cut and an even level go to all parts of the same recording on the track.
     Q_INVOKABLE void setLevel(const QString& field, double value);
     // Gives the selected sound the volume that brings its loudness to a target in LUFS.
     // All parts of the same recording on the track count together and get one volume.
@@ -209,7 +209,7 @@ private:
     // The parts of the recording that the selected sound belongs to, on its track.
     std::vector<ClipId> takes() const;
     // How loud they are together at a volume of 100 %.
-    std::optional<double> takesLoudness() const;
+    std::optional<double> takesLoudness(bool leveled = true) const;
     // The selected clip as it looks at the playhead, or at its nearest frame.
     std::optional<Clip> look() const;
     bool onSelected() const; // the playhead

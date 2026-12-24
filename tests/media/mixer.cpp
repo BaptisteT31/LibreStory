@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -7,6 +8,7 @@
 #include <random>
 
 #include "core/edit/session.hpp"
+#include "engine/audio/loudness.hpp"
 #include "engine/audio/mixer.hpp"
 #include "tests/check.hpp"
 #include "tests/media/fixture.hpp"
@@ -171,9 +173,93 @@ int main() {
         for (std::size_t i = 0; i < want.size(); ++i) CHECK((*got)[i] == want[i] / 2);
     }
 
+    { // Steady tones: how far each level is from the usual one, and what becomes of it.
+        for (const int rate : {8000, 44100, 48000}) {
+            const Leveler leveler(rate);
+            const std::int64_t first = -777, reach = leveler.reach();
+            for (const auto& [away, share, want] : {std::tuple{-6., .5, 3.}, {-6., 1., 6.}, {-15., 1., 12.}, {-25., 1., 6.}, {-35., 1., 0.}, {0., 1., 0.}, {10., 1., -10.}, {40., .5, -12.}}) {
+                std::vector<float> input;
+                for (std::int64_t n = first - reach; n < first + 5000 + reach; ++n)
+                    for (int c = 0; c < 2; ++c) input.push_back(static_cast<float>(2 * tone(static_cast<double>(n) / rate, 1000) * std::pow(10, (away - 20) / 20)));
+                const auto heard = [&](std::int64_t from, std::int64_t to) {
+                    CHECK(from >= first - reach && to <= first + 5000 + reach);
+                    return std::vector<float>(input.begin() + (from - first + reach) * 2, input.begin() + (to - first + reach) * 2);
+                };
+                Leveler::Powers powers;
+                const auto got = leveler.gains(first, 5000, share, -20, powers, heard);
+                CHECK(got.size() == 5000);
+                for (const double gain : got) CHECK(std::abs(20 * std::log10(gain) - want) < .1); // a tone is not exactly at its nominal loudness
+            }
+            // A constant offset is not heard, wherever the loudness filter starts.
+            const auto offset = [&](std::int64_t from, std::int64_t to) {
+                std::vector<float> sound;
+                for (std::int64_t n = from; n < to; ++n)
+                    for (int c = 0; c < 2; ++c) sound.push_back(static_cast<float>(.5 + .2 * tone(static_cast<double>(n) / rate, 1000)));
+                return sound;
+            };
+            Leveler::Powers shifted;
+            for (const double gain : leveler.gains(0, rate, 1, -14, shifted, offset)) CHECK(std::abs(20 * std::log10(gain) - 6) < .2);
+            Leveler::Powers powers;
+            const auto silence = [](std::int64_t from, std::int64_t to) { return std::vector<float>(static_cast<std::size_t>(to - from) * 2); };
+            CHECK(std::ranges::all_of(leveler.gains(0, 100, 1, -20, powers, silence), [](double gain) { return gain == 1; }));
+        }
+    }
+
+    { // Words of noise at three levels with pauses. The estimate on screen is close to what is heard.
+        std::vector<float> words;
+        const int hz = 48000, total = hz * 12;
+        for (int i = 0; i < total; ++i) {
+            const double loud = std::array{.3, .03, .1}[static_cast<std::size_t>(i / hz % 3)] * (i % hz < hz * 3 / 4 ? 1 : .001);
+            const auto value = static_cast<float>(loud * (static_cast<int>(random() % 20001) - 10000) / 10000);
+            words.push_back(value);
+            words.push_back(value);
+        }
+        AudioFixture spoken;
+        spoken.codec = "pcm_f32le";
+        spoken.samples = words;
+        const fs::path talk = folder / "talk.wav";
+        write(talk, spoken);
+        const auto tenthsOf = [&](const std::vector<float>& samples) {
+            LoudnessFilter ear(hz, 2);
+            std::vector<double> tenths(samples.size() / 9600);
+            for (std::size_t i = 0; i < tenths.size() * 4800; ++i) {
+                const auto [l, r] = ear.next(samples.data() + i * 2);
+                tenths[i / 4800] += (l + r) / 4800;
+            }
+            return tenths;
+        };
+        const auto before = tenthsOf(words);
+        const double usual = std::round(*integratedLoudness(before) * 10) / 10;
+        const auto level = [](const std::vector<double>& tenths, std::size_t second) { return 10 * std::log10(tenths[second * 10 + 4]); };
+        CHECK(level(before, 3) - level(before, 4) > 19);
+        for (const int percent : {50, 100}) {
+            Edit e = edit(Rational{25}, hz, Rational{12});
+            CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {0, 300}, Rational{0}, Rational{1}, false, {}, {Rational{1}, 0, 0, 0, Rational{0}, 0, Rational(percent, 100), Rational(std::llround(usual * 10), 10)}}}));
+            std::vector<float> heard;
+            Mixer m = mixer(e, talk);
+            for (int at = 0; at < total; at += hz) {
+                const auto part = m.read(at, hz);
+                CHECK(part);
+                heard.insert(heard.end(), part->begin(), part->end());
+            }
+            const auto after = tenthsOf(heard);
+            const double real = *integratedLoudness(after), guess = *integratedLoudness(leveledTenths(before, percent / 100., usual));
+            std::printf("Even level %d %%: loud and quiet words %.1f dB apart instead of %.1f, pauses %+.1f dB, loudness %.1f LUFS, shown as %.1f\n", percent,
+                        level(after, 3) - level(after, 4), level(before, 3) - level(before, 4), 10 * std::log10(after[58] / before[58]), real, guess);
+            // The quiet word is so far away that it gains the most, 12 dB, and the loud one
+            // loses what it is above the usual level.
+            const double apart = level(before, 3) - level(before, 4) - (12 + level(before, 3) - .691 - usual) * percent / 100;
+            CHECK(std::abs(level(after, 3) - level(after, 4) - apart) < 1 && std::abs(real - guess) < .5);
+            // A pause is not raised more than the word before it.
+            const auto gain = [&](std::size_t tenth) { return 10 * std::log10(after[tenth] / before[tenth]); };
+            for (std::size_t word = 0; word < 11; ++word)
+                for (const std::size_t pause : {8u, 9u}) CHECK(gain(word * 10 + pause) < std::max(gain(word * 10 + 4), gain(word * 10 + 14)) + .5);
+        }
+    }
+
     { // However it is read, and across a cut that changes nothing. Also at another speed and backwards.
         for (const auto& [speed, reversed] : {std::pair{Rational{1}, false}, {Rational(11, 10), false}, {Rational{1}, true}}) {
-            const Levels cut{Rational{1}, 0, 0, 0, Rational{0}, 80};
+            const Levels cut{Rational{1}, 0, 0, 0, Rational{0}, 80, Rational(1, 2), Rational{-25}};
             Edit e = edit(Rational{25}, 48000);
             CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {0, 40}, Rational{0}, speed, reversed, {}, cut}}));
             Mixer m = mixer(e, file);
@@ -185,16 +271,27 @@ int main() {
                 const auto part = m.read(at, count);
                 CHECK(part && std::equal(part->begin(), part->end(), all->begin() + at * 2));
             }
+            // A read that was stopped leaves no wrong levels behind.
+            Mixer stopped = mixer(e, file);
+            std::stop_source stop;
+            stop.request_stop();
+            CHECK(stopped.read(0, 960) && !stopped.read(48000, 960, stop.get_token()));
+            const auto again = stopped.read(48000, 9600);
+            CHECK(again && std::equal(again->begin(), again->end(), all->begin() + 48000 * 2));
+            // Levels that were measured behind another low cut are not used again.
+            CHECK(e.apply(SetLowCut{{e.session.snapshot()->tracks[0]->clips[0].id}, 500}));
+            m.load(e.session.snapshot(), {{e.asset, file}});
+            CHECK(*m.read(0, 76800) == *mixer(e, file).read(0, 76800) && e.session.undo(e.session.revision()));
             CHECK(e.apply(SplitClip{e.session.snapshot()->tracks[0]->clips[0].id, 17}));
             CHECK(e.session.snapshot()->tracks[0]->clips.size() == 2 && *mixer(e, file).read(0, 76800) == *all);
         }
         Edit e = edit(Rational{25}, 48000);
-        for (const int below : {0, 80}) {
-            CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {0, 50}, Rational{0}, Rational{1}, false, {}, {Rational{1}, 0, 0, 0, Rational{0}, below}}}));
+        for (const auto& [below, even] : {std::pair{0, 0}, {80, 0}, {80, 1}}) {
+            CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {0, 50}, Rational{0}, Rational{1}, false, {}, {Rational{1}, 0, 0, 0, Rational{0}, below, Rational{even}, Rational{-20 * even}}}}));
             Mixer m = mixer(e, file);
             const auto start = std::chrono::steady_clock::now();
             for (int at = 0; at < 96000; at += 960) CHECK(m.read(at, 960));
-            std::printf("2 s of sound in parts of 20 ms, low cut at %d Hz: %.1f ms\n", below, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+            std::printf("2 s of sound in parts of 20 ms, low cut at %d Hz, even level %d: %.1f ms\n", below, even, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
             CHECK(e.session.undo(e.session.revision()));
         }
     }

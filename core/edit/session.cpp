@@ -425,6 +425,13 @@ struct Builder {
         level(command.clips, [&](Levels& levels) { levels.lowCut = command.hz; });
     }
 
+    void operator()(const SetEven& command) {
+        level(command.clips, [&](Levels& levels) {
+            levels.even = command.even;
+            levels.usual = command.usual;
+        });
+    }
+
     // Changes the levels of several clips.
     template <class Set>
     void level(const std::vector<ClipId>& clips, const Set& set) {
@@ -536,10 +543,12 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
         }
     }
     const Levels& levels = clip.levels;
-    if (kind == TrackKind::Video && (levels.volume != Rational{1} || levels.balance != Rational{0} || levels.lowCut)) throw Rejected{Error::InvalidArgument};
+    if (kind == TrackKind::Video && (levels.volume != Rational{1} || levels.balance != Rational{0} || levels.lowCut || levels.even != Rational{0})) throw Rejected{Error::InvalidArgument};
     if (levels.volume < Rational{0} || levels.volume > Rational{10}) throw Rejected{Error::InvalidArgument};
     if (levels.balance < Rational{-1} || levels.balance > Rational{1}) throw Rejected{Error::InvalidArgument};
     if (levels.lowCut && (levels.lowCut < 10 || levels.lowCut > 500)) throw Rejected{Error::InvalidArgument};
+    if (levels.even < Rational{0} || levels.even > Rational{1} || levels.usual > Rational{0} || levels.usual < Rational{-70}) throw Rejected{Error::InvalidArgument};
+    if (levels.even == Rational{0} && levels.usual != Rational{0}) throw Rejected{Error::InvalidArgument};
     if (clip.frames.start < 0) throw Rejected{Error::BeforeStart};
     if (clip.frames.empty()) throw Rejected{Error::EmptyClip};
     const std::int64_t length = clip.frames.end - clip.frames.start;
@@ -810,6 +819,8 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(clip.levels.crossfade);
             hash.add(clip.levels.balance);
             hash.add(clip.levels.lowCut);
+            hash.add(clip.levels.even);
+            hash.add(clip.levels.usual);
             hash.add(std::uint64_t{clip.text.content.size()});
             for (const char c : clip.text.content) hash.add(std::uint64_t{static_cast<unsigned char>(c)});
             hash.add(clip.text.size);

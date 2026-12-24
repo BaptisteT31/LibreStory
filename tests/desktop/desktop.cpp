@@ -1773,6 +1773,25 @@ int main(int argc, char** argv) {
             const Rational raised = clips(editor, 0)[0].levels.volume;
             CHECK(raised > Rational{8} && clips(editor, 0)[1].levels.volume == raised && clips(editor, 0)[2].levels.volume == raised);
             CHECK(clips(editor, 0)[3].levels.volume == one && editor.undo() && !editor.canUndo() && clips(editor, 0)[2].levels.volume == Rational(1, 2));
+            // An even level brings both halves to that mean, in all parts of the recording. A
+            // later change keeps the loudness that was measured first.
+            const auto evened = [&](const Rational& share) {
+                const auto parts = clips(editor, 0);
+                return std::ranges::all_of(parts.begin(), parts.begin() + 3, [&](const Clip& c) { return c.levels.even == share && std::abs(static_cast<double>(c.levels.usual.num()) / static_cast<double>(c.levels.usual.den()) + 32.6) < .15; }) &&
+                       parts[3].levels.even == Rational{0};
+            };
+            timeline->setLevel(QStringLiteral("even"), 100);
+            CHECK(evened(one) && field("even")->property("value") == 1000 && std::abs(lufs() + 32.6) < .3);
+            save("window-even.png");
+            const Rational usual = clips(editor, 0)[0].levels.usual;
+            CHECK(editor.apply(RemoveClip{clips(editor, 0)[1].id, false, {clips(editor, 0)[2].id}})); // the loud half
+            timeline->setLevel(QStringLiteral("even"), 50);
+            CHECK(clips(editor, 0)[0].levels.even == Rational(1, 2) && clips(editor, 0)[0].levels.usual == usual && lufs() < -35);
+            timeline->setLevel(QStringLiteral("even"), 80);
+            CHECK(clips(editor, 0)[0].levels.even == Rational(4, 5) && clips(editor, 0)[0].levels.usual == usual);
+            CHECK(editor.undo() && editor.undo() && editor.undo() && editor.undo());
+            timeline->setLevel(QStringLiteral("even"), 0);
+            CHECK(!editor.canUndo() && clips(editor, 0)[0].levels == Levels{});
             // What is exported has that loudness.
             timeline->setLoudness(-23);
             save("window-loudness.png");

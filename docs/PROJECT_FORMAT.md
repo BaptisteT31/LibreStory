@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 12 · Not stable yet.** Schema 1 to 11 projects still open. The first edit or save writes them as schema 12. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 13 · Not stable yet.** Schema 1 to 12 projects still open. The first edit or save writes them as schema 13. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -28,7 +28,7 @@ A picture clip that does not simply fill the canvas also has a `placement`. All 
 | `left`, `top`, `right`, `bottom` | Hidden part on each side, as a share of the picture. The rest stays in place |
 | `opacity` | From 0 to 1 |
 
-A clip with another volume or balance, with fades or with a low cut, has `levels`, which schema 1 to 3 did not have:
+A clip with another volume or balance, with fades or with a sound effect, has `levels`, which schema 1 to 3 did not have:
 
 | Field | Meaning |
 |---|---|
@@ -37,6 +37,7 @@ A clip with another volume or balance, with fades or with a low cut, has `levels
 | `crossfade` | Length in frames at the start, during which the clip before it goes on and gives way. Schema 4 did not have it. Not together with `fadeIn` |
 | `balance` | From -1, the left side only, to 1, the right side only. 0 for a picture. Schema 1 to 9 did not have it |
 | `lowCut` | What lies below this frequency of the file is removed, from 10 to 500 Hz, or 0. 0 for a picture. Schema 1 to 11 did not have it |
+| `even`, `usual` | How far quiet and loud parts are brought to the usual loudness, from 0 to 1, and that loudness in LUFS, from -70 to 0. Both are 0 without this effect and for a picture. Schema 1 to 12 did not have them |
 
 A crossfade is shorter, or a plain cut, if the clip before it does not end there, has a fade out or has too little left in its file.
 

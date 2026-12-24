@@ -30,7 +30,8 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Volume for each sound, and fades for sounds and pictures.
 - Balance between the left and the right side for each sound.
 - The loudness of a recording in LUFS, and a button that sets its volume for online video, podcasts or television.
-- A low cut that removes rumble below a voice. Projects are written as schema 12.
+- An even level that raises quiet words and lowers loud ones, but not the noise in pauses. Projects are written as schema 13.
+- A low cut that removes rumble below a voice.
 - Go to a time or a frame by typing it.
 - Move a cut between two clips, or the content of a clip, while everything else stays in place.
 - Tracks scroll when they do not all fit in the window.
