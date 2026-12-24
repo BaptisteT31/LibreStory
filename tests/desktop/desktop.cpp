@@ -100,7 +100,10 @@ int main(int argc, char** argv) {
     QQmlApplicationEngine engine;
     engine.setInitialProperties({{QStringLiteral("editor"), QVariant::fromValue(&editor)}});
     int warnings = 0;
-    QObject::connect(&engine, &QQmlEngine::warnings, [&](const auto& list) { warnings += static_cast<int>(list.size()); });
+    QObject::connect(&engine, &QQmlEngine::warnings, [&](const auto& list) {
+        for (const auto& warning : list) std::fprintf(stderr, "%s\n", qPrintable(warning.toString()));
+        warnings += static_cast<int>(list.size());
+    });
     engine.load(QUrl::fromLocalFile(QString::fromUtf8(argc > 1 ? argv[1] : MAIN_QML)));
     CHECK(engine.rootObjects().size() == 1);
     auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
@@ -1823,6 +1826,158 @@ int main(int argc, char** argv) {
         save(notches < 0 ? "window-overview.png" : "window-detail.png");
     }
     CHECK(editor.createSample(QUrl::fromLocalFile(fourth.path())));
+    // A first edit without the mouse.
+    {
+        Session bare = *Session::create({25}, 48000);
+        const AssetId any = *bare.addAsset({Rational{0}, Rational{12}});
+        const TrackId low = bare.addTrack(TrackKind::Video);
+        bare.addTrack(TrackKind::Video);
+        const TrackId voices = bare.addTrack(TrackKind::Audio);
+        const Rational one{1};
+        std::vector<InsertClip> parts;
+        for (std::int64_t i = 0; i < 2; ++i) {
+            const LinkId link = bare.newLink();
+            for (const TrackId line : {low, voices}) parts.push_back({line, {{}, link, any, {i * 100, i * 100 + 100}, Rational{4 * i}, one, false}});
+        }
+        parts.push_back({voices, {{}, {}, any, {250, 300}, Rational{0}, one, false}});
+        CHECK(bare.apply(bare.revision(), parts));
+        CHECK(place.mkdir(QStringLiteral("bare")) && ProjectStore::create(files, file("bare"), bare));
+        CHECK(editor.openProject(url("bare")));
+        timeline->forceActiveFocus();
+        const auto key = [&](Qt::Key k, Qt::KeyboardModifiers with = {}) { QTest::keyClick(window, k, with); };
+        const auto clip = [&](std::size_t track, std::size_t n) { return clips(editor, track)[n]; };
+        const auto frames = [&](std::size_t track) {
+            std::vector<Range> all;
+            for (const Clip& c : clips(editor, track)) all.push_back(c.frames);
+            return all;
+        };
+        using Ranges = std::vector<Range>;
+
+        // Places: every edge, both ends and the whole edit in view.
+        key(Qt::Key_End);
+        CHECK(timeline->playhead() == 300);
+        for (const std::int64_t edge : {250, 200, 100, 0, 0}) {
+            key(Qt::Key_PageUp);
+            CHECK(timeline->playhead() == edge);
+        }
+        key(Qt::Key_Z);
+        CHECK(timeline->origin() == 0 && std::abs(300 * timeline->zoom() - timeline->width() * .98) < .01);
+        key(Qt::Key_PageDown);
+        const qreal shown = timeline->position(100, 0).x();
+        key(Qt::Key_Plus, Qt::ShiftModifier);
+        CHECK(timeline->zoom() > 300 / timeline->width() && std::abs(timeline->position(100, 0).x() - shown) < .01);
+        key(Qt::Key_Home);
+        CHECK(timeline->playhead() == 0);
+
+        // Selection: line by line, over the empty track on top, and again after a jump.
+        key(Qt::Key_Down);
+        CHECK(timeline->selected() == clip(0, 0).id);
+        key(Qt::Key_Up);
+        CHECK(timeline->selected() == clip(0, 0).id);
+        key(Qt::Key_Down);
+        CHECK(timeline->selected() == clip(2, 0).id);
+        key(Qt::Key_PageDown);
+        key(Qt::Key_Up);
+        CHECK(timeline->selected() == clip(2, 1).id); // the same line first
+        key(Qt::Key_Up);
+        CHECK(timeline->selected() == clip(0, 1).id);
+
+        // Trim both ends to the playhead. The linked sound follows, and its neighbor
+        // is the limit also before the first edit.
+        key(Qt::Key_End);
+        key(Qt::Key_W);
+        CHECK(frames(0) == (Ranges{{0, 100}, {100, 250}}) && editor.undo());
+        timeline->goTo(100);
+        for (int i = 0; i < 3; ++i) key(Qt::Key_Right, Qt::ShiftModifier);
+        key(Qt::Key_Q);
+        CHECK(frames(0) == (Ranges{{0, 100}, {130, 200}}) && frames(2) == (Ranges{{0, 100}, {130, 200}, {250, 300}}) && clip(0, 1).sourceIn == Rational(26, 5));
+        for (int i = 0; i < 5; ++i) key(Qt::Key_Right, Qt::ShiftModifier);
+        key(Qt::Key_W);
+        CHECK(frames(0) == (Ranges{{0, 100}, {130, 180}}) && frames(2) == (Ranges{{0, 100}, {130, 180}, {250, 300}}));
+        // On the wrong side nothing changes, and a file is not longer than it is.
+        key(Qt::Key_Q);
+        CHECK(frames(0) == (Ranges{{0, 100}, {130, 180}}) && editor.message().contains(QStringLiteral("other side")));
+        key(Qt::Key_End);
+        key(Qt::Key_W);
+        CHECK(frames(0) == (Ranges{{0, 100}, {130, 250}}) && editor.undo()); // the next sound is there
+
+        // Move it, by frames and to the other picture track.
+        key(Qt::Key_Left, Qt::AltModifier);
+        key(Qt::Key_Left, Qt::AltModifier | Qt::ShiftModifier);
+        CHECK(frames(0) == (Ranges{{0, 100}, {119, 169}}) && clip(2, 1).frames == (Range{119, 169}));
+        key(Qt::Key_Up, Qt::AltModifier);
+        CHECK(frames(0) == (Ranges{{0, 100}}) && frames(1) == (Ranges{{119, 169}}) && clip(2, 1).frames == (Range{119, 169}));
+        key(Qt::Key_Up, Qt::AltModifier); // there is no track above
+        key(Qt::Key_Down, Qt::AltModifier);
+        CHECK(frames(1).empty() && frames(0).size() == 2);
+        key(Qt::Key_Down, Qt::AltModifier); // pictures do not go to a sound track
+        CHECK(frames(0).size() == 2 && frames(2).size() == 3);
+
+        // The gap between them is reached and closed.
+        key(Qt::Key_Home);
+        key(Qt::Key_PageDown);
+        key(Qt::Key_Down);
+        CHECK(timeline->gapSelected() && !timeline->selected());
+        key(Qt::Key_Delete);
+        CHECK(clip(0, 1).frames == (Range{100, 150}));
+        key(Qt::Key_Up);
+
+        // The menu by key. Its first entry splits.
+        auto* menu = window->findChild<QObject*>(QStringLiteral("actions"));
+        key(Qt::Key_Home);
+        key(Qt::Key_Down);
+        for (int i = 0; i < 4; ++i) key(Qt::Key_Right, Qt::ShiftModifier);
+        const std::size_t count = frames(0).size();
+        key(Qt::Key_F10, Qt::ShiftModifier);
+        wait([&] { return menu->property("opened").toBool(); });
+        save("window-menu.png");
+        key(Qt::Key_Down);
+        key(Qt::Key_Return);
+        wait([&] { return !menu->property("visible").toBool(); });
+        CHECK(frames(0).size() == count + 1 && clip(0, 0).frames == (Range{0, 40}));
+        // And by the right button, which selects and moves the playhead first.
+        QTest::mouseClick(window, Qt::RightButton, {}, at(20, 0) + QPoint(1, 0)); // a frame is 3 pixels wide here
+        wait([&] { return menu->property("opened").toBool(); });
+        CHECK(timeline->playhead() == 20 && timeline->selected() == clip(0, 0).id);
+        CHECK(QMetaObject::invokeMethod(window->findChild<QObject*>(QStringLiteral("endHere")), "triggered"));
+        CHECK(clip(0, 0).frames == (Range{0, 20}));
+        key(Qt::Key_Escape);
+        wait([&] { return !menu->property("visible").toBool(); });
+        CHECK(timeline->hasActiveFocus());
+        // That button does not drag.
+        const auto still = frames(0);
+        QTest::mousePress(window, Qt::RightButton, {}, at(10, 0));
+        for (const int moved : {20, 60}) QTest::mouseMove(window, at(10, 0) + QPoint(moved, 0));
+        QTest::mouseRelease(window, Qt::RightButton, {}, at(10, 0) + QPoint(60, 0));
+        CHECK(frames(0) == still);
+        if (menu->property("visible").toBool()) key(Qt::Key_Escape);
+        wait([&] { return !menu->property("visible").toBool(); });
+        timeline->goTo(5);
+        key(Qt::Key_Down);
+
+        // Enter goes to the values, and Escape comes back.
+        key(Qt::Key_Return);
+        QQuickItem* field = window->activeFocusItem();
+        auto* fields = window->findChild<QQuickItem*>(QStringLiteral("content"))->parentItem();
+        CHECK(field && field != timeline && fields->isAncestorOf(field));
+        key(Qt::Key_Escape);
+        CHECK(timeline->hasActiveFocus());
+        // T types at once. The letters are words then, not commands.
+        key(Qt::Key_End);
+        key(Qt::Key_T);
+        for (const char letter : {'q', 'w', 'b'}) QTest::keyClick(window, letter);
+        key(Qt::Key_Escape);
+        CHECK(timeline->hasActiveFocus() && timeline->text()[QStringLiteral("content")] == QStringLiteral("qwb"));
+
+        auto* list = window->findChild<QObject*>(QStringLiteral("keys"));
+        key(Qt::Key_F1);
+        wait([&] { return list->property("opened").toBool(); });
+        save("window-keys.png");
+        key(Qt::Key_Escape);
+        wait([&] { return !list->property("visible").toBool(); });
+        CHECK(timeline->hasActiveFocus());
+    }
+
     // The edges between the panels.
     {
         wait([&] { return window->width() == 1100; });

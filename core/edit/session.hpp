@@ -62,6 +62,8 @@ struct CoverClip { ClipId clip; Placement placement; Cover cover; std::vector<Po
 using Command = std::variant<std::vector<InsertClip>, RemoveClip, CutParts, CloseGap, MoveClip, SplitClip,
                              TrimHead, TrimTail, RollTail, SlipClip, SpeedClip, PlaceClip, SetVolume, WriteText, StyleTexts, CoverClip>;
 
+// The frame after the last one of all clips.
+std::int64_t lengthOf(const Sequence&);
 // The empty part of a track around a frame, if a clip follows it.
 std::optional<Range> gapAt(const Track&, std::int64_t frame);
 

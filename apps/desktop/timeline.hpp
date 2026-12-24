@@ -71,6 +71,25 @@ public:
     QVariantMap path() const;
     QPointF position(std::int64_t frame, std::size_t track) const;
 
+    // Selects what is at a place, a clip or a gap, and moves the playhead there.
+    Q_INVOKABLE void pick(qreal x, qreal y);
+    // Selects the clip or the gap under the playhead, on the selected line if that is
+    // not selected yet, or on the nearest line above (-1) or below (1) that has one.
+    Q_INVOKABLE void pickLine(int direction);
+    // Moves the selected clip, with those linked to it.
+    Q_INVOKABLE void moveSelected(qint64 frames);
+    // To the next track of the same kind above (-1) or below (1).
+    Q_INVOKABLE void moveSelectedLine(int direction);
+    // Brings the start or the end of the selected clip to the playhead, as far as its
+    // file and its neighbors allow.
+    Q_INVOKABLE void trimToPlayhead(bool head);
+    // The next place where a clip starts or ends, or the one before.
+    Q_INVOKABLE void goToEdit(int direction);
+    Q_INVOKABLE void goToEnd();
+    // The playhead stays in place if it is visible.
+    Q_INVOKABLE void zoomBy(qreal steps);
+    // Shows the whole edit.
+    Q_INVOKABLE void zoomToFit();
     Q_INVOKABLE void splitAtPlayhead();
     // Turns one value of trackStates() on or off.
     Q_INVOKABLE void toggleTrack(int line, const QString& field);
@@ -183,6 +202,8 @@ private:
     std::int64_t fadable(const Clip&, std::int64_t delta) const;
     // The drag of an edge, as far as the neighbors and the file of the clip allow.
     std::int64_t trimmable(const Hit&, std::int64_t delta) const;
+    // The same for all clips that follow, because linked ones are trimmed together.
+    std::int64_t trimmableTogether(std::int64_t delta) const;
     // Whether the drag of the selected clip takes this one along.
     bool follows(const Clip& clip) const { return clip.id == selected_ || (selectedLink_ && clip.link == selectedLink_); }
     // The drag that brings an edge to the nearest one of another clip, the playhead,

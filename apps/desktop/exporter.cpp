@@ -70,13 +70,6 @@ private:
     std::jthread thread_; // last, so that it stops first
 };
 
-std::int64_t endOf(const Sequence& sequence) {
-    std::int64_t end = 0;
-    for (const auto& track : sequence.tracks)
-        if (!track->clips.empty()) end = std::max(end, track->clips.back().frames.end);
-    return end;
-}
-
 // The canvas, or the same shape with this shorter side. Never larger, and even.
 QSize sized(const Sequence& sequence, int side) {
     const int shorter = std::min(sequence.width, sequence.height);
@@ -99,7 +92,7 @@ int Exporter::canvasSide() const {
 double Exporter::estimate(int side, double quality, qint64 first, qint64 end) const {
     const auto sequence = editor_ ? editor_->sequence() : nullptr;
     if (!sequence) return 0;
-    const std::int64_t last = endOf(*sequence), frames = (end < 0 ? last : std::min<std::int64_t>(end, last)) - std::max<qint64>(0, first);
+    const std::int64_t last = lengthOf(*sequence), frames = (end < 0 ? last : std::min<std::int64_t>(end, last)) - std::max<qint64>(0, first);
     if (frames <= 0) return 0;
     const double seconds = static_cast<double>(frames) * static_cast<double>(sequence->rate.den()) / static_cast<double>(sequence->rate.num());
     return (static_cast<double>(bitRate(*sequence, sized(*sequence, side), quality)) + MediaWriter::soundBitRate) * seconds / 8;
@@ -135,7 +128,7 @@ bool Exporter::start(const QUrl& url, int side, double quality, qint64 first, qi
     const QString extension = QString::fromStdWString(job.file.extension().wstring()).toLower();
     job.lossless = extension == QStringLiteral(".mkv");
     if (!job.lossless && extension != QStringLiteral(".mp4")) return refuse(tr("The name of an export has to end in .mp4 or .mkv"));
-    const std::int64_t last = endOf(*job.sequence);
+    const std::int64_t last = lengthOf(*job.sequence);
     job.frames = {std::max<std::int64_t>(0, first), end < 0 ? last : std::min<std::int64_t>(end, last)};
     if (!(quality > 0 && quality <= 4)) return false;
     job.size = sized(*job.sequence, side);

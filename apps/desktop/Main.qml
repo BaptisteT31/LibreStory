@@ -51,6 +51,7 @@ ApplicationWindow {
         }
         onDoubleClicked: restored()
         Keys.onPressed: event => {
+            if (event.key === Qt.Key_Escape) { timeline.forceActiveFocus(); event.accepted = true; return; }
             const less = upright ? Qt.Key_Left : Qt.Key_Up, more = upright ? Qt.Key_Right : Qt.Key_Down;
             if (event.key !== less && event.key !== more) return;
             begun();
@@ -79,6 +80,11 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; onActivated: window.editor.redo() }
     Shortcut { sequences: [StandardKey.Save]; onActivated: window.editor.save() }
     Shortcut { sequences: [StandardKey.Open]; onActivated: openFolder.open() }
+
+    Shortcut { sequences: [StandardKey.New]; onActivated: newFolder.open() }
+    Shortcut { sequence: "Ctrl+E"; enabled: window.editor.open && !exporter.running; onActivated: exportOptions.open() }
+    Shortcut { sequence: "Ctrl+T"; enabled: window.editor.open && !window.editor.readOnly; onActivated: window.editor.addTrack(true) }
+    Shortcut { sequences: [StandardKey.HelpContents]; onActivated: keys.open() }
 
     Shortcut { sequence: "Ctrl+I"; enabled: importFiles.allowed; onActivated: importFiles.open() }
 
@@ -273,6 +279,102 @@ ApplicationWindow {
             Button { text: qsTr("Cancel"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
         }
     }
+    // Everything that the keyboard does.
+    Dialog {
+        id: keys
+        objectName: "keys"
+        anchors.centerIn: parent
+        width: Math.min(560, parent.width - 40)
+        height: Math.min(implicitHeight, parent.height - 20)
+        modal: true
+        title: qsTr("Keyboard shortcuts")
+        onClosed: timeline.forceActiveFocus()
+        contentItem: ListView {
+            implicitHeight: contentHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            focus: true
+            Keys.onUpPressed: flick(0, 600)
+            Keys.onDownPressed: flick(0, -600)
+            ScrollBar.vertical: ScrollBar {}
+            model: [
+                [qsTr("Space"), qsTr("Play or pause")],
+                [qsTr("Left, Right"), qsTr("One frame back or forward, ten with Shift")],
+                [qsTr("Page Up, Page Down"), qsTr("Previous or next start or end of a clip")],
+                [qsTr("Home, End"), qsTr("Start or end of the edit")],
+                [qsTr("Ctrl+Left, Ctrl+Right"), qsTr("Previous or next marker")],
+                [qsTr("Up, Down"), qsTr("Select the clip or the gap under the playhead, line by line")],
+                [qsTr("Enter"), qsTr("Change the values of the selected clip. Escape comes back")],
+                [qsTr("Alt+Left, Alt+Right"), qsTr("Move the selected clip by one frame, by ten with Shift")],
+                [qsTr("Alt+Up, Alt+Down"), qsTr("Move the selected clip to the track above or below")],
+                [qsTr("S"), qsTr("Split the selected clip at the playhead")],
+                [qsTr("Q, W"), qsTr("Bring the start or the end of the selected clip to the playhead")],
+                [qsTr("Delete"), qsTr("Delete the selected clip. With Shift, close the gap too")],
+                [qsTr("T"), qsTr("Add a text at the playhead")],
+                [qsTr("B"), qsTr("Add a blur at the playhead")],
+                [qsTr("M"), qsTr("Add or remove a marker at the playhead")],
+                [qsTr("I, O"), qsTr("Mark the first or the last frame to export. Escape removes the marks")],
+                [qsTr("+, -"), qsTr("Zoom in or out on the timeline")],
+                [qsTr("Z"), qsTr("Show the whole edit")],
+                [qsTr("Menu, Shift+F10"), qsTr("Open the menu of the selected clip")],
+                [qsTr("Ctrl+N, Ctrl+O, Ctrl+S"), qsTr("New project, open, save")],
+                [qsTr("Ctrl+I, Ctrl+E"), qsTr("Import, export")],
+                [qsTr("Ctrl+T"), qsTr("Add a video track")],
+                [qsTr("Ctrl+Z, Ctrl+Y"), qsTr("Undo, redo")],
+                [qsTr("Tab"), qsTr("Next panel or control")]
+            ]
+            delegate: RowLayout {
+                required property var modelData
+                width: ListView.view.width - 12
+                spacing: 12
+                Label { text: modelData[0]; Layout.preferredWidth: 170; Layout.topMargin: 3; Layout.bottomMargin: 3; Layout.alignment: Qt.AlignTop }
+                Label { text: modelData[1]; color: "#aebacd"; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.topMargin: 3; Layout.bottomMargin: 3 }
+            }
+        }
+        footer: DialogButtonBox {
+            Button { text: qsTr("Close"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
+        }
+    }
+    component Entry: MenuItem {
+        id: entry
+        property string keys
+        contentItem: RowLayout {
+            spacing: 24
+            Label { text: entry.text; color: entry.enabled ? "#f1f4f7" : "#76818e"; Layout.fillWidth: true }
+            Label { text: entry.keys; color: entry.enabled ? "#aebacd" : "#76818e" }
+        }
+        implicitHeight: visible ? 26 : 0
+        background: Rectangle { color: entry.highlighted ? "#3a434e" : "transparent" }
+    }
+    // What the right button offers on the timeline. The click moves the playhead first.
+    Menu {
+        id: actions
+        objectName: "actions"
+        readonly property bool any: timeline.levels.fadeIn !== undefined && !window.editor.readOnly
+        readonly property bool file: any && placing.file
+        width: 270
+        Entry { objectName: "splitHere"; text: qsTr("Split here"); keys: qsTr("S"); enabled: actions.any; onTriggered: timeline.splitAtPlayhead() }
+        Entry { objectName: "startHere"; text: qsTr("Start here"); keys: qsTr("Q"); enabled: actions.any; onTriggered: timeline.trimToPlayhead(true) }
+        Entry { objectName: "endHere"; text: qsTr("End here"); keys: qsTr("W"); enabled: actions.any; onTriggered: timeline.trimToPlayhead(false) }
+        MenuSeparator {}
+        Entry { text: qsTr("Delete"); keys: qsTr("Delete"); enabled: actions.any; onTriggered: timeline.removeSelected() }
+        Entry {
+            objectName: "deleteClose"
+            text: timeline.gapSelected ? qsTr("Close the gap") : qsTr("Delete and close the gap")
+            keys: qsTr("Shift+Delete")
+            enabled: actions.any || timeline.gapSelected && !window.editor.readOnly
+            onTriggered: timeline.removeSelected(true)
+        }
+        MenuSeparator {}
+        Entry { text: qsTr("Cut silences…"); enabled: actions.file; onTriggered: silences.open() }
+        Entry { text: placing.values.reversed ? qsTr("Play forwards") : qsTr("Play backwards"); enabled: actions.file; onTriggered: timeline.setReversed(!placing.values.reversed) }
+        MenuSeparator {}
+        Entry { text: qsTr("Add a text"); keys: qsTr("T"); enabled: !window.editor.readOnly; onTriggered: timeline.type() }
+        Entry { text: qsTr("Add a blur"); keys: qsTr("B"); enabled: !window.editor.readOnly; onTriggered: timeline.addCover() }
+        Entry { text: qsTr("Add or remove a marker"); keys: qsTr("M"); enabled: !window.editor.readOnly; onTriggered: timeline.toggleMarker() }
+        MenuSeparator {}
+        Entry { text: qsTr("Keyboard shortcuts"); keys: qsTr("F1"); onTriggered: keys.open() }
+    }
     FolderDialog {
         id: mediaFolder
         title: qsTr("Search a folder for the missing media")
@@ -343,7 +445,7 @@ ApplicationWindow {
                 ToolTip.visible: hovered
                 ToolTip.text: qsTr("Add five seconds of text at the playhead")
                 enabled: window.editor.open && !window.editor.readOnly
-                onClicked: { timeline.addText(); content.forceActiveFocus(); content.selectAll(); }
+                onClicked: timeline.type()
             }
             Tool {
                 objectName: "addCover"
@@ -399,7 +501,8 @@ ApplicationWindow {
             activeFocusOnTab: true
             model: window.editor.media
             ScrollBar.vertical: ScrollBar {}
-            Keys.onReturnPressed: if (currentItem) add(currentItem.modelData.file)
+            Keys.onReturnPressed: if (currentItem && importFiles.allowed && !currentItem.modelData.missing) add(currentItem.modelData.file)
+            Keys.onEscapePressed: timeline.forceActiveFocus()
             delegate: ItemDelegate {
                 id: medium
                 required property var modelData
@@ -626,6 +729,7 @@ ApplicationWindow {
         readonly property bool file: !text && !cover // shows or plays one
         enabled: values.fadeIn !== undefined && !window.editor.readOnly
         contentWidth: availableWidth
+        Keys.onEscapePressed: timeline.forceActiveFocus()
         GridLayout {
             columns: 2
             columnSpacing: 8
@@ -941,6 +1045,7 @@ ApplicationWindow {
         Column {
             Layout.preferredWidth: 108
             Layout.alignment: Qt.AlignTop
+            Keys.onEscapePressed: timeline.forceActiveFocus()
             Label {
                 objectName: "time"
                 width: 108
@@ -1118,8 +1223,43 @@ ApplicationWindow {
                 focus: true
                 Accessible.role: Accessible.Pane
                 Accessible.name: qsTr("Timeline")
+                function type() { addText(); content.forceActiveFocus(); content.selectAll(); }
+                function offer(x, y) {
+                    forceActiveFocus();
+                    actions.popup(timeline, x, y);
+                }
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: point => { timeline.pick(point.position.x, point.position.y); timeline.offer(point.position.x, point.position.y); }
+                }
                 Keys.onPressed: event => {
-                    if (event.key === Qt.Key_S && event.modifiers === Qt.NoModifier) splitAtPlayhead();
+                    const plain = event.modifiers === Qt.NoModifier, edit = !window.editor.readOnly;
+                    const far = event.modifiers & Qt.ShiftModifier ? 10 : 1;
+                    if (event.key === Qt.Key_Menu || event.key === Qt.Key_F10 && event.modifiers & Qt.ShiftModifier)
+                        offer(Math.max(0, Math.min(width, (playhead - origin) * zoom)), 0);
+                    else if (event.modifiers & Qt.AltModifier) {
+                        if (event.key === Qt.Key_Left) moveSelected(-far);
+                        else if (event.key === Qt.Key_Right) moveSelected(far);
+                        else if (event.key === Qt.Key_Up) moveSelectedLine(-1);
+                        else if (event.key === Qt.Key_Down) moveSelectedLine(1);
+                        else return;
+                    }
+                    else if (event.key === Qt.Key_Up) pickLine(-1);
+                    else if (event.key === Qt.Key_Down) pickLine(1);
+                    else if (event.key === Qt.Key_PageUp) goToEdit(-1);
+                    else if (event.key === Qt.Key_PageDown) goToEdit(1);
+                    else if (event.key === Qt.Key_Home) goTo(0);
+                    else if (event.key === Qt.Key_End) goToEnd();
+                    else if (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal) zoomBy(2);
+                    else if (event.key === Qt.Key_Minus) zoomBy(-2);
+                    else if (event.key === Qt.Key_Z && plain) zoomToFit();
+                    else if (event.key === Qt.Key_Q && plain) trimToPlayhead(true);
+                    else if (event.key === Qt.Key_W && plain) trimToPlayhead(false);
+                    else if (event.key === Qt.Key_T && plain && edit) type();
+                    else if (event.key === Qt.Key_B && plain && edit) addCover();
+                    else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && placing.enabled)
+                        (placing.text ? content : placing.nextItemInFocusChain()).forceActiveFocus(Qt.TabFocusReason);
+                    else if (event.key === Qt.Key_S && event.modifiers === Qt.NoModifier) splitAtPlayhead();
                     else if (event.key === Qt.Key_Delete) removeSelected(event.modifiers & Qt.ShiftModifier);
                     else if (event.key === Qt.Key_I && event.modifiers === Qt.NoModifier) setMarkIn();
                     else if (event.key === Qt.Key_O && event.modifiers === Qt.NoModifier) setMarkOut();
@@ -1196,6 +1336,16 @@ ApplicationWindow {
                 color: "#aebacd"
                 Accessible.role: Accessible.StatusBar
                 Accessible.name: text
+            }
+            Tool {
+                objectName: "showKeys"
+                Layout.fillHeight: true
+                implicitHeight: 28 // the bar stays low
+                flat: true
+                text: qsTr("Keys")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Keyboard shortcuts (F1)")
+                onClicked: keys.open()
             }
             ComboBox {
                 id: soundDevice
