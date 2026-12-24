@@ -64,6 +64,8 @@ public:
     // sequence. Around a louder peak both channels are lowered smoothly, from up to
     // 20 ms before it until 20 ms after it. Everything else keeps its exact value.
     Result<std::vector<float>> read(std::int64_t first, int count, std::stop_token = {});
+    // Multiplies the whole mix, before the limit. 1 leaves it as it is.
+    void setGain(double gain) { gain_ = gain; }
     // Lowest factor that the last read() applied to stay below full scale. 1 is none.
     double reduction() const { return reduction_; }
     // Files that could not be opened or read. Their clips are silent.
@@ -115,6 +117,7 @@ private:
     Bus others_;
     std::int64_t lowFirst_ = 0;
     std::vector<double> low_; // from Ducker, for the samples that are being mixed
+    double gain_ = 1;
     double reduction_ = 1;
 };
 

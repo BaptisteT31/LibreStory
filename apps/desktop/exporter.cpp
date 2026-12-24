@@ -147,7 +147,7 @@ bool Exporter::refuse(const QString& why) {
     return false;
 }
 
-bool Exporter::start(const QUrl& url, int side, double quality, qint64 first, qint64 end) {
+bool Exporter::start(const QUrl& url, int side, double quality, qint64 first, qint64 end, double loudness) {
     if (!editor_ || !editor_->isOpen()) return false;
     Job job;
     job.sequence = editor_->sequence();
@@ -160,7 +160,8 @@ bool Exporter::start(const QUrl& url, int side, double quality, qint64 first, qi
     if (!job.lossless && !job.sound && extension != QStringLiteral(".mp4")) return refuse(tr("The name of an export has to end in .mp4, .mkv or .wav"));
     const std::int64_t last = lengthOf(*job.sequence);
     job.frames = {std::max<std::int64_t>(0, first), end < 0 ? last : std::min<std::int64_t>(end, last)};
-    if (!(quality > 0 && quality <= 4)) return false;
+    if (!(quality > 0 && quality <= 4) || !(loudness == 0 || (loudness >= -40 && loudness <= -5))) return false;
+    job.loudness = loudness;
     job.size = sized(*job.sequence, side);
     job.bitRate = bitRate(*job.sequence, job.size, quality);
     if (last > 0 && job.frames.empty()) return refuse(tr("There is nothing between the marks"));
@@ -195,7 +196,7 @@ void Exporter::launch(Job job) {
     running_ = true;
     message_ = tr("Exporting %1: %2 %").arg(shown(job.file)).arg(0);
     Q_EMIT changed();
-    worker_ = std::jthread([this, job = std::move(job)](std::stop_token stop) { work(job, stop); });
+    worker_ = std::jthread([this, job = std::move(job)](std::stop_token stop) mutable { work(std::move(job), stop); });
 }
 
 void Exporter::cancel() {
@@ -233,7 +234,37 @@ void Exporter::report(const Job& job, bool finished, bool success, const QString
     }, Qt::QueuedConnection);
 }
 
-void Exporter::work(const Job& job, std::stop_token stop) {
+std::optional<QString> Exporter::measure(Job& job, std::stop_token stop) {
+    const Sequence& sequence = *job.sequence;
+    MediaProcess media(mediaServices());
+    Mixer mixer(soundFrom(media));
+    mixer.load(job.sequence, job.paths);
+    const auto first = sampleBoundary(job.frames.start, sequence.rate, sequence.sampleRate);
+    const auto last = sampleBoundary(job.frames.end, sequence.rate, sequence.sampleRate);
+    if (!first || !last) return tr("this edit cannot be written to a file");
+    // So low that nothing is limited, and exactly undone.
+    constexpr float low = 1.f / 1024;
+    mixer.setGain(static_cast<double>(low));
+    Progress progress;
+    LoudnessMeter meter(sequence.sampleRate);
+    for (std::int64_t at = *first; at < *last;) {
+        const auto count = std::min<std::int64_t>(*last - at, sequence.sampleRate);
+        const auto sound = mixer.read(at, static_cast<int>(count), stop);
+        if (stop.stop_requested()) return std::nullopt;
+        if (!mixer.failed().empty()) return tr("no sound from %1").arg(shown(*mixer.failed().begin()));
+        if (!sound) return tr("this edit cannot be written to a file");
+        std::vector<float> whole = *sound;
+        for (float& value : whole) value /= low;
+        meter.add(whole);
+        at += count;
+        if (const auto now = progress.at(at - *first, *last - *first)) report(job, false, false, tr("Measuring the sound of %1: %2").arg(shown(job.file), *now));
+    }
+    // More than 40 dB would only raise the noise of a recording without a voice.
+    if (const auto now = meter.value()) job.gain = std::pow(10, std::min(40., job.loudness - *now) / 20);
+    return std::nullopt;
+}
+
+void Exporter::work(Job job, std::stop_token stop) {
     bool encoderFailed = false;
     std::optional<double> loudness;
     const auto attempt = [&](bool hardware) -> std::optional<QString> {
@@ -243,7 +274,15 @@ void Exporter::work(const Job& job, std::stop_token stop) {
             return tr("there is not enough memory");
         }
     };
-    auto problem = attempt(true);
+    std::optional<QString> problem;
+    if (job.loudness != 0) {
+        try {
+            problem = measure(job, stop);
+        } catch (const std::bad_alloc&) {
+            problem = tr("there is not enough memory");
+        }
+    }
+    if (!problem && !stop.stop_requested()) problem = attempt(true);
     // A GPU can refuse to go on, for example when its driver restarts.
     if (problem && encoderFailed && !stop.stop_requested()) problem = attempt(false);
     if (!problem && !stop.stop_requested()) {
@@ -254,9 +293,12 @@ void Exporter::work(const Job& job, std::stop_token stop) {
             problem = tr("%1 could not be written. It may be open in another program, or the disk may be full").arg(shown(job.file));
     }
     if (problem || stop.stop_requested()) job.files->remove(job.partial);
-    report(job, true, !problem, problem ? tr("Export failed: %1").arg(*problem)
-                                        : loudness ? tr("Exported to %1. Loudness: %2 LUFS").arg(shown(job.file), QLocale().toString(*loudness, 'f', 1))
-                                                   : tr("Exported to %1").arg(shown(job.file)));
+    QString result = problem ? tr("Export failed: %1").arg(*problem) : tr("Exported to %1").arg(shown(job.file));
+    if (!problem && loudness) {
+        result += tr(". Loudness: %1 LUFS").arg(QLocale().toString(*loudness, 'f', 1));
+        if (job.loudness != 0 && std::abs(*loudness - job.loudness) > .5) result += tr(", because the sound is too uneven or too quiet for %1").arg(job.loudness);
+    }
+    report(job, true, !problem, result);
 }
 
 std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& encoderFailed, std::optional<double>& loudness, std::stop_token stop) {
@@ -276,6 +318,7 @@ std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& enco
     MediaProcess media(mediaServices());
     Mixer mixer(soundFrom(media));
     mixer.load(job.sequence, job.paths);
+    mixer.setGain(job.gain);
     const auto pathOf = [&](const Asset& asset) {
         const auto found = std::ranges::find_if(sequence.assets, [&](const auto& entry) { return &entry.second == &asset; });
         return found == sequence.assets.end() ? std::filesystem::path{} : job.paths.at(found->first);
@@ -331,6 +374,7 @@ std::optional<QString> Exporter::writeSound(const Job& job, std::optional<double
     MediaProcess media(mediaServices());
     Mixer mixer(soundFrom(media));
     mixer.load(job.sequence, job.paths);
+    mixer.setGain(job.gain);
     const auto first = sampleBoundary(job.frames.start, sequence.rate, sequence.sampleRate);
     const auto last = sampleBoundary(job.frames.end, sequence.rate, sequence.sampleRate);
     constexpr std::int64_t each = 6; // bytes of a stereo sample

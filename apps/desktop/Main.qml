@@ -124,7 +124,7 @@ ApplicationWindow {
             if (exportOptions.words) return window.editor.exportSubtitles(selectedFile);
             player.pause();
             exporter.start(selectedFile, side.currentValue ?? 0, exportOptions.lossless || exportOptions.sound ? 1 : quality.currentValue,
-                           exportOptions.first, exportOptions.end);
+                           exportOptions.first, exportOptions.end, loudness.currentValue);
         }
     }
     Dialog {
@@ -182,6 +182,18 @@ ApplicationWindow {
                 valueRole: "value"
                 model: [{ text: qsTr("High"), value: 1 }, { text: qsTr("Medium"), value: 0.5 }, { text: qsTr("Small file"), value: 0.2 }]
                 Accessible.name: qsTr("Quality")
+            }
+            Label { text: qsTr("Loudness") }
+            ComboBox {
+                id: loudness
+                objectName: "loudness"
+                Layout.fillWidth: true
+                enabled: !exportOptions.words
+                textRole: "text"
+                valueRole: "value"
+                model: [{ text: qsTr("As in the edit"), value: 0 }, { text: qsTr("Online video, -14 LUFS"), value: -14 },
+                        { text: qsTr("Podcast, -16 LUFS"), value: -16 }, { text: qsTr("Television, -23 LUFS"), value: -23 }]
+                Accessible.name: qsTr("Loudness of the file")
             }
             Label { text: qsTr("Part") }
             ComboBox {
