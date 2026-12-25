@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <numbers>
+#include <string>
 #include <random>
 
 #include "core/edit/session.hpp"
@@ -43,6 +44,18 @@ Mixer mixer(const Edit& edit, const fs::path& file) {
     return made;
 }
 
+// The soft start and end of a sound that is cut off: a squared sine of 5 ms.
+double edge(std::int64_t since, std::int64_t left, int hz = 48000) {
+    const auto share = [&](std::int64_t samples) {
+        const double part = (static_cast<double>(samples) + .5) / (hz * .005);
+        return part >= 1 ? 1. : (1 - std::cos(std::numbers::pi * part)) / 2;
+    };
+    return share(since) * share(left);
+}
+constexpr std::int64_t never = 1 << 30;
+
+bool near(float got, double want, double soft) { return std::abs(static_cast<double>(got) - want * soft) <= (soft == 1 ? 0 : 1e-7); } // exact outside the edges
+
 } // namespace
 
 int main() {
@@ -67,7 +80,7 @@ int main() {
         return sample < 0 || sample >= length ? 0.f : noise.samples[static_cast<std::size_t>(sample * 2 + channel)];
     };
 
-    { // Same rate: exact copies, also reversed, with silence around.
+    { // Same rate: exact copies, also reversed, with silence around and soft cuts.
         Edit e = edit(Rational{25}, 48000);
         CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {5, 30}, Rational{1, 5}, Rational{1}, false}}));
         CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {30, 40}, Rational{1, 2}, Rational{1}, true}}));
@@ -77,10 +90,15 @@ int main() {
             CHECK(got && got->size() == static_cast<std::size_t>(count) * 2);
             for (int i = 0; i < count * 2; ++i) {
                 const std::int64_t n = first + i / 2;
-                float want = 0;
-                if (n >= 5 * 1920 && n < 30 * 1920) want = source(n - 5 * 1920 + 9600, i % 2);
-                else if (n >= 30 * 1920 && n < 40 * 1920) want = source(24000 + 40 * 1920 - 1 - n, i % 2);
-                CHECK((*got)[static_cast<std::size_t>(i)] == want);
+                double want = 0, soft = 1;
+                if (n >= 5 * 1920 && n < 30 * 1920) {
+                    want = static_cast<double>(source(n - 5 * 1920 + 9600, i % 2));
+                    soft = edge(n - 5 * 1920, 30 * 1920 - 1 - n);
+                } else if (n >= 30 * 1920 && n < 40 * 1920) {
+                    want = static_cast<double>(source(24000 + 40 * 1920 - 1 - n, i % 2));
+                    soft = edge(n - 30 * 1920, 40 * 1920 - 1 - n);
+                }
+                CHECK(near((*got)[static_cast<std::size_t>(i)], want, soft));
             }
         };
         check(0, 90000);
@@ -111,7 +129,8 @@ int main() {
         for (std::int64_t i = first * 2; i < last * 2; ++i) {
             const double moment = static_cast<double>(i / 2) / 48000 * 30000 / 1001 - 10;
             const double share = std::clamp(std::min(moment / 7, (40 - moment) / 12), 0., 1.);
-            CHECK(std::abs(static_cast<double>((*all)[static_cast<std::size_t>(i)]) - 1.5 * share * static_cast<double>((*full)[static_cast<std::size_t>(i)])) < 1e-6);
+            const double soft = edge(never, last - 1 - i / 2); // only without the fades, and not at the start of the file
+            CHECK(std::abs(static_cast<double>((*all)[static_cast<std::size_t>(i)]) * soft - 1.5 * share * static_cast<double>((*full)[static_cast<std::size_t>(i)])) < 1e-6);
         }
         std::vector<float> pieces;
         for (int at = 0; at < 90000; at += 1000) {
@@ -170,7 +189,7 @@ int main() {
         const LowCut filter(48000, 80);
         const auto want = filter.apply(noise.samples.data() + (24000 - filter.reach()) * 2, 24000, 48000);
         CHECK(got);
-        for (std::size_t i = 0; i < want.size(); ++i) CHECK((*got)[i] == want[i] / 2);
+        for (std::size_t i = 0; i < want.size(); ++i) CHECK(near((*got)[i], static_cast<double>(want[i] / 2), edge(static_cast<std::int64_t>(i / 2), 47999 - static_cast<std::int64_t>(i / 2))));
     }
 
     { // Each part of the tone changes its frequencies, by exactly its decibels, and no others.
@@ -649,7 +668,7 @@ int main() {
                     const double share = std::clamp((n - 19200) / 9600., 0., 1.) * std::numbers::pi / 2;
                     const double first = n < 28800 ? static_cast<double>(source(reversed ? 24000 + 19199 - n : 24000 + n, c)) : 0;
                     const double second = n >= 19200 ? static_cast<double>(source(48000 + n - 19200, c)) : 0;
-                    CHECK(std::abs(static_cast<double>((*all)[static_cast<std::size_t>(n * 2 + c)]) - (first * std::cos(share) + second * std::sin(share))) < 1e-6);
+                    CHECK(std::abs(static_cast<double>((*all)[static_cast<std::size_t>(n * 2 + c)]) - (edge(n, never) * first * std::cos(share) + edge(never, 47999 - n) * second * std::sin(share))) < 1e-6);
                 }
             std::vector<float> pieces;
             for (int at = 0; at < 48000; at += 1024) {
@@ -698,7 +717,7 @@ int main() {
             double gain = 1;
             for (std::size_t c = 0; c < 2; ++c) {
                 const double sum = static_cast<double>(wave.samples[at + c]) +
-                                   (both ? 4 * static_cast<double>(wave.samples[static_cast<std::size_t>(n - from) * 2 + c]) : 0);
+                                   (both ? edge(never, to - 1 - n) * 4 * static_cast<double>(wave.samples[static_cast<std::size_t>(n - from) * 2 + c]) : 0);
                 const double got = static_cast<double>((*all)[at + c]);
                 CHECK(std::abs(got) <= 1);
                 loudest = std::max(loudest, std::abs(got));
@@ -731,8 +750,10 @@ int main() {
         for (int n = 0; n < 96000; ++n)
             for (std::size_t c = 0; c < 2; ++c) {
                 const auto at = static_cast<std::size_t>(n) * 2 + c;
-                const float sum = wave.samples[at] + (n >= from && n < to ? 4 * wave.samples[at - static_cast<std::size_t>(from) * 2] : 0);
-                CHECK((*low)[at] == sum / 8);
+                const bool both = n >= from && n < to;
+                const double soft = both ? edge(never, to - 1 - n) : 1;
+                const float sum = wave.samples[at] + (both ? static_cast<float>(soft * 4 * static_cast<double>(wave.samples[at - static_cast<std::size_t>(from) * 2])) : 0);
+                CHECK(std::abs((*low)[at] - sum / 8) <= (soft == 1 ? 0 : 1e-7f));
             }
         m.setGain(8);
         const auto high = m.read(0, 96000);
@@ -749,6 +770,45 @@ int main() {
         CHECK(cut.apply(SplitClip{clip, 7}));
         CHECK(cut.session.snapshot()->tracks[0]->clips.size() == 2);
         CHECK(*mixer(whole, file).read(0, 60000) == *mixer(cut, file).read(0, 60000));
+    }
+
+    { // Which cuts are soft. The second clip starts at frame 10.
+        const Rational tenth(1, 10), after = tenth + Rational(2, 5); // 10 frames of 40 ms
+        const auto cut = [&](Clip first, Clip second) {
+            Edit e = edit(Rational{25}, 48000);
+            first.asset = second.asset = e.asset;
+            CHECK(e.apply(InsertClip{e.track, first}) && e.apply(InsertClip{e.track, second}));
+            const auto got = mixer(e, file).read(19200 - 300, 600);
+            CHECK(got);
+            std::string soft;
+            for (const int side : {0, 1}) {
+                // The fourth sample beside the cut keeps about 0.05 % of a soft edge.
+                const std::int64_t n = side ? 19203 : 19196;
+                const Clip& clip = side ? second : first;
+                const std::int64_t from = static_cast<std::int64_t>(clip.sourceIn.num()) * 48000 / clip.sourceIn.den(), begin = clip.frames.start * 1920, end = clip.frames.end * 1920;
+                const double raw = static_cast<double>(clip.levels.volume.num()) / static_cast<double>(clip.levels.volume.den()) * static_cast<double>(source(clip.reversed ? from + end - 1 - n : from + n - begin, 0));
+                const double is = static_cast<double>((*got)[static_cast<std::size_t>(n - 19200 + 300) * 2]);
+                CHECK(std::abs(raw) > .001);
+                soft += std::abs(is) < .01 * std::abs(raw) ? 's' : std::abs(is - raw) < 1e-6 ? '-' : '?';
+            }
+            return soft;
+        };
+        const Clip first{{}, {}, {}, {0, 10}, tenth, Rational{1}, false}, next{{}, {}, {}, {10, 20}, after, Rational{1}, false};
+        CHECK(cut(first, next) == "--");
+        const auto with = [](Clip clip, const auto& change) {
+            change(clip);
+            return clip;
+        };
+        CHECK(cut(first, with(next, [&](Clip& c) { c.sourceIn = after + Rational(1, 25); })) == "ss"); // a part was cut out
+        CHECK(cut(first, with(next, [&](Clip& c) { c.levels.volume = Rational(1, 2); })) == "ss"); // louder at once
+        CHECK(cut(first, with(next, [&](Clip& c) { c.levels.fadeOut = 5; })) == "--" && cut(with(first, [&](Clip& c) { c.levels.fadeIn = 5; }), next) == "--");
+        CHECK(cut(first, with(next, [&](Clip& c) { c.sourceIn = Rational{0}; })) == "s-"); // its file begins there
+        CHECK(cut(with(first, [&](Clip& c) { c.sourceIn = Rational(8, 5); }), next) == "-s"); // and ends there
+        CHECK(cut(with(first, [&](Clip& c) { c.reversed = true; }), next) == "ss");
+        // Backwards, the part after a cut lies before it in the file.
+        const auto back = [](Clip& c) { c.reversed = true; };
+        CHECK(cut(with(with(first, back), [&](Clip& c) { c.sourceIn = after; }), with(with(next, back), [&](Clip& c) { c.sourceIn = tenth; })) == "--");
+        CHECK(cut(with(with(first, back), [&](Clip& c) { c.sourceIn = Rational{0}; }), with(with(next, back), [&](Clip& c) { c.sourceIn = Rational(8, 5); })) == "--"); // both ends of the file
     }
 
     // Other rates and speeds: a tone stays a tone at the right frequency and time.
@@ -770,7 +830,7 @@ int main() {
             for (int c = 0; c < 2; ++c) {
                 const double into = static_cast<double>(reversed ? hz - 1 - n : n) / hz * pace;
                 worst = std::max(worst, std::abs(static_cast<double>((*all)[static_cast<std::size_t>(n * 2 + c)]) -
-                                                 tone(.1 + into, c ? 5000 : 1000)));
+                                                 edge(n, hz - 1 - n, hz) * tone(.1 + into, c ? 5000 : 1000)));
             }
         std::printf("%d Hz, speed %.2f: largest error %.1f dB\n", hz, pace, 20 * std::log10(worst / .5));
         CHECK(worst < .5e-4);
@@ -810,13 +870,14 @@ int main() {
         CHECK(got);
         for (int i = 0; i < 40000; ++i) {
             const std::int64_t n = 40000 + i / 2;
-            CHECK((*got)[static_cast<std::size_t>(i)] == (n < 48000 ? source(n, i % 2) + source(n + 48000, i % 2) : 0.f));
+            const double soft = n < 48000 ? edge(never, 47999 - n) : 1; // the other one ends with its file
+            CHECK(near((*got)[static_cast<std::size_t>(i)], n >= 48000 ? 0 : soft == 1 ? static_cast<double>(source(n, i % 2) + source(n + 48000, i % 2)) : (soft * static_cast<double>(source(n, i % 2)) + static_cast<double>(source(n + 48000, i % 2))) / soft, soft));
         }
         CHECK(m.read(-1, 10).error() == Error::InvalidArgument);
         std::stop_source stop;
         stop.request_stop();
         CHECK(m.read(0, 10, stop.get_token()).error() == Error::Cancelled);
-        CHECK((*m.read(0, 1))[0] == source(0, 0) + source(48000, 0)); // the cancelled read left no silence behind
+        CHECK(near((*m.read(300, 1))[0], static_cast<double>(source(300, 0) + source(48300, 0)), 1)); // the cancelled read left no silence behind
     }
     fs::remove_all(folder);
 }
