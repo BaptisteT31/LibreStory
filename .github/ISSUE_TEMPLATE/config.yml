@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: User guide
+    url: https://github.com/BaptisteT31/LibreStory/blob/main/docs/USER_GUIDE.md
+    about: How to make a first edit, and what each control does.
+  - name: Security policy
+    url: https://github.com/BaptisteT31/LibreStory/blob/main/SECURITY.md
+    about: Read this before you report a vulnerability. Do not put the details in an issue.

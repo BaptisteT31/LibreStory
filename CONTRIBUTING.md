@@ -1,6 +1,43 @@
 # Contributing to LibreStory
 
-LibreStory is in early development. The most useful contributions today are tests with real recordings, measurements on other hardware and reviews of the core.
+LibreStory is in early development and open to contributions of every size. You do not need to write C++ to help. Everyone follows the [code of conduct](CODE_OF_CONDUCT.md).
+
+## Ways to help
+
+| You want to | Do this |
+|---|---|
+| Try it on your computer | Build it, make an edit with your own recordings, and open a **Test report**. AMD graphics cards and other computers matter most, because only one laptop has been tested. |
+| Report a bug | Open a **Bug report** with the steps. |
+| Suggest a feature | Read the [roadmap](ROADMAP.md), then open a **Proposal**. |
+| Improve the documentation | Open a pull request. Small fixes need no issue. |
+| Write code | Follow [your first change](#your-first-change). |
+
+All of these start from [a new issue](https://github.com/BaptisteT31/LibreStory/issues/new/choose) or a pull request. Please write in English if you can. French is fine too.
+
+## Your first change
+
+1. For anything larger than a small fix, open an issue first and say that you want to work on it. This avoids work that cannot be merged.
+2. Fork the repository, clone your fork and create a branch from `main`.
+3. [Build and run the tests](#build-and-test-on-windows). The core needs neither Qt nor FFmpeg, so it is the easiest place to start.
+4. Make the change and its test, following the [rules for changes](#rules-for-changes).
+5. Add yourself to [AUTHORS](AUTHORS), and a line to the [changelog](CHANGELOG.md) if users will notice the change.
+6. Open a pull request against `main` and fill in its template. It is fine to open a draft early to ask for advice.
+
+No checks run on GitHub yet. Run `ctest` yourself and put the result in the pull request.
+
+## Where things are
+
+| Folder | Contents |
+|---|---|
+| `core/` | Time, edit commands, render plans and the project format. Standard C++ only. |
+| `engine/` | Reading, mixing, composing and writing media, with FFmpeg |
+| `platform/` | What depends on the operating system. Only Windows for now. |
+| `workers/` | The separate process that reads media files |
+| `apps/` | The desktop editor and the headless runner |
+| `tests/` | Tests, in folders named after what they check |
+| `scripts/` | Build, packaging and repository checks |
+| `docs/` | User guide, design, measurements and decisions |
+| `experiments/` | Trials that came before the editor. They are not part of it. |
 
 ## Build and test on Windows
 
@@ -21,7 +58,7 @@ The [Qt online installer](https://doc.qt.io/qt-6/get-and-install-qt.html) offers
 
 This builds and tests the debug and release configurations in `build/`. Use `-Fresh` to configure again from nothing, and `-Tools` or `-Compiler` for other locations.
 
-The presets also work directly when the tools are on `PATH`: `cmake --preset debug`, `cmake --build --preset debug`, `ctest --preset debug`. Other platforms are not tested yet.
+The presets also work directly when the tools are on `PATH`: `cmake --preset debug`, `cmake --build --preset debug`, `ctest --preset debug`. The project does not configure on Linux or macOS yet, because `platform/` only has a Windows layer.
 
 ## Build the desktop window
 
@@ -92,7 +129,7 @@ Run it with `--help` for the command list.
 
 Do not commit footage, recordings, project files or binaries. Tests generate their own material.
 
-Contributions are accepted under [GPL-3.0-only](LICENSE). Only submit work you have the right to license this way, and state the origin of any adapted code. New dependencies need an entry in the [license analysis](docs/LICENSE_ANALYSIS.md) first.
+Contributions are accepted under [GPL-3.0-only](LICENSE). You keep the copyright on your work, and there is no agreement to sign. Only submit work you have the right to license this way, and state the origin of any adapted code. New dependencies need an entry in the [license analysis](docs/LICENSE_ANALYSIS.md) first.
 
 ## Review and releases
 

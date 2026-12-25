@@ -1,0 +1,25 @@
+LibreStory authors and contributors
+
+This file credits the people who made LibreStory. The git history has the
+details: git shortlog -sn
+
+
+Maintainer
+
+Baptiste Teulier (@BaptisteT31)
+        Original author and current maintainer.
+
+
+Contributors
+
+Nobody else yet. Add yourself here in your first pull request, in
+alphabetical order. Use the name you want to be known by, then your GitHub
+login if you like, and one line about what you did. An email address is not
+needed. Tests, measurements, translations, documentation and design count
+as much as code.
+
+
+Other projects
+
+LibreStory uses FFmpeg and Qt, which have their own authors and licenses.
+See docs/LICENSE_ANALYSIS.md.

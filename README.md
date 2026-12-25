@@ -49,7 +49,11 @@ The five checks cover fractional frame rates, adjacent cuts, variable frame dura
 | How is it tested and measured? | [Testing strategy](docs/TESTING_STRATEGY.md) · [Performance targets](docs/PERFORMANCE_STRATEGY.md) |
 | What can we redistribute? | [License and provenance](docs/LICENSE_ANALYSIS.md) |
 
-See [how to contribute](CONTRIBUTING.md), the [security policy](SECURITY.md) and the [changelog](CHANGELOG.md). Keep private recordings and personal data out of reports.
+## Contribute
+
+Contributions are welcome, with or without code: tests on other computers, bug reports, documentation, ideas and fixes. [How to contribute](CONTRIBUTING.md) explains where to start, and the [authors](AUTHORS) file credits everyone who helped. The project has a [code of conduct](CODE_OF_CONDUCT.md), a [security policy](SECURITY.md) and a [changelog](CHANGELOG.md).
+
+Keep private recordings and personal data out of reports.
 
 ## License
 
