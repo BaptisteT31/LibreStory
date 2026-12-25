@@ -1,6 +1,6 @@
 # User guide
 
-How to make a first edit with LibreStory, from a recording to a video file. There is no installer yet, so [build the desktop window](../CONTRIBUTING.md#build-the-desktop-window) first.
+How to make a first edit with LibreStory, from a recording to a video file. There is no installer yet, so [build the desktop window](../CONTRIBUTING.md#build-the-desktop-window) first. The same page shows how to make a folder that starts with a double click.
 
 In the editor, press `F1` for the full list of keys.
 
