@@ -163,6 +163,8 @@ public:
     Q_INVOKABLE void setText(const QString& field, const QVariant& value);
     // Gives the other texts on the track the look and the place of the selected one.
     Q_INVOKABLE void styleTrack();
+    // Every part of the selected recording on the track goes where this one is.
+    Q_INVOKABLE void placeParts();
     // The same for a blurred rectangle.
     Q_INVOKABLE void addCover();
     Q_INVOKABLE void setCover(const QString& field, double percent);

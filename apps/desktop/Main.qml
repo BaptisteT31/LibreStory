@@ -1121,6 +1121,16 @@ ApplicationWindow {
                 }
             }
             Tool {
+                objectName: "placeParts"
+                Layout.columnSpan: 2
+                Layout.leftMargin: 8
+                visible: placing.file && placing.values.x !== undefined
+                text: qsTr("Same place for the recording")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Give every part of this recording on the track the place, size, crop, opacity and movement of this one")
+                onClicked: timeline.placeParts()
+            }
+            Tool {
                 objectName: "silences"
                 Layout.columnSpan: 2
                 Layout.leftMargin: 8
@@ -1523,6 +1533,30 @@ ApplicationWindow {
                 ToolTip.visible: hovered
                 ToolTip.text: qsTr("Keyboard shortcuts (F1)")
                 onClicked: keys.open()
+            }
+            ComboBox {
+                id: shape
+                objectName: "shape"
+                function refresh() {
+                    model = window.editor.shapes;
+                    currentIndex = window.editor.shape;
+                }
+                Layout.preferredWidth: 160
+                Layout.fillHeight: true
+                implicitHeight: 28
+                flat: true
+                focusPolicy: Qt.TabFocus // Space plays
+                visible: window.editor.open
+                enabled: !window.editor.readOnly
+                Accessible.name: qsTr("Shape of the picture")
+                ToolTip.visible: hovered && !popup.visible
+                ToolTip.text: qsTr("Shape of the picture. Vertical is for Shorts, TikTok and Reels. Then select a clip and click Fill")
+                Component.onCompleted: refresh()
+                onActivated: index => { window.editor.setShape(index); refresh(); timeline.forceActiveFocus(); }
+                Connections {
+                    target: window.editor
+                    function onShapeChanged() { shape.refresh(); }
+                }
             }
             ComboBox {
                 id: soundDevice

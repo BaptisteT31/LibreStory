@@ -3,6 +3,8 @@
 
 #include <QStringDecoder>
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <string_view>
 #include <set>
 #include <map>
@@ -165,7 +167,9 @@ void Editor::adopt(ProjectStore store, Session session, const std::filesystem::p
     session_ = std::move(session);
     folder_ = folder;
     ++project_;
+    original_ = {session_->snapshot()->width, session_->snapshot()->height};
     findMissing();
+    Q_EMIT shapeChanged();
 }
 
 void Editor::findMissing() {
@@ -343,8 +347,10 @@ bool Editor::insert(const std::filesystem::path& file, const MediaSource& source
         Sequence sequence = *before;
         sequence.rate = source.frameRate;
         const auto side = [](int pixels) { return std::clamp((pixels + 1) / 2 * 2, 16, 16384); };
-        sequence.width = side(source.width);
-        sequence.height = side(source.height);
+        if (QSize(sequence.width, sequence.height) == original_) { // else a shape was chosen before
+            sequence.width = side(source.width);
+            sequence.height = side(source.height);
+        }
         auto adapted = Session::restore(std::move(sequence), next.revision() + 1, next.nextId());
         if (!adapted) return say(explain(adapted.error()), false);
         next = std::move(adapted).value();
@@ -426,6 +432,10 @@ bool Editor::insert(const std::filesystem::path& file, const MediaSource& source
     const auto change = next.apply(next.revision(), inserts);
     if (!change) return say(explain(change.error()), false);
     session_ = std::move(next);
+    if (const QSize size(sequence()->width, sequence()->height); size != QSize(before->width, before->height)) {
+        original_ = size;
+        Q_EMIT shapeChanged();
+    }
     if (!finish(change)) return false;
     if (saved())
         say(tr("%1 imported").arg(QString::fromStdWString(file.filename().wstring())) +
@@ -592,6 +602,50 @@ bool Editor::setMarker(std::int64_t frame, const std::optional<QString>& name) {
     if (const auto stored = store_->save(*session_); !stored)
         return say(tr("The edit is not saved yet. %1").arg(explain(stored.error())), true);
     return say({}, true);
+}
+
+namespace {
+
+constexpr std::array<QSize, 4> usualShapes{QSize{16, 9}, QSize{9, 16}, QSize{1, 1}, QSize{4, 5}};
+
+}
+
+std::vector<QSize> Editor::sizes() const {
+    const auto now = sequence();
+    if (!now) return {};
+    const int side = std::min(now->width, now->height);
+    const auto even = [](double pixels) { return static_cast<int>(std::lround(pixels / 2)) * 2; };
+    std::vector<QSize> result;
+    for (const QSize& shape : usualShapes) {
+        const double part = static_cast<double>(side) / std::min(shape.width(), shape.height());
+        result.emplace_back(even(shape.width() * part), even(shape.height() * part));
+    }
+    if (std::ranges::find(result, original_) == result.end()) result.push_back(original_);
+    return result;
+}
+
+QStringList Editor::shapes() const {
+    QStringList names{tr("Wide 16:9"), tr("Vertical 9:16"), tr("Square 1:1"), tr("Portrait 4:5")};
+    if (const auto all = sizes(); static_cast<qsizetype>(all.size()) > names.size()) names.push_back(tr("Original %1 x %2").arg(original_.width()).arg(original_.height()));
+    return names;
+}
+
+int Editor::shape() const {
+    const auto now = sequence();
+    const auto all = sizes();
+    return now ? static_cast<int>(std::ranges::find(all, QSize(now->width, now->height)) - all.begin()) : -1;
+}
+
+bool Editor::setShape(int position) {
+    const auto all = sizes();
+    if (position < 0 || position >= static_cast<int>(all.size()) || position == shape()) return false;
+    if (readOnly()) return say(tr("This project is read-only"), false);
+    const QSize size = all[static_cast<std::size_t>(position)];
+    if (const auto set = session_->setCanvas(size.width(), size.height()); !set) return say(explain(set.error()), false);
+    Q_EMIT shapeChanged();
+    if (const auto stored = store_->save(*session_); !stored)
+        return say(tr("The edit is not saved yet. %1").arg(explain(stored.error())), true);
+    return say(tr("The picture is now %1 x %2").arg(size.width()).arg(size.height()), true);
 }
 
 bool Editor::undo() { return canUndo() && finish(session_->undo(session_->revision())); }

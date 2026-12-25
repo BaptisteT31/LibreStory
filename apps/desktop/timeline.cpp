@@ -1004,6 +1004,18 @@ void Timeline::styleTrack() {
     else if (editor_->apply(StyleTexts{selected_})) editor_->tell(tr("%n text(s) now look like this one", nullptr, static_cast<int>(changed)));
 }
 
+void Timeline::placeParts() {
+    const auto current = chosen();
+    if (grade().isEmpty()) return; // no picture from a file
+    const auto before = editor_->sequence();
+    const auto changed = std::ranges::count_if(before->tracks[current->track]->clips, [&](const Clip& clip) {
+        return clip.asset == current->clip.asset && clip.text.content.empty() && !clip.cover &&
+               (clip.placement != current->clip.placement || clip.path != current->clip.path || clip.smooth != current->clip.smooth);
+    });
+    if (changed == 0) editor_->tell(tr("The other parts of this recording are already there"));
+    else if (editor_->apply(PlaceLike{selected_})) editor_->tell(tr("%n part(s) moved to the place of this one", nullptr, static_cast<int>(changed)));
+}
+
 void Timeline::write(qlonglong id, const QString& content) {
     const auto sequence = editor_ ? editor_->sequence() : nullptr;
     if (!sequence || content.isEmpty()) return;
