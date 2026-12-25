@@ -596,6 +596,17 @@ struct Builder {
         each(command.clips, [&](Clip& clip) { clip.grade = command.grade; });
     }
 
+    void operator()(const StyleClips& command) {
+        const std::set<ClipId> pictures = [&] {
+            std::set<ClipId> ids;
+            for (const auto& track : sequence.tracks)
+                if (track->kind == TrackKind::Video)
+                    for (const Clip& clip : track->clips) ids.insert(clip.id);
+            return ids;
+        }();
+        each(command.clips, [&](Clip& clip) { clip = styled(pictures.contains(clip.id) ? TrackKind::Video : TrackKind::Audio, clip, command.like); });
+    }
+
     void operator()(const SetBlend& command) {
         each(command.clips, [&](Clip& clip) { clip.blend = command.blend; });
     }
@@ -818,6 +829,38 @@ private:
 };
 
 } // namespace
+
+Clip styled(TrackKind kind, Clip clip, const std::vector<std::pair<TrackKind, Clip>>& like) {
+    const auto sort = [](TrackKind track, const Clip& c) { return std::tuple{track, !c.text.content.empty(), bool(c.cover)}; };
+    const auto found = std::ranges::find_if(like, [&](const auto& other) { return sort(other.first, other.second) == sort(kind, clip); });
+    if (found == like.end()) return clip;
+    const Clip& from = found->second;
+    const bool same = from.asset == clip.asset;
+    if (kind == TrackKind::Audio) {
+        Levels levels = from.levels;
+        levels.fadeIn = clip.levels.fadeIn;
+        levels.fadeOut = clip.levels.fadeOut;
+        levels.crossfade = clip.levels.crossfade;
+        levels.keepPitch = clip.levels.keepPitch;
+        levels.line = clip.levels.line;
+        if (!same) {
+            levels.even = clip.levels.even;
+            levels.usual = clip.levels.usual;
+        }
+        clip.levels = levels;
+        return clip;
+    }
+    clip.placement = from.placement;
+    clip.path = same ? from.path : std::vector<Pose>{};
+    clip.smooth = same && from.smooth;
+    clip.grade = from.grade;
+    clip.blend = from.blend;
+    clip.cover = from.cover;
+    const std::string content = std::move(clip.text.content);
+    clip.text = from.text;
+    clip.text.content = content;
+    return clip;
+}
 
 std::int64_t lengthOf(const Sequence& sequence) {
     std::int64_t end = 0;

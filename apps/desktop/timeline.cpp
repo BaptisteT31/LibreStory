@@ -963,6 +963,24 @@ void Timeline::paste() {
     revealSelected();
 }
 
+void Timeline::pasteSettings() {
+    if (!chosen() || copies_.empty()) return;
+    std::vector<std::pair<TrackKind, Clip>> like;
+    std::vector<ClipId> clips;
+    int changed = 0;
+    for (const auto& track : editor_->sequence()->tracks)
+        for (const auto& [own, clip] : copies_)
+            if (own == track->id) like.emplace_back(track->kind, clip);
+    for (const auto& track : editor_->sequence()->tracks)
+        for (const Clip& clip : track->clips)
+            if (follows(clip)) {
+                clips.push_back(clip.id);
+                changed += styled(track->kind, clip, like) != clip;
+            }
+    if (changed == 0) editor_->tell(tr("Nothing to change: these clips are of another kind, or they have the copied settings already"));
+    else if (editor_->apply(StyleClips{like, clips})) editor_->tell(tr("%n clip(s) have the copied settings now", nullptr, changed));
+}
+
 void Timeline::addText() {
     if (!editor_) return;
     if (const auto added = editor_->addText(playhead_, tr("Text"))) {

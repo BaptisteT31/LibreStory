@@ -912,6 +912,21 @@ int main(int argc, char** argv) {
         timeline->goTo(300);
         press(Qt::Key_V);
         CHECK(clips(editor, 2)[4].frames == (Range{330, 360}) && clips(editor, 2)[4].levels.crossfade == 5);
+        // Only the settings, for both clips of a linked pair.
+        CHECK(editor.apply(SetGrade{{clips(editor, 0)[0].id}, {Rational(1, 4), {}, {}, {}}}));
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(15, 0));
+        press(Qt::Key_C);
+        const Clip pictureTo = clips(editor, 0).back(), soundTo = clips(editor, 2).back();
+        CHECK(pictureTo.grade == Grade{} && pictureTo.link && pictureTo.link == soundTo.link);
+        CHECK(editor.apply(SetVolume{{soundTo.id}, Rational{2}}));
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(static_cast<int>(pictureTo.frames.start) + 5, 0));
+        CHECK(timeline->selected() == pictureTo.id);
+        const auto several = clips(editor, 0).size();
+        QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier | Qt::ShiftModifier);
+        CHECK(clips(editor, 0).size() == several && clips(editor, 0).back().grade.brightness == Rational(1, 4) && clips(editor, 2).back().levels.volume == Rational(1, 2));
+        CHECK(clips(editor, 0).back().frames == pictureTo.frames && editor.saved() && editor.message().contains(QStringLiteral("2")));
+        QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier | Qt::ShiftModifier);
+        CHECK(editor.message().contains(QStringLiteral("Nothing to change")) && clips(editor, 0).size() == several);
         // Another project has other files.
         CHECK(editor.openProject(folder) && !timeline->canPaste());
     }

@@ -166,6 +166,8 @@ public:
     Q_INVOKABLE void cutSelected();
     // Adds them at the playhead, selects them and goes to their end. See Editor::paste().
     Q_INVOKABLE void paste();
+    // Gives the selected clips the settings of the copied ones instead. See styled().
+    Q_INVOKABLE void pasteSettings();
     bool canPaste() const { return !copies_.empty(); }
     // Adds a text at the playhead and selects it.
     Q_INVOKABLE void addText();
