@@ -52,7 +52,8 @@ class Timeline : public QQuickItem {
     Q_PROPERTY(QVariantMap line READ line NOTIFY selectionChanged)
     // True if an empty part of a track is selected.
     // Their `count`, whether the user picked `several`, and whether they are `linkable`,
-    // or `linked` and can be separated.
+    // or `linked` and can be separated. The `name` of the last one, and whether it has a
+    // `partner`, a linked sound for a picture or the other way round.
     Q_PROPERTY(QVariantMap selection READ selection NOTIFY selectionChanged)
     Q_PROPERTY(bool gapSelected READ gapSelected NOTIFY selectionChanged)
     // No new thumbnails are read meanwhile.
@@ -159,6 +160,13 @@ public:
     // One value of levels(). A fade is cut to the room that the other one leaves. A low
     // cut and an even level go to all parts of the same recording on the track.
     Q_INVOKABLE void setLevel(const QString& field, double value);
+    // One value of text(), levels(), grade(), cover() or placement(), whichever has it.
+    Q_INVOKABLE void set(const QString& field, double value);
+    // The same during a drag. Each step replaces the one before, so one undo takes the
+    // whole drag back.
+    Q_INVOKABLE void adjust(const QString& field, double value, bool first);
+    // Selects the partner, see selection().
+    Q_INVOKABLE void pickPartner();
     // Gives the selected sound the volume that brings its loudness to a target in LUFS.
     // All parts of the same recording on the track count together and get one volume.
     Q_INVOKABLE void setLoudness(double target);
@@ -356,6 +364,8 @@ private:
     };
     // The pictures along a clip, inside a frame. Adds what is still to be read.
     void film(const Sequence&, const Clip&, const QRectF& frame, qreal shift, std::vector<Tile>&, std::vector<Thumbnails::Key>& wanted) const;
+    std::optional<Clip> partner() const;
+    std::optional<std::uint64_t> adjusted_; // the revision after the last step of adjust()
     bool playing_ = false;
     Thumbnails thumbnails_;
 };

@@ -105,3 +105,4 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - The drawing and the loudness of a sound are kept on the disk, so a project that was open before no longer reads its recordings again.
 - Clips show their names and small pictures of what they contain, and so does the list of media.
 - HDR recordings, such as those of a phone or of a game in HDR, no longer look pale. They get the colors of a usual screen, in the preview and in exported files.
+- The values of a clip are on tabs, with sliders. What was changed is orange and has a button that brings the usual value back.

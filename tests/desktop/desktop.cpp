@@ -263,7 +263,7 @@ void looksOfLetters(Editor& editor, Timeline& timeline, QQuickWindow& window, QP
     timeline.setText(QStringLiteral("font"), QStringLiteral("Not A Font"));
     CHECK(item("font")->property("displayText") == QStringLiteral("Not A Font (missing)"));
     timeline.setText(QStringLiteral("font"), QStringLiteral("Arial"));
-    CHECK(item("font")->property("displayText") == QStringLiteral("Arial") && item("bold")->property("checked").toBool() && item("letterEdge")->property("value") == 12);
+    CHECK(item("font")->property("displayText") == QStringLiteral("Arial") && item("bold")->property("checked").toBool() && item("letterEdge")->property("value") == 120);
     const Text now = editor.sequence()->tracks[1]->clips[0].text;
     CHECK(now.font == "Arial" && now.bold && now.outline == Rational(3, 25) && now.outlineColor == 0x102030);
     QTest::qWait(300);
@@ -436,6 +436,29 @@ int main(int argc, char** argv) {
     };
     const auto at = [&](std::int64_t frame, std::size_t track) {
         return timeline->mapToScene(timeline->position(frame, track)).toPoint();
+    };
+    // The values of the selected clip lie on tabs.
+    const auto tab = [&](const char* name, std::source_location where = std::source_location::current()) {
+        const QString wanted = QLatin1String(name) + QStringLiteral("Tab");
+        const auto spot = [&] {
+            const auto* head = named(window->contentItem(), wanted);
+            return head && head->isVisible() ? head->mapToScene({head->width() / 2, head->height() / 2}).toPoint() : QPoint();
+        };
+        // The tabs of another clip are laid out with the next picture.
+        QPoint before;
+        for (int still = 0, i = 0; still < 4 && i < 400; ++i) {
+            QTest::qWait(10);
+            const QPoint now = spot();
+            still = !now.isNull() && now == before ? still + 1 : 0;
+            before = now;
+        }
+        QTest::mouseClick(window, Qt::LeftButton, {}, before);
+        auto* head = named(window->contentItem(), wanted);
+        if (!head || !QTest::qWaitFor([&] { return head->property("current").toBool(); }, 2000)) {
+            std::fprintf(stderr, "Line %u: no tab %s\n", static_cast<unsigned>(where.line()), name);
+            std::exit(1);
+        }
+        QTest::qWait(20);
     };
     save("window-empty.png");
     CHECK(window->title() == QStringLiteral("LibreStory") && editor.recent().isEmpty() && editor.name().isEmpty());
@@ -1347,6 +1370,7 @@ int main(int argc, char** argv) {
             pull(QPointF(0, -40) * unit);
             CHECK(onScreen() == 0);
             auto* moving = field("moving");
+            tab("image");
             CHECK(moving && moving->isVisible() && moving->isEnabled() && !moving->property("checked").toBool() && !field("removePoint")->isVisible());
             CHECK(QMetaObject::invokeMethod(moving, "click") && moving->property("checked").toBool() && cover().path.size() == 1 && onScreen() == 0);
             const double begun = centre();
@@ -1590,6 +1614,7 @@ int main(int argc, char** argv) {
                 timeline->setGrade(QStringLiteral("warmth"), 100);
                 CHECK(clips(editor, 0).size() == 2 && std::ranges::all_of(clips(editor, 0), [](const Clip& c) { return c.grade == Grade{Rational(1, 2), {}, {}, Rational{1}}; }));
                 auto* bright = named(window->contentItem(), QStringLiteral("brightness"));
+                tab("color");
                 CHECK(bright && bright->isVisible() && bright->property("value") == 500);
                 const QColor warm = middle();
                 CHECK(warm.green() > plain.green() + 5 && warm.red() > warm.green() + 5 && warm.blue() < warm.green() - 5);
@@ -1645,6 +1670,7 @@ int main(int argc, char** argv) {
                     timeline->setGrade(QStringLiteral("noBlue"), 0);
                     CHECK(middle() == hidden);
                     auto* blend = named(window->contentItem(), QStringLiteral("blend"));
+                    tab("image");
                     CHECK(blend && blend->isVisible() && blend->property("currentIndex") == 0 && timeline->blend() == 0);
                     const auto screened = [](int a, int b) { return 255 - (255 - a) * (255 - b) / 255; };
                     timeline->setBlend(static_cast<int>(Blend::Screen));
@@ -1717,6 +1743,13 @@ int main(int argc, char** argv) {
             CHECK(editor.sequence()->tracks.size() == 4 && clips(editor, 2).size() == 1 && clips(editor, 3).size() == 1);
             CHECK(clips(editor, 2)[0].frames == (Range{20, 110}) && clips(editor, 3)[0].frames == (Range{20, 110}) && clips(editor, 2)[0].link == clips(editor, 3)[0].link);
             CHECK(editor.sequence()->assets.size() == assets && timeline->playhead() == 20 && onScreen() == 0);
+            // The tab of the linked sound selects it, and one of the picture comes back.
+            QTest::mouseClick(window, Qt::LeftButton, {}, at(30, 2));
+            CHECK(timeline->selected() == clips(editor, 2)[0].id);
+            tab("sound");
+            CHECK(timeline->selected() == clips(editor, 3)[0].id && named(window->contentItem(), QStringLiteral("volume"))->isVisible());
+            tab("color");
+            CHECK(timeline->selected() == clips(editor, 2)[0].id && named(window->contentItem(), QStringLiteral("brightness"))->isVisible());
             // Where the top track has room, there is no new one.
             goTo(110);
             press("put0");
@@ -1967,6 +2000,7 @@ int main(int argc, char** argv) {
         QTest::mouseClick(window, Qt::LeftButton, {}, at(5, 0));
         auto* speed = named(window->contentItem(), QStringLiteral("speed"));
         auto* backwards = named(window->contentItem(), QStringLiteral("reversed"));
+        tab("time");
         CHECK(speed && speed->property("value") == 1000 && backwards && !backwards->property("checked").toBool());
         timeline->setLevel(QStringLiteral("speed"), 200);
         CHECK(clips(editor, 0)[0].frames == (Range{0, 20}) && speed->property("value") == 2000 && goTo(5) == 10);
@@ -2058,6 +2092,7 @@ int main(int argc, char** argv) {
             for (const char* c = value; *c; ++c) QTest::keyClick(window, *c);
             QTest::keyClick(window, Qt::Key_Return);
         };
+        tab("image");
         type("opacity", "0");
         CHECK(clips(editor, 1)[0].placement.opacity == Rational{0} && onScreen() == 12);
         type("opacity", "100");
@@ -2069,6 +2104,31 @@ int main(int argc, char** argv) {
         CHECK(named(window->contentItem(), QStringLiteral("right"))->property("value") == 0); // shows what is stored
         QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
         CHECK(clips(editor, 1)[0].placement == Placement{} && timeline->placement()[QStringLiteral("left")] == 0.);
+        { // The slider shows each step on the picture, and all of them are one edit.
+            const auto unmoved = digest(*editor.sequence());
+            auto* slider = named(window->contentItem(), QStringLiteral("opacitySlider"));
+            auto* reset = named(window->contentItem(), QStringLiteral("opacityReset"));
+            CHECK(slider && reset && !reset->isEnabled() && slider->property("value") == 1.);
+            const QSize small = window->size();
+            window->resize(1100, 680);
+            QTest::qWait(200);
+            const auto along = [&](double part) { return slider->mapToScene({6 + part * (slider->width() - 12), slider->height() / 2}).toPoint(); };
+            QTest::mousePress(window, Qt::LeftButton, {}, along(1));
+            for (const double part : {.8, .5}) {
+                QTest::mouseMove(window, along(part));
+                wait([&] { return std::abs(timeline->placement()[QStringLiteral("opacity")].toDouble() - 100 * part) < 200 / slider->width(); }); // two pixels
+            }
+            QTest::mouseMove(window, along(0));
+            QTest::mouseRelease(window, Qt::LeftButton, {}, along(0)); // at once, before the next step
+            CHECK(clips(editor, 1)[0].placement.opacity == Rational{0} && onScreen() == 12 && reset->isEnabled());
+            save("window-slider.png");
+            CHECK(editor.undo() && digest(*editor.sequence()) == unmoved && !reset->isEnabled() && slider->property("value") == 1. && editor.redo());
+            // The button beside it brings the usual value back.
+            QTest::mouseClick(window, Qt::LeftButton, {}, reset->mapToScene({9, 13}).toPoint());
+            CHECK(clips(editor, 1)[0].placement == Placement{} && !reset->isEnabled() && editor.undo() && editor.undo() && digest(*editor.sequence()) == unmoved);
+            window->resize(small);
+            QTest::qWait(200);
+        }
         CHECK(clips(editor, 0)[0].placement == Placement{});
         // The mouse in the preview: one drag moves, a corner resizes, and each is one edit.
         QTest::mouseClick(window, Qt::LeftButton, {}, at(12, 1));
@@ -2262,6 +2322,7 @@ int main(int argc, char** argv) {
             CHECK(editor.undo() && under->property("value") == 0);
             // A new speed keeps the pitch, until the box is cleared. It stays cleared at the next speed.
             auto* pitch = named(window->contentItem(), QStringLiteral("keepPitch"));
+            tab("time");
             CHECK(pitch && !pitch->isVisible());
             const auto keeps = [&] {
                 const Clip chosenPart = *std::ranges::find(clips(editor, 2), timeline->selected(), &Clip::id);
@@ -2596,6 +2657,7 @@ int main(int argc, char** argv) {
             CHECK(editor.openProject(url("loud")));
             timeline->goTo(349);
             QTest::mouseClick(window, Qt::LeftButton, {}, at(20, 0));
+            tab("sound");
             CHECK(field("loudness")->isVisible());
             // The field follows when the file is read. The quiet half counts too, because
             // it is not 10 below the mean: -40 and -30 together are -32.6.
@@ -2926,7 +2988,7 @@ int main(int argc, char** argv) {
         // Enter goes to the values, and Escape comes back.
         key(Qt::Key_Return);
         QQuickItem* field = window->activeFocusItem();
-        auto* fields = window->findChild<QQuickItem*>(QStringLiteral("content"))->parentItem();
+        auto* fields = window->findChild<QQuickItem*>(QStringLiteral("content"))->parentItem()->parentItem()->parentItem();
         CHECK(field && field != timeline && fields->isAncestorOf(field));
         key(Qt::Key_Escape);
         CHECK(timeline->hasActiveFocus());
@@ -3295,20 +3357,20 @@ int main(int argc, char** argv) {
         save("window-panels.png");
         // The picture keeps its room, and the tracks theirs.
         drag("mediaGrip", {900, 0});
-        CHECK(size("media").width() == 1100 - 280 - 320);
+        CHECK(size("media").width() == 1100 - 330 - 320);
         drag("tracksGrip", {0, 400});
         const double below = timeline->mapToScene({0, static_cast<double>(timeline->trackNames().size()) * timeline->rowHeight()}).y();
         CHECK(timeline->height() < high + 50 && below <= window->findChild<QQuickItem*>(QStringLiteral("soundDevice"))->mapToScene({0, 0}).y());
         // A smaller window shows less without forgetting the size.
         window->resize(1000, 640);
-        wait([&] { return size("media").width() == 400; });
+        wait([&] { return size("media").width() == 350; });
         window->resize(1100, 640);
-        wait([&] { return size("media").width() == 500; });
+        wait([&] { return size("media").width() == 450; });
         item("mediaGrip")->forceActiveFocus();
         QTest::keyClick(window, Qt::Key_Left);
-        CHECK(size("media").width() == 480);
+        CHECK(size("media").width() == 430);
         // They are there again at the next start.
-        wait([&] { return QSettings().value(QStringLiteral("panels/media")).toDouble() == 480; });
+        wait([&] { return QSettings().value(QStringLiteral("panels/media")).toDouble() == 430; });
         {
             Editor other(files);
             QQmlApplicationEngine again;
@@ -3318,7 +3380,7 @@ int main(int argc, char** argv) {
             auto* reopened = qobject_cast<QQuickWindow*>(again.rootObjects().constFirst());
             CHECK(QTest::qWaitForWindowExposed(reopened) && other.openProject(QUrl::fromLocalFile(third.path())));
             QTest::qWait(50);
-            CHECK(named(reopened->contentItem(), QStringLiteral("media"))->width() == 480);
+            CHECK(named(reopened->contentItem(), QStringLiteral("media"))->width() == 430);
         }
         for (const char* name : {"mediaGrip", "fieldsGrip", "tracksGrip"}) twice(name);
         CHECK(size("media").width() == 200 && view->size() == seen && timeline->height() == high);

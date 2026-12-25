@@ -982,6 +982,40 @@ void Timeline::setLevel(const QString& name, double value) {
     else Q_EMIT selectionChanged(); // the field shows what is stored
 }
 
+void Timeline::set(const QString& name, double value) {
+    if (text().contains(name)) setText(name, value);
+    else if (levels().contains(name)) setLevel(name, value);
+    else if (grade().contains(name)) setGrade(name, value);
+    else if (cover().contains(name)) setCover(name, value);
+    else place(name, value);
+}
+
+void Timeline::adjust(const QString& name, double value, bool first) {
+    if (!editor_) return;
+    if (!first && adjusted_ == editor_->revision()) editor_->undo();
+    adjusted_.reset();
+    const std::uint64_t before = editor_->revision();
+    set(name, value);
+    if (editor_->revision() != before) adjusted_ = editor_->revision();
+}
+
+std::optional<Clip> Timeline::partner() const {
+    const auto current = chosen();
+    if (!current || !current->clip.link) return std::nullopt;
+    const auto sequence = editor_->sequence();
+    for (const auto& track : sequence->tracks)
+        if (track->kind != sequence->tracks[current->track]->kind)
+            for (const Clip& clip : track->clips)
+                if (clip.link == current->clip.link && !clip.cover && clip.text.content.empty()) return clip;
+    return std::nullopt;
+}
+
+void Timeline::pickPartner() {
+    if (const auto other = partner()) choose(*other, false);
+    Q_EMIT selectionChanged();
+    update();
+}
+
 QVariantMap Timeline::text() const {
     const auto current = chosen();
     if (!current || current->clip.text.content.empty()) return {};
@@ -1487,7 +1521,8 @@ QVariantMap Timeline::selection() const {
     }
     const bool one = links.size() == 1 && !links.contains(0);
     return {{QStringLiteral("count"), count}, {QStringLiteral("several"), !others_.empty()}, {QStringLiteral("linkable"), !one && count > 1 && tracks == count},
-            {QStringLiteral("linked"), links.size() > 1 || one}};
+            {QStringLiteral("linked"), links.size() > 1 || one}, {QStringLiteral("partner"), partner().has_value()},
+            {QStringLiteral("name"), chosen() ? label(*sequence, chosen()->clip) : QString()}};
 }
 
 void Timeline::selectFrom(qint64 frame) {
