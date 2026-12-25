@@ -6,12 +6,12 @@ In the editor, press `F1` for the full list of keys.
 
 ## Make a first edit
 
-1. Click **New…** and choose an empty folder for the project.
-2. Click **Import…** and choose your recording, or drop the file on the window. The first video sets the size and the frame rate of the edit.
-3. Press `Space` to play and to stop. Click on the timeline to go to a place.
+1. Click **New project** and choose an empty folder for the project.
+2. Click **Import** and choose your recording, or drop the file on the window. The first video sets the size and the frame rate of the edit.
+3. Press `Space` or the round button to play and to stop. Click on the timeline, or drag over its times, to go to a place.
 4. Click a clip where you want to cut and press `S`.
 5. Click the part that you do not want and press `Shift+Delete`. What follows moves back.
-6. Click **Export…**, keep **MP4, for sharing** and choose the name of the file.
+6. Click **Export** at the top right, keep **MP4, for sharing** and choose the name of the file.
 
 Every edit is saved at once. The line at the bottom says "All changes saved". `Ctrl+Z` takes an edit back.
 
@@ -26,7 +26,7 @@ Each clip shows its name, and a video clip also shows small pictures of what it 
 | To do this | Do that |
 |---|---|
 | Go to an exact time | Press `G` or click the time, and type `1:15.5`, `+2` for two seconds later or `120f` for a frame |
-| Zoom | `Ctrl` and the mouse wheel, or `+` and `-`. `Z` shows the whole edit |
+| Zoom | `Ctrl` and the mouse wheel, `+` and `-`, or the buttons above the track names. `Z` shows the whole edit |
 | Move a clip | Drag it. It jumps to nearby cuts, and `Shift` stops that |
 | Shorten or extend a clip | Drag its left or right edge, or press `Q` or `W` to bring that edge to the playhead |
 | Show other tracks, if they do not all fit | `Shift` and the mouse wheel, or the bar at the right |
@@ -38,9 +38,9 @@ Each clip shows its name, and a video clip also shows small pictures of what it 
 | Show another part of the file in the same place | Drag the clip with `Alt`, or press `X` or `C` |
 | Hold a picture | Select the clip and press `H` at that moment. Then set **Stands still** |
 | Close a gap | Click the gap and press `Delete` |
-| Edit picture and sound apart | Right-click the clip and choose **Unlink** |
-| Link them again | Select both and choose **Link** |
-| Hide or mute a track, show or play only that one, or lock it | **M**, **S** and **L** beside its name |
+| Edit picture and sound apart | Right-click the clip and choose **Clip**, then **Unlink** |
+| Link them again | Select both and choose **Clip**, then **Link** |
+| Hide or mute a track, show or play only that one, or lock it | The eye or the speaker, **S** and the lock beside its name |
 | Remember a place | `M` adds a marker. Double-click the marker to name it |
 
 A right click opens a menu with what is possible at that place.
@@ -64,22 +64,22 @@ Drag a slider, or type a number in the box beside it. A value that you changed i
 
 The meter beside the picture shows the level of the whole edit.
 
-If a recording has several sounds, such as a game and a microphone, the first one plays. The others are on muted tracks, up to eight sounds in all. Click **M** to hear them.
+If a recording has several sounds, such as a game and a microphone, the first one plays. The others are on muted tracks, up to eight sounds in all. Click their speaker to hear them.
 
 ## Work on the picture
 
 Click a picture clip, then drag the picture or one of its corners in the preview. Its values are on the tabs **Picture**, **Color** and **Time**.
 
-- **Vertical video:** choose **Vertical 9:16** at the bottom right, for Shorts, TikTok or Reels. Then select a clip and click **Fill**. The other shapes work the same way. A change of shape is not undone with `Ctrl+Z`: choose the old shape again.
+- **Vertical video:** choose **Vertical 9:16** below the picture, for Shorts, TikTok or Reels. Then select a clip and click **Fill**. The other shapes work the same way. A change of shape is not undone with `Ctrl+Z`: choose the old shape again.
 - **Same place for the recording:** once one part of a recording is where you want it, such as your camera in a corner, this button puts all its other parts on the track there.
 - **Colors:** **Brightness**, **Contrast**, **Saturation** and **Warmth** change every part of the recording on the track. **Dark parts** and **Light parts** change only the shadows or the sky: raise the dark parts to see more of a dark game.
-- **Histogram:** press `V` to see how bright the picture is. Dark values are at the left. If everything is squeezed together, raise the contrast. If "White" gets orange, bright parts lose their details.
+- **Histogram:** press `V` or the button below the picture to see how bright the picture is. Dark values are at the left. If everything is squeezed together, raise the contrast. If "White" gets orange, bright parts lose their details.
 - **Green screen:** put your camera on a track above the game and set **No green** to 50. Raise it if some green stays, and lower it if parts of you disappear. **No blue** does the same for a blue screen.
 - **Fire, smoke or a texture on top:** put it on a track above and choose **Screen** or **Add** under **Blend** to hide its black. **Multiply** hides white, for a drawing on paper, and **Overlay** adds contrast. The lowest track has only black below it, so Multiply makes it black.
 - **Text:** `T` adds five seconds of text at the playhead. Write at the right. Choose the font there too, and set **Outline** to about 10 so that the words can be read on any picture. A font belongs to your computer: a project that is opened on another one without it shows another font.
 - **Pictures:** import a PNG or JPEG file, such as a logo or a screenshot. It lasts 5 seconds, and you can drag its edges as far as you like. A small one keeps its size, and a transparent one shows what is below it. A picture does not set the size of the edit, so import your video first.
 - **Subtitles:** import an `.srt` file like any other file. To write one, export and choose **SRT, only the texts**.
-- **Subtitles from speech:** right-click the timeline and choose **Subtitles from speech…**. LibreStory listens to the edit and writes what is said on a new track, where you can correct each text. It recognizes French, English and 23 other European languages on its own. Nothing leaves your computer. The first time, the window tells you which free file to download, 669 MB, and checks it. Mute the tracks that should not be heard, such as a game with voices. To hear only a part, mark it with `I` and `O` first.
+- **Subtitles from speech:** click **Subtitles**. LibreStory listens to the edit and writes what is said on a new track, where you can correct each text. It recognizes French, English and 23 other European languages on its own. Nothing leaves your computer. The first time, the window tells you which free file to download, 669 MB, and checks it. Mute the tracks that should not be heard, such as a game with voices. To hear only a part, mark it with `I` and `O` first.
 - **Hide something:** `B` adds a blurred area. Choose **Plain black** for passwords and names, because a weak blur can sometimes be read.
 - **Follow something that moves:** check **Move over time**, go to another moment and drag the area there. It moves from one place to the next. **Start and stop gently** makes the movement softer.
 - **Crossfade:** put two clips next to each other and set **Crossfade** on the second one. The first one needs more material after its cut in its file, and no fade out.
@@ -94,7 +94,7 @@ Click a picture clip, then drag the picture or one of its corners in the preview
 | SRT | Only the texts, as subtitles |
 | PNG | The picture at the playhead in full quality, for a thumbnail |
 
-**Chapters for YouTube:** press `M` where each chapter begins and double-click the marker to name it. Then right-click the timeline, choose **Chapters for YouTube…** and click **Copy**. Paste the list into the description of the video.
+**Chapters for YouTube:** press `M` where each chapter begins and double-click the marker to name it. Then click **Project**, choose **Chapters for YouTube…** and click **Copy**. Paste the list into the description of the video.
 
 To export a part, press `I` on its first frame and `O` on its last one before you export. The message at the end tells how loud the whole mix is. Under **Loudness**, you can choose how loud the file gets, such as -14 LUFS for online video. The sound is then measured first, which takes a little longer. You can start another export while one is running. It waits for its turn, and holds the edit as it was when you started it. The file gets its name only when it is complete, so a stopped export never looks like a finished one.
 
@@ -102,7 +102,7 @@ To export a part, press `I` on its first frame and `O` on its last one before yo
 
 A project is a folder. Copy the whole folder to back it up, and copy your recordings as well.
 
-- **Recent projects:** the window lists them when it starts. Later they are behind **Open…**. The list is only on your computer, and **×** takes a project off it without deleting anything.
+- **Recent projects:** the window lists them when it starts. Later they are behind **Project**. A small picture of each is kept in the cache folder of the next point. The list is only on your computer, and **×** takes a project off it without deleting anything.
 - **Opening again:** what the editor measured in your sounds is kept in `%LOCALAPPDATA%\LibreStory\LibreStory\cache`, at most 200 MB, so that a project opens faster the next time. It has no sound and no file names, and you can delete that folder.
 - **After a crash:** open the project again. The edits that were saved are there.
 - **"Damage was found":** the editor shows the last version that it can read and does not change it. Copy the folder before you do anything else.

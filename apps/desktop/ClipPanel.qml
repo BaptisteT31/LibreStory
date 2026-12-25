@@ -91,7 +91,7 @@ Item {
         Label {
             Layout.fillWidth: true
             Layout.minimumWidth: 60
-            Layout.preferredWidth: 86
+            Layout.preferredWidth: 100
             text: line.label
             elide: Text.ElideRight
             color: line.changed ? "#ffb363" : "#f1f4f7"
@@ -110,7 +110,7 @@ Item {
                 first = false;
             }
             Layout.fillWidth: true
-            Layout.preferredWidth: 100
+            Layout.preferredWidth: 64
             Layout.minimumWidth: 40
             implicitHeight: 28
             padding: 0
@@ -243,12 +243,7 @@ Item {
     component Action: Tool {
         property string tab
         property bool offered: true
-        property string hint
         visible: offered && panel.tab === tab
-        implicitHeight: 30
-        ToolTip.visible: hovered && hint !== ""
-        ToolTip.delay: 300
-        ToolTip.text: hint
     }
 
     // A label with something else than a number behind it.
@@ -547,8 +542,8 @@ Item {
                 RowLayout {
                     readonly property string tab: panel.sound ? "sound" : "image"
                     visible: panel.tab === tab && (panel.timeline.path.points ?? panel.timeline.line.points ?? 0) > 0
-                    Action { tab: parent.tab; objectName: "pointBefore"; text: "‹"; Accessible.name: qsTr("Previous point"); hint: qsTr("Previous point"); onClicked: panel.timeline.goToPoint(-1) }
-                    Action { tab: parent.tab; objectName: "pointAfter"; text: "›"; Accessible.name: qsTr("Next point"); hint: qsTr("Next point"); onClicked: panel.timeline.goToPoint(1) }
+                    Action { tab: parent.tab; objectName: "pointBefore"; symbol: "back"; brief: true; text: qsTr("Previous point"); onClicked: panel.timeline.goToPoint(-1) }
+                    Action { tab: parent.tab; objectName: "pointAfter"; symbol: "forward"; brief: true; text: qsTr("Next point"); onClicked: panel.timeline.goToPoint(1) }
                     Action { tab: parent.tab; objectName: "removePoint"; text: qsTr("Remove point"); enabled: panel.timeline.path.here ?? panel.timeline.line.here ?? false; onClicked: panel.timeline.removePoint() }
                 }
 

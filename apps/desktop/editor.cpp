@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "apps/desktop/editor.hpp"
 
+#include <QCryptographicHash>
 #include <QDir>
+#include <QFileInfo>
+#include <QSaveFile>
 #include <QSettings>
 #include <QStringDecoder>
 #include <algorithm>
@@ -178,11 +181,28 @@ void Editor::adopt(ProjectStore store, Session session, const std::filesystem::p
 namespace {
 constexpr qsizetype mostRecent = 10;
 QString recentKey() { return QStringLiteral("projects/recent"); }
+// Named after the folder without showing it.
+QString posterOf(const QString& folder) {
+    if (Editor::posters().empty()) return {};
+    const QByteArray name = QCryptographicHash::hash(folder.toLower().toUtf8(), QCryptographicHash::Sha256).toHex().left(32);
+    return QDir(QString::fromStdWString(Editor::posters().wstring())).filePath(QString::fromLatin1(name) + QStringLiteral(".png"));
+}
 QString shownFolder(const std::filesystem::path& folder) { return QDir::toNativeSeparators(QDir::cleanPath(QString::fromStdWString(folder.wstring()))); }
 } // namespace
 
 QString Editor::name() const {
     return session_ ? QDir(QString::fromStdWString(folder_.wstring())).dirName() : QString();
+}
+
+std::filesystem::path& Editor::posters() {
+    static std::filesystem::path folder;
+    return folder;
+}
+
+void Editor::keepPoster(const QImage& image) {
+    const QString file = session_ ? posterOf(shownFolder(folder_)) : QString();
+    if (file.isEmpty() || !QDir().mkpath(QFileInfo(file).path())) return;
+    if (QSaveFile out(file); out.open(QIODevice::WriteOnly) && image.save(&out, "PNG")) out.commit(); // without it, the list shows a symbol
 }
 
 void Editor::remember() {
@@ -191,6 +211,7 @@ void Editor::remember() {
     const QString own = shownFolder(folder_);
     folders.removeIf([&](const QString& other) { return other.compare(own, Qt::CaseInsensitive) == 0; });
     folders.prepend(own);
+    for (const QString& old : folders.mid(mostRecent)) QFile::remove(posterOf(old));
     settings.setValue(recentKey(), folders.mid(0, mostRecent));
     Q_EMIT recentChanged();
 }
@@ -199,6 +220,7 @@ void Editor::forgetRecent(const QString& folder) {
     QSettings settings;
     QStringList folders = settings.value(recentKey()).toStringList();
     if (!folders.removeAll(folder)) return;
+    QFile::remove(posterOf(folder));
     settings.setValue(recentKey(), folders);
     Q_EMIT recentChanged();
 }
@@ -210,7 +232,8 @@ QVariantList Editor::recent() const {
         const std::filesystem::path place = folder.toStdWString();
         std::error_code error; // a disk that is not there now can come back, so it stays in the settings
         if (folder.compare(own, Qt::CaseInsensitive) == 0 || !isLocal(place) || !place.is_absolute() || !std::filesystem::is_directory(place, error)) continue;
-        list.push_back(QVariantMap{{QStringLiteral("name"), QDir(folder).dirName()}, {QStringLiteral("folder"), folder}, {QStringLiteral("url"), QUrl::fromLocalFile(folder)}});
+        const QString poster = posterOf(folder);
+        list.push_back(QVariantMap{{QStringLiteral("name"), QDir(folder).dirName()}, {QStringLiteral("poster"), QFile::exists(poster) ? QUrl::fromLocalFile(poster) : QUrl()}, {QStringLiteral("folder"), folder}, {QStringLiteral("url"), QUrl::fromLocalFile(folder)}});
     }
     return list;
 }
