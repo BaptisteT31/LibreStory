@@ -17,7 +17,7 @@ namespace librestory {
 
 // Finds how loud files are over time, on a thread and in a media process of its
 // own. The process ends when nothing is left to read.
-// ponytail: nothing is stored on disk, so a project is read again each time it opens.
+// What it found is stored, so that a project is not read again each time it opens.
 class Waveforms : public QObject {
     Q_OBJECT
 
@@ -46,6 +46,12 @@ public:
     using QObject::QObject;
     ~Waveforms() override;
 
+    // The folder for finished shapes. Nothing is stored while it is empty. They have no
+    // names of media files, and one that is missing or damaged is only read again.
+    static std::filesystem::path& store();
+    static constexpr std::uintmax_t mostStored = 200'000'000; // bytes. The oldest go first
+    static void tidy(const std::filesystem::path& folder, std::uintmax_t most);
+
     // The shape of a stream, which is read in the background the first time. It
     // stays empty if that fails.
     std::shared_ptr<const Shape> of(const Key&);
@@ -62,6 +68,8 @@ private:
         Key key;
         std::shared_ptr<Shape> shape;
         std::stop_token stop;
+        std::filesystem::path store;
+        bool looked = false; // for a stored shape
     };
     void work(std::stop_token);
 
