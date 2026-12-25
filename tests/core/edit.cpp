@@ -259,6 +259,80 @@ void partsGoTogether() {
     CHECK(f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *before));
 }
 
+void givesSettings() {
+    Fixture f;
+    const AssetId other = *f.session.addAsset({Rational{0}, Rational{100}});
+    const auto clip = [&](AssetId asset, std::int64_t start) { return Clip{{}, {}, asset, {start, start + 10}, Rational{0}, Rational{1}, false}; };
+    // On the picture track: the model, a part of the same file, another file, a text and a cover.
+    Clip model = clip(f.asset, 0), title = clip(f.asset, 30), hidden = clip(f.asset, 40);
+    model.placement.scale = Rational(1, 4);
+    model.path = {{Rational{0}, model.placement}, {Rational(1, 5), Placement{}}};
+    model.smooth = true;
+    model.grade.warmth = Rational(1, 2);
+    model.blend = Blend::Screen;
+    model.levels.fadeIn = 3;
+    title.text = {"Words", Rational(1, 5), 0xff0000, true};
+    title.placement.y = Rational(1, 3);
+    hidden.cover = {Rational(1, 2), Rational(1, 3), Rational(1, 10)};
+    Clip same = clip(f.asset, 10), foreign = clip(other, 20), caption = clip(f.asset, 50), box = clip(f.asset, 60);
+    foreign.path = {{Rational{0}, {}}, {Rational(1, 5), model.placement}};
+    foreign.levels.fadeOut = 2;
+    caption.text.content = "More";
+    box.cover = {Rational(1, 9), Rational(1, 9), {}};
+    Clip voice = clip(f.asset, 0), later = clip(f.asset, 10), song = clip(other, 20);
+    voice.levels = {Rational(1, 2), 1, 2, 0, Rational(-1, 2), 80, Rational(1, 2), Rational{-20}, 12, true, {{Rational{0}, Rational{2}}}, 9, {1, 2, 3}};
+    song.levels.fadeIn = 4;
+    song.levels.line = {{Rational{1}, Rational{0}}};
+    std::vector<InsertClip> inserts;
+    for (const Clip& one : {model, same, foreign, title, hidden, caption, box}) inserts.push_back({f.video, one});
+    for (const Clip& one : {voice, later, song}) inserts.push_back({f.audio, one});
+    CHECK(f.apply(inserts));
+    const auto before = f.session.snapshot();
+    const auto v = f.clips(0), a = f.clips(1);
+    const std::vector<std::pair<TrackKind, Clip>> like{{TrackKind::Video, v[0]}, {TrackKind::Video, v[1]}, {TrackKind::Video, v[3]}, {TrackKind::Video, v[4]}, {TrackKind::Audio, a[0]}};
+    CHECK(f.apply(StyleClips{like, {v[1].id, v[2].id, v[5].id, v[6].id, a[1].id, a[2].id}}));
+    const auto pictures = f.clips(0), sounds = f.clips(1);
+    for (const std::size_t i : {0u, 3u, 4u}) CHECK(pictures[i] == v[i]); // not asked for
+    Clip want = v[1];
+    want.placement = model.placement;
+    want.path = model.path;
+    want.smooth = true;
+    want.grade = model.grade;
+    want.blend = Blend::Screen;
+    CHECK(pictures[1] == want);
+    want = v[2]; // the movement belongs to the other file
+    want.placement = model.placement;
+    want.path.clear();
+    want.grade = model.grade;
+    want.blend = Blend::Screen;
+    CHECK(pictures[2] == want);
+    want = v[5];
+    want.text = title.text;
+    want.text.content = "More";
+    want.placement = title.placement;
+    CHECK(pictures[5] == want);
+    want = v[6];
+    want.cover = hidden.cover;
+    CHECK(pictures[6] == want);
+    want = a[1];
+    want.levels = voice.levels;
+    want.levels.fadeIn = want.levels.fadeOut = 0;
+    want.levels.keepPitch = false;
+    want.levels.line.clear();
+    CHECK(sounds[1] == want);
+    want = a[2];
+    want.levels.volume = Rational(1, 2);
+    want.levels.balance = Rational(-1, 2);
+    want.levels.lowCut = 80;
+    want.levels.under = 12;
+    want.levels.denoise = 9;
+    want.levels.tone = {1, 2, 3};
+    CHECK(sounds[2] == want); // its usual loudness is not that of the voice
+    CHECK(f.apply(StyleClips{like, {v[1].id}}).error() == Error::InvalidArgument); // it has them
+    CHECK(f.apply(StyleClips{{{TrackKind::Audio, a[0]}}, {v[1].id}}).error() == Error::InvalidArgument); // nothing for a picture
+    CHECK(f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *before));
+}
+
 // Where each frame of a track comes from. Cutting parts must only take frames out.
 using Shown = std::vector<std::pair<std::int64_t, Rational>>;
 Shown shown(const Sequence& sequence, std::size_t track) {
@@ -1011,6 +1085,7 @@ void historyIsBounded() {
 } // namespace
 
 int main() {
+    givesSettings();
     splitMakesIndependentHalves(false);
     splitMakesIndependentHalves(true);
     closesGaps();

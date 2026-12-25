@@ -86,13 +86,20 @@ struct SetGrade { std::vector<ClipId> clips; Grade grade; };
 // Gives every other part of the same recording on the track the place, size, crop, opacity
 // and path of this picture.
 struct PlaceLike { ClipId like; };
+// Gives clips the settings of the first one of their sort in `like`: a picture from a file,
+// a text, a cover or a sound. Clips of another sort stay as they are. See styled().
+struct StyleClips { std::vector<std::pair<TrackKind, Clip>> like; std::vector<ClipId> clips; };
 // Of pictures and texts.
 struct SetBlend { std::vector<ClipId> clips; Blend blend; };
 using Command = std::variant<std::vector<InsertClip>, RemoveClip, CutParts, CloseGap, MoveClip, LinkClips, SplitClip,
-                             TrimHead, TrimTail, RollTail, SlideClip, SlipClip, SpeedClip, FreezeFrame, HoldClip, PlaceClip, SetVolume, SetLowCut, SetDenoise, SetTone, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip, SetGrade, SetBlend, PlaceLike>;
+                             TrimHead, TrimTail, RollTail, SlideClip, SlipClip, SpeedClip, FreezeFrame, HoldClip, PlaceClip, SetVolume, SetLowCut, SetDenoise, SetTone, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip, SetGrade, SetBlend, PlaceLike, StyleClips>;
 
 // Both sides even and from 16 to 16384 pixels.
 bool possibleCanvas(std::int32_t width, std::int32_t height);
+// The clip with the settings that StyleClips gives it. It keeps its content, times, speed,
+// fades and volume points. A movement and an even level belong to a recording, so they only
+// come from a clip of the same one. From another one, the movement ends.
+Clip styled(TrackKind, Clip, const std::vector<std::pair<TrackKind, Clip>>& like);
 // The frame after the last one of all clips.
 std::int64_t lengthOf(const Sequence&);
 // The empty part of a track around a frame, if a clip follows it.
