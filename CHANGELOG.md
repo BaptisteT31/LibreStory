@@ -92,3 +92,5 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Blend a picture or a text with the tracks below: screen, add, multiply and overlay. Project format 22.
 - A script that copies the editor and all it needs into one folder that starts on its own, for your own computers.
 - Make the dark or the light parts of a picture lighter or darker on their own. Project format 23.
+- Change the shape of the picture at any time: wide, vertical, square or portrait.
+- One button gives every part of a recording the place, size and movement of the selected one.

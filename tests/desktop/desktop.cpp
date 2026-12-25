@@ -1194,6 +1194,29 @@ int main(int argc, char** argv) {
             { // Other colors for every part of the recording, on screen and in the export.
                 CHECK(editor.apply(SplitClip{clips(editor, 0)[0].id, 30}));
                 timeline->goTo(0);
+                { // Another shape of the picture, and one place for both parts.
+                    auto* shape = window->findChild<QQuickItem*>(QStringLiteral("shape"));
+                    CHECK(shape && shape->isVisible() && editor.shapes().size() == 5 && editor.shapes()[4].contains(QStringLiteral("160 x 320")));
+                    CHECK(shape->property("count") == 5 && shape->property("currentIndex") == 4 && editor.shape() == 4 && !editor.setShape(4) && !editor.setShape(5) && !editor.setShape(-1));
+                    CHECK(editor.setShape(0) && editor.sequence()->width == 284 && editor.sequence()->height == 160 && shape->property("currentIndex") == 0);
+                    CHECK(editor.setShape(2) && editor.sequence()->width == 160 && editor.sequence()->height == 160 && shape->property("currentIndex") == 2 && shape->property("count") == 5);
+                    CHECK(editor.saved());
+                    wait([&] { return preview->settled() && preview->canvas().width() == preview->canvas().height(); });
+                    const Placement square = press("fill");
+                    CHECK(clips(editor, 0)[1].placement != square);
+                    press("placeParts");
+                    CHECK(clips(editor, 0)[1].placement == square && editor.message().contains(QStringLiteral("1 part")));
+                    press("placeParts");
+                    CHECK(editor.message().contains(QStringLiteral("already")));
+                    wait([&] { return preview->settled(); });
+                    save("window-shape.png");
+                    CHECK(exporter->start(url("square.mkv"), 0, 1, 0, 2));
+                    wait([&] { return !exporter->running(); });
+                    auto squared = std::move(VideoReader::open(file("square.mkv"), 0)).value();
+                    CHECK(squared.info().width == 160 && squared.info().height == 160);
+                    CHECK(editor.undo() && editor.undo() && editor.sequence()->width == 160 && editor.sequence()->height == 160); // the shape is no edit of clips
+                    CHECK(editor.setShape(4) && editor.sequence()->height == 320 && shape->property("currentIndex") == 4);
+                }
                 const auto middle = [&] {
                     wait([&] { return preview->settled(); });
                     const QImage grabbed = window->grabWindow();
@@ -2038,6 +2061,12 @@ int main(int argc, char** argv) {
         CHECK(editor.openProject(url("broken")) && exporter->start(url("out.mkv")));
         finish();
         CHECK(!exporter->succeeded() && exporter->message().contains(QStringLiteral("crash.mkv")) && untouched());
+        { // A shape that was chosen before the first import stays.
+            CHECK(place.mkdir(QStringLiteral("chosen")) && editor.createProject(url("chosen")) && editor.shapes().size() == 4 && editor.shape() == 0 && editor.setShape(1));
+            CHECK(editor.importMedia({url("picture.mkv")}));
+            wait([&] { return !editor.importing(); });
+            CHECK(editor.sequence()->width == 1080 && editor.sequence()->height == 1920 && editor.sequence()->rate == Rational(30000, 1001) && editor.shape() == 1 && !clips(editor, 0).empty());
+        }
         CHECK(place.mkdir(QStringLiteral("nothing")) && editor.createProject(url("nothing")) && !exporter->start(url("out.mkv")));
     }
 

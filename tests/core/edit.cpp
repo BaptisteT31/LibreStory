@@ -221,6 +221,44 @@ void markersStay() {
     CHECK(!f.session.setMarker(-1, "a") && !f.session.setMarker(1, std::string(1001, 'a')));
 }
 
+void canvasChanges() {
+    Fixture f;
+    const ClipId id = f.pair({0, 10}, Rational{0});
+    const auto before = digest(*f.session.snapshot());
+    CHECK(f.session.setCanvas(1080, 1920) && f.session.snapshot()->width == 1080 && f.session.snapshot()->height == 1920 && digest(*f.session.snapshot()) != before);
+    for (const auto& [width, height] : {std::pair{1081, 1920}, {1080, 1921}, {14, 1920}, {1080, 16386}, {0, 0}, {-1080, 1920}}) CHECK(!f.session.setCanvas(width, height));
+    // Older edits can still be undone, and the shape stays.
+    CHECK(f.apply(MoveClip{id, 5}) && f.session.undo(f.session.revision()) && f.session.undo(f.session.revision()) && f.clips(0).empty());
+    CHECK(f.session.snapshot()->width == 1080 && f.session.redo(f.session.revision()));
+}
+
+// The parts of one recording go to one place, and nothing else moves.
+void partsGoTogether() {
+    Fixture f;
+    const ClipId first = f.pair({0, 50}, Rational{0});
+    CHECK(f.apply(SplitClip{first, 20}) && f.apply(SplitClip{first, 10}) && f.clips(0).size() == 3);
+    const AssetId other = *f.session.addAsset({Rational{0}, Rational{10}});
+    Clip logo{{}, {}, other, {60, 70}, Rational{0}, Rational{1}, false}, words{{}, {}, f.asset, {70, 80}, Rational{0}, Rational{1}, false};
+    words.text.content = "words";
+    CHECK(f.apply(std::vector<InsertClip>{{f.video, logo}, {f.video, words}}));
+    Placement corner, middle;
+    corner.scale = Rational(1, 4);
+    corner.x = Rational(3, 8);
+    corner.left = Rational(1, 10);
+    corner.opacity = Rational(1, 2);
+    middle.scale = Rational(1, 4);
+    const std::vector<Pose> path{{Rational(1, 5), corner}, {Rational(3, 5), middle}};
+    CHECK(f.apply(PlaceClip{first, corner, {}, path}) && f.apply(SmoothClip{first}));
+    const auto before = f.session.snapshot();
+    CHECK(f.apply(PlaceLike{first}));
+    const auto parts = f.clips(0);
+    for (std::size_t i = 0; i < 3; ++i) CHECK(parts[i].placement == corner && parts[i].path == path && parts[i].smooth && parts[i].frames == before->tracks[0]->clips[i].frames);
+    CHECK(parts[3] == before->tracks[0]->clips[3] && parts[4] == before->tracks[0]->clips[4]);
+    CHECK(f.apply(PlaceLike{first}).error() == Error::InvalidArgument); // nothing left to move
+    CHECK(f.apply(PlaceLike{parts[4].id}).error() == Error::InvalidArgument && f.apply(PlaceLike{f.clips(1)[0].id}).error() == Error::InvalidArgument && f.apply(PlaceLike{{999}}).error() == Error::UnknownClip);
+    CHECK(f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *before));
+}
+
 // Where each frame of a track comes from. Cutting parts must only take frames out.
 using Shown = std::vector<std::pair<std::int64_t, Rational>>;
 Shown shown(const Sequence& sequence, std::size_t track) {
@@ -981,6 +1019,8 @@ int main() {
     textBelongsToOneClip();
     mediaCanMove();
     markersStay();
+    canvasChanges();
+    partsGoTogether();
     cutsParts();
     textsShareAStyle();
     coversHide();

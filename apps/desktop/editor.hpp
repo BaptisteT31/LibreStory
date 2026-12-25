@@ -2,6 +2,7 @@
 #pragma once
 #include <QObject>
 #include <QStringList>
+#include <QSize>
 #include <QUrl>
 #include <QVariantList>
 #include <optional>
@@ -29,6 +30,9 @@ class Editor : public QObject {
     // The media files of the project, in the order of their import, also those that no
     // clip uses now: file as stored, name, missing.
     Q_PROPERTY(QVariantList media READ media NOTIFY mediaChanged)
+    // Names of the picture shapes that the edit can have, and the position of its own.
+    Q_PROPERTY(QStringList shapes READ shapes NOTIFY shapeChanged)
+    Q_PROPERTY(int shape READ shape NOTIFY shapeChanged)
     Q_PROPERTY(QString message READ message NOTIFY changed)
 
 public:
@@ -63,7 +67,8 @@ public:
     Q_INVOKABLE bool createSample(const QUrl& folder);
     Q_INVOKABLE bool openProject(const QUrl& folder);
     // Reads the files in the background, then adds each one after the last clip.
-    // The first picture of an empty project sets its frame rate and its canvas.
+    // The first picture of an empty project sets its frame rate, and its canvas
+    // unless a shape was chosen.
     // Subtitles (.srt) become texts on a new track, at their own times.
     Q_INVOKABLE bool importMedia(const QList<QUrl>& files);
     // Reads a file of the project again and adds it at a frame, on the top picture
@@ -85,6 +90,11 @@ public:
     std::optional<ClipId> addCover(std::int64_t frame);
     // Adds, renames or, without a name, removes. Cannot be undone.
     bool setMarker(std::int64_t frame, const std::optional<QString>& name);
+    QStringList shapes() const;
+    int shape() const;
+    // The shorter side keeps its length, and so every clip its place. Cannot be undone, but
+    // the shape that the edit had when it was opened stays in the list.
+    Q_INVOKABLE bool setShape(int position);
     // Every text that is shown, as an .srt file. Replaces the file.
     Q_INVOKABLE bool exportSubtitles(const QUrl& file);
     // Cannot be undone either.
@@ -96,9 +106,11 @@ public:
 Q_SIGNALS:
     void changed();
     void mediaChanged();
+    void shapeChanged();
     void imported(qint64 frame); // where the new clip starts
 
 private:
+    std::vector<QSize> sizes() const; // of the shapes
     std::optional<ClipId> addAbove(std::int64_t frame, Clip);
     void adopt(ProjectStore, Session, const std::filesystem::path& folder);
     void findMissing();
@@ -116,6 +128,7 @@ private:
     std::optional<Session> session_;
     std::optional<ProjectStore> store_;
     QString message_;
+    QSize original_; // of the picture, when the project was opened or its first video imported
     std::filesystem::path folder_;
     std::uint64_t project_ = 0;
     std::vector<std::string> missing_; // as stored in the project

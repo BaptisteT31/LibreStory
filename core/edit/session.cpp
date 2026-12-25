@@ -573,6 +573,25 @@ struct Builder {
         throw Rejected{Error::UnknownClip};
     }
 
+    void operator()(const PlaceLike& command) {
+        for (const auto& track : sequence.tracks) {
+            const auto like = std::find_if(track->clips.begin(), track->clips.end(), [&](const Clip& c) { return c.id == command.like; });
+            if (like == track->clips.end()) continue;
+            if (track->kind != TrackKind::Video || !like->text.content.empty() || like->cover) throw Rejected{Error::InvalidArgument};
+            for (const auto& other : track->clips) {
+                if (other.asset != like->asset || !other.text.content.empty() || other.cover) continue;
+                Clip clip = other;
+                clip.placement = like->placement;
+                clip.path = like->path;
+                clip.smooth = like->smooth;
+                if (clip != other) change({track->id, &other}, clip);
+            }
+            if (changes.empty()) throw Rejected{Error::InvalidArgument}; // they already are there
+            return;
+        }
+        throw Rejected{Error::UnknownClip};
+    }
+
     void operator()(const SetGrade& command) {
         each(command.clips, [&](Clip& clip) { clip.grade = command.grade; });
     }
@@ -1037,6 +1056,11 @@ std::uint64_t digest(const Sequence& sequence) {
     return hash.value();
 }
 
+bool possibleCanvas(std::int32_t width, std::int32_t height) {
+    const auto fits = [](std::int32_t side) { return side >= 16 && side <= 16384 && side % 2 == 0; };
+    return fits(width) && fits(height);
+}
+
 Result<Session> Session::create(Rational rate, std::int32_t sampleRate, std::size_t maxHistory) {
     if (rate <= Rational{0} || sampleRate <= 0) return Error::InvalidArgument;
     Session session;
@@ -1049,8 +1073,7 @@ Result<Session> Session::restore(Sequence sequence, std::uint64_t revision, std:
                                  std::size_t maxHistory) {
     auto session = create(sequence.rate, sequence.sampleRate, maxHistory);
     if (!session) return session.error();
-    for (const auto side : {sequence.width, sequence.height})
-        if (side < 16 || side > 16384 || side % 2) return Error::InvalidArgument;
+    if (!possibleCanvas(sequence.width, sequence.height)) return Error::InvalidArgument;
     for (const auto& [frame, name] : sequence.markers)
         if (frame < 0 || name.size() > longestName) return Error::InvalidArgument;
     std::set<std::uint64_t> ids;
@@ -1143,6 +1166,15 @@ Result<std::uint64_t> Session::setMarker(std::int64_t frame, std::optional<std::
     Sequence next = *current_;
     if (name) next.markers.insert_or_assign(frame, std::move(*name));
     else next.markers.erase(frame);
+    current_ = std::make_shared<const Sequence>(std::move(next));
+    return ++revision_;
+}
+
+Result<std::uint64_t> Session::setCanvas(std::int32_t width, std::int32_t height) {
+    if (!possibleCanvas(width, height)) return Error::InvalidArgument;
+    Sequence next = *current_;
+    next.width = width;
+    next.height = height;
     current_ = std::make_shared<const Sequence>(std::move(next));
     return ++revision_;
 }
