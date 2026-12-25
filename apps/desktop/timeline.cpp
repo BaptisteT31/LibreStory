@@ -2,14 +2,19 @@
 #include "apps/desktop/timeline.hpp"
 
 #include <QMouseEvent>
+#include <QPainter>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSGImageNode>
 #include <QSGRectangleNode>
 #include <QStyleHints>
 #include <QGuiApplication>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
+#include <memory>
+#include <utility>
 
 #include "core/edit/subtitles.hpp"
 #include "engine/audio/leveler.hpp"
@@ -27,6 +32,61 @@ struct Box {
     QColor color;
 };
 
+constexpr qreal strip = 6; // of the color of the track, below the pictures of a clip
+
+double real(const Rational& value) { return static_cast<double>(value.num()) / static_cast<double>(value.den()); }
+
+// What the timeline draws, from back to front. The textures live as long as they are used.
+struct Drawn : QSGTransformNode {
+    Drawn() {
+        for (QSGNode& layer : layers) appendChildNode(&layer);
+    }
+    ~Drawn() override { removeAllChildNodes(); }
+    enum Layer { Back, Film, Names, Front, Count };
+    // That renderer loses the position of children under a plain QSGNode.
+    struct Part : QSGTransformNode {
+        Part() { setFlag(OwnedByParent, false); }
+    };
+    std::array<Part, Count> layers;
+    std::map<qint64, std::unique_ptr<QSGTexture>> textures; // by QImage::cacheKey()
+    std::map<QString, QImage> names;
+    qreal ratio = 0; // of the names
+};
+
+// A child for each item, made or reused.
+template <class Node, class Items>
+void fill(QSGNode& layer, const Items& items, auto&& create, auto&& set) {
+    QSGNode* next = layer.firstChild();
+    for (const auto& item : items) {
+        const bool known = next != nullptr;
+        Node* node = known ? static_cast<Node*>(next) : create();
+        if (known) next = next->nextSibling();
+        set(*node, item);
+        if (!known) layer.appendChildNode(node); // complete, because the software renderer looks at it at once
+    }
+    while (next) {
+        QSGNode* unused = next;
+        next = next->nextSibling();
+        layer.removeChildNode(unused);
+        delete unused;
+    }
+}
+
+QImage written(const QString& name, qreal ratio) {
+    QFont font = QGuiApplication::font();
+    font.setPixelSize(11);
+    const QFontMetricsF metrics(font);
+    const QSizeF size(std::ceil(std::min(600., metrics.horizontalAdvance(name))) + 8, 15);
+    QImage image((size * ratio).toSize(), QImage::Format_ARGB32_Premultiplied);
+    image.setDevicePixelRatio(ratio);
+    image.fill(QColor(0x10, 0x14, 0x18, 0xb0));
+    QPainter painter(&image);
+    painter.setFont(font);
+    painter.setPen(QColor(0xf1, 0xf4, 0xf7));
+    painter.drawText(QRectF({4, 0}, size), Qt::AlignVCenter | Qt::AlignLeft, name);
+    return image;
+}
+
 } // namespace
 
 Timeline::Timeline(QQuickItem* parent) : QQuickItem(parent) {
@@ -35,6 +95,7 @@ Timeline::Timeline(QQuickItem* parent) : QQuickItem(parent) {
     setAcceptedMouseButtons(Qt::LeftButton);
     setClip(true);
     setActiveFocusOnTab(true);
+    connect(&thumbnails_, &Thumbnails::grown, this, [this] { update(); });
     connect(&waveforms_, &Waveforms::grown, this, [this] {
         update();
         const auto current = chosen();
@@ -61,6 +122,7 @@ void Timeline::refresh() {
         copies_.clear(); // they name files of the project before
         scroll_ = 0;
         waveforms_.clear();
+        thumbnails_.clear();
     }
     listen();
     // The closed gap is gone, and a new one at the same place was not chosen.
@@ -109,12 +171,74 @@ void Timeline::listen() {
 double Timeline::loudness(const Sequence& sequence, const Clip& clip, double from, double to, double factor) const {
     const auto shape = shapes_.find(clip.asset);
     if (shape == shapes_.end() || !shape->second) return 0;
-    const auto real = [](const Rational& value) { return static_cast<double>(value.num()) / static_cast<double>(value.den()); };
     const double step = real(clip.speed) / real(sequence.rate), start = real(clip.sourceIn);
     const auto head = static_cast<double>(clip.frames.start), tail = static_cast<double>(clip.frames.end);
     const double low = start + (clip.reversed ? tail - to : from - head) * step;
     // The shape holds square roots, which leave quiet sounds visible.
     return std::min(1., shape->second->peak(low, low + (to - from) * step) * std::sqrt(real(clip.levels.volume) * factor));
+}
+
+void Timeline::setPlaying(bool playing) {
+    if (playing == playing_) return;
+    playing_ = playing;
+    thumbnails_.pause(playing);
+    Q_EMIT playingChanged();
+}
+
+std::optional<Thumbnails::Key> Timeline::thumbnailOf(const QString& file) const {
+    const auto sequence = editor_ ? editor_->sequence() : nullptr;
+    if (!sequence || editor_->missing().contains(file)) return std::nullopt;
+    const std::string name = file.toStdString();
+    for (const auto& [id, asset] : sequence->assets) {
+        if (asset.file != name) continue;
+        const auto place = editor_->mediaPath(asset);
+        if (place.empty()) return std::nullopt;
+        if (asset.start == Rational{-stillSeconds}) return Thumbnails::Key{place, asset.stream, 0};
+        // Not the very start, which is often black.
+        const double start = real(asset.start), length = real(asset.end) - start;
+        return Thumbnails::Key{place, asset.stream, static_cast<std::int64_t>(std::ceil((start + std::min(2., length / 10)) * Thumbnails::perSecond))};
+    }
+    return std::nullopt;
+}
+
+QString Timeline::label(const Sequence& sequence, const Clip& clip) const {
+    if (clip.cover) return clip.cover.blur == Rational{0} ? tr("Plain black") : tr("Blur");
+    if (!clip.text.content.empty()) return QString::fromStdString(clip.text.content).simplified();
+    QString name = QString::fromStdString(sequence.assets.at(clip.asset).file).section(QLatin1Char('/'), -1);
+    if (name.isEmpty() || held(clip)) return name;
+    if (clip.speed != Rational{1}) name += QStringLiteral("  %1 %").arg(QLocale().toString(100 * real(clip.speed), 'g', 4));
+    if (clip.reversed) name += QStringLiteral("  \u25c0");
+    return name;
+}
+
+void Timeline::film(const Sequence& sequence, const Clip& clip, const QRectF& frame, qreal shift, std::vector<Tile>& tiles, std::vector<Thumbnails::Key>& wanted) const {
+    const Asset& asset = sequence.assets.at(clip.asset);
+    if (asset.file.empty() || frame.width() < 8) return;
+    const auto file = editor_->mediaPath(asset);
+    if (file.empty()) return;
+    const qreal wide = std::clamp(frame.height() * thumbnails_.shape(file, asset.stream).value_or(16. / 9), 12., 4 * frame.height());
+    const double step = real(clip.speed) / real(sequence.rate), start = real(clip.sourceIn);
+    const auto head = static_cast<double>(clip.frames.start), length = static_cast<double>(clip.frames.end) - head;
+    // The moments lie on a grid that changes only with every second doubling of the zoom, so
+    // most of them are known after a small change of the view.
+    const auto grid = static_cast<std::int64_t>(std::exp2(std::max(0., std::floor(std::log2(std::max(1., wide / zoom_ * step * Thumbnails::perSecond))))));
+    const auto first = static_cast<std::int64_t>(std::ceil(real(asset.start) * Thumbnails::perSecond));
+    const qreal left = (head + shift - origin_) * zoom_;
+    const qreal low = std::max(frame.left(), 0.), high = std::min(frame.right(), width());
+    for (auto i = static_cast<std::int64_t>(std::floor((low - left) / wide)); left + static_cast<qreal>(i) * wide < high; ++i) {
+        const QRectF tile(left + static_cast<qreal>(i) * wide, frame.top(), wide, frame.height());
+        const QRectF shown = tile.intersected(QRectF(QPointF(low, frame.top()), QPointF(high, frame.bottom())));
+        if (shown.isEmpty()) continue;
+        const double frames = std::clamp(static_cast<double>(i) * wide / zoom_, 0., std::max(0., length - 1));
+        const double moment = (start + (clip.reversed ? length - 1 - frames : frames) * step) * Thumbnails::perSecond;
+        Thumbnails::Key key{file, asset.stream, 0};
+        if (asset.start != Rational{-stillSeconds}) key.moment = std::max(first, static_cast<std::int64_t>(std::floor(moment / static_cast<double>(grid))) * grid);
+        if (const QImage image = thumbnails_.nearest(key); !image.isNull()) {
+            const qreal scale = image.width() / wide;
+            tiles.push_back({shown, {(shown.left() - tile.left()) * scale, 0, shown.width() * scale, static_cast<qreal>(image.height())}, image});
+        }
+        if (wanted.empty() || wanted.back() != key) wanted.push_back(std::move(key));
+    }
 }
 
 qreal Timeline::framesPerSecond() const {
@@ -715,7 +839,6 @@ std::optional<double> Timeline::takesLoudness(bool leveled) const {
     const auto found = shapes_.find(current->clip.asset);
     if (found == shapes_.end() || !found->second || !found->second->whole()) return std::nullopt;
     const Waveforms::Shape& shape = *found->second;
-    const auto real = [](const Rational& value) { return static_cast<double>(value.num()) / static_cast<double>(value.den()); };
     const auto sequence = editor_->sequence();
     std::vector<double> tenths;
     std::map<std::pair<double, double>, std::vector<double>> factors; // of the parts with one setting
@@ -1596,7 +1719,16 @@ void Timeline::geometryChange(const QRectF& now, const QRectF& before) {
 }
 
 QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
-    std::vector<Box> boxes;
+    auto* drawn = static_cast<Drawn*>(old);
+    if (!drawn) drawn = new Drawn;
+    if (const qreal ratio = window()->effectiveDevicePixelRatio(); ratio != drawn->ratio) {
+        drawn->names.clear();
+        drawn->ratio = ratio;
+    }
+    std::vector<Box> boxes, front; // behind the pictures and the names, and before them
+    std::vector<Tile> film, names;
+    std::vector<Thumbnails::Key> wanted;
+    const QStringList missing = editor_ ? editor_->missing() : QStringList();
     const auto sequence = editor_ ? editor_->sequence() : nullptr;
     const auto order = sequence ? lines(*sequence) : std::vector<std::size_t>{};
     // A moved group may enter the view from outside, so look further by the drag distance.
@@ -1617,7 +1749,7 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
         }
         const bool heard = active(*sequence, track);
         const auto& clips = track.clips;
-        qreal drawn = -2;
+        qreal covered = -2;
         auto clip = std::partition_point(clips.begin(), clips.end(),
                                          [&](const Clip& c) { return c.frames.end <= first; });
         for (; clip != clips.end() && clip->frames.start < last; ++clip) {
@@ -1631,8 +1763,8 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
             const qreal right = std::min(width() + 2, (static_cast<qreal>(clip->frames.end) + tail - origin_) * zoom_);
             // Clips that end inside the last drawn pixel add nothing. This bounds the
             // number of rectangles by the width of the view.
-            if (right <= left || (!chosen && right < drawn + 1)) continue;
-            drawn = std::max(drawn, right);
+            if (right <= left || (!chosen && right < covered + 1)) continue;
+            covered = std::max(covered, right);
             const QRectF frame(left, top + 3, std::max(1., right - left - (right - left > 4 ? 1 : 0)), row - 6);
             const QColor color = !heard ? QColor(0x3a, 0x40, 0x48) : !clip->text.content.empty() ? QColor(0x6b, 0x4f, 0x86) : clip->cover ? QColor(0x77, 0x5c, 0x33) : track.kind == TrackKind::Video ? QColor(0x30, 0x59, 0x81) : QColor(0x19, 0x66, 0x5f);
             boxes.push_back({frame, chosen ? QColor(0xff, 0xb3, 0x63) : color});
@@ -1647,17 +1779,30 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
                     if (height > 0) boxes.push_back({{x, top + row / 2 - height, 2, 2 * height}, heard ? QColor(0x4f, 0xb3, 0xa6) : QColor(0x6a, 0x72, 0x7c)});
                 }
             }
+            if (track.kind == TrackKind::Video && heard && !clip->cover && clip->text.content.empty() && !missing.contains(QString::fromStdString(sequence->assets.at(clip->asset).file))) {
+                const QRectF inside = frame.adjusted(chosen ? 2 : 0, chosen ? 2 : 0, chosen ? -2 : 0, -strip);
+                this->film(*sequence, *clip, inside, edge_ == Edge::None ? shift : 0, film, wanted);
+            }
+            // The name stays in view while a part of the clip is.
+            const qreal begin = std::max(left, 0.) + (clip->id == selected_ ? 14 : 2), room = std::min(right, width()) - 3 - begin;
+            if (room > 24)
+                if (const QString name = label(*sequence, *clip); !name.isEmpty()) {
+                    auto& image = drawn->names[name];
+                    if (image.isNull()) image = written(name, drawn->ratio);
+                    const QSizeF whole = image.deviceIndependentSize(), part(std::min(room, whole.width()), whole.height());
+                    names.push_back({{QPointF(begin, top + 5), part}, {{}, part * drawn->ratio}, image});
+                }
             if (clip->id == silent_ || (silentLink_ && clip->link == silentLink_))
                 for (const Range& part : silences_) {
                     const qreal from = std::max(left, (static_cast<qreal>(part.start) - origin_) * zoom_);
                     const qreal to = std::min(right, (static_cast<qreal>(part.end) - origin_) * zoom_);
-                    if (to > from) boxes.push_back({{from, top + 3, std::max(1., to - from), row - 6}, QColor(0x8a, 0x3b, 0x3b)});
+                    if (to > from) front.push_back({{from, top + 3, std::max(1., to - from), row - 6}, QColor(0x8a, 0x3b, 0x3b)});
                 }
             // A lighter start shows a crossfade, as far as it is possible.
             if (clip->levels.crossfade && !drag_) {
                 const auto end = clip->frames.start + shownCrossfade(order[line], *clip);
                 const qreal low = std::max(left, 0.), high = std::min(right, (static_cast<qreal>(end) - origin_) * zoom_);
-                if (high > low + 4) boxes.push_back({{low + 2, top + 5, high - low - 4, row - 10}, QColor(0x5f, 0x8f, 0xb8)});
+                if (high > low + 4) front.push_back({{low + 2, top + 5, high - low - 4, row - 10}, QColor(0x5f, 0x8f, 0xb8)});
             }
             // The points of a movement or of a volume. More of them than pixels add nothing.
             qreal point = left - row;
@@ -1669,7 +1814,7 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
                     const qreal middle = (static_cast<qreal>(at) + .5 + shift - origin_) * zoom_;
                     if (middle < left || middle > right || std::abs(middle - point) < 2) continue;
                     point = middle;
-                    boxes.push_back({{middle - 2, top + row - 14, 5, 7}, QColor(0xf1, 0xf4, 0xf7)});
+                    front.push_back({{middle - 2, top + row - 14, 5, 7}, QColor(0xf1, 0xf4, 0xf7)});
                 }
             // A line along the top shows how long a fade lasts.
             Clip shown = *clip;
@@ -1678,46 +1823,56 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
             const qreal in = (static_cast<qreal>(shown.frames.start + shown.levels.fadeIn) + head - origin_) * zoom_;
             const qreal out = (static_cast<qreal>(shown.frames.end - shown.levels.fadeOut) + tail - origin_) * zoom_;
             const QColor bar(0xc9, 0xd6, 0xe4);
-            if (shown.levels.fadeIn && in > left) boxes.push_back({{left, top + 5, std::min(in, right) - left, 3}, bar});
-            if (shown.levels.fadeOut && out < right) boxes.push_back({{std::max(out, left), top + 5, right - std::max(out, left), 3}, bar});
+            if (shown.levels.fadeIn && in > left) front.push_back({{left, top + 5, std::min(in, right) - left, 3}, bar});
+            if (shown.levels.fadeOut && out < right) front.push_back({{std::max(out, left), top + 5, right - std::max(out, left), 3}, bar});
             if (clip->id == selected_ && (!drag_ || edge_ == Edge::FadeIn || edge_ == Edge::FadeOut))
                 for (const Edge fade : {Edge::FadeIn, Edge::FadeOut})
-                    if (const QRectF box = handle(shown, fade); !box.isEmpty()) boxes.push_back({box.translated(0, top), QColor(0xf1, 0xf4, 0xf7)});
+                    if (const QRectF box = handle(shown, fade); !box.isEmpty()) front.push_back({box.translated(0, top), QColor(0xf1, 0xf4, 0xf7)});
         }
     }
     if (const auto moved = dragTrack_ ? chosen() : std::nullopt) {
         const auto line = std::find(order.begin(), order.end(), *dragTrack_) - order.begin();
         const qreal left = std::max(-2., (static_cast<qreal>(moved->clip.frames.start + drag_) - origin_) * zoom_);
         const qreal right = std::min(width() + 2, (static_cast<qreal>(moved->clip.frames.end + drag_) - origin_) * zoom_);
-        if (right > left) boxes.push_back({{left, static_cast<qreal>(line) * row - scroll_ + 3, std::max(1., right - left), row - 6}, QColor(0xff, 0xb3, 0x63)});
+        if (right > left) front.push_back({{left, static_cast<qreal>(line) * row - scroll_ + 3, std::max(1., right - left), row - 6}, QColor(0xff, 0xb3, 0x63)});
     }
     const qreal x = (static_cast<qreal>(playhead_) - origin_) * zoom_;
-    if (!order.empty()) boxes.push_back({{x, 0, 2, std::min(height(), static_cast<qreal>(order.size()) * row)}, QColor(0xf1, 0xf4, 0xf7)});
+    if (!order.empty()) front.push_back({{x, 0, 2, std::min(height(), static_cast<qreal>(order.size()) * row)}, QColor(0xf1, 0xf4, 0xf7)});
 
-    if (snapped_) boxes.push_back({{(static_cast<qreal>(*snapped_) - origin_) * zoom_, 0, 2, std::min(height(), static_cast<qreal>(order.size()) * row)}, QColor(0x65, 0xc7, 0xff)});
+    if (snapped_) front.push_back({{(static_cast<qreal>(*snapped_) - origin_) * zoom_, 0, 2, std::min(height(), static_cast<qreal>(order.size()) * row)}, QColor(0x65, 0xc7, 0xff)});
 
-    // Plain rectangles, because the software renderer ignores custom geometry.
-    // That renderer also loses the position of children under a plain QSGNode.
-    QSGNode* node = old ? old : new QSGTransformNode;
-    QSGNode* next = node->firstChild();
-    for (const auto& [rect, color] : boxes) {
-        auto* rectangle = static_cast<QSGRectangleNode*>(next);
-        if (rectangle) {
-            next = next->nextSibling();
-        } else {
-            rectangle = window()->createRectangleNode();
-            node->appendChildNode(rectangle);
-        }
-        rectangle->setRect(rect);
-        rectangle->setColor(color);
-    }
-    while (next) {
-        QSGNode* unused = next;
-        next = next->nextSibling();
-        node->removeChildNode(unused);
-        delete unused;
-    }
-    return node;
+    thumbnails_.want(this, std::move(wanted));
+    if (drawn->names.size() > 1000) drawn->names.clear();
+
+    // Plain rectangles and pictures, because the software renderer ignores custom geometry.
+    const auto rectangles = [&](Drawn::Layer layer, const std::vector<Box>& list) {
+        fill<QSGRectangleNode>(drawn->layers[layer], list, [&] { return window()->createRectangleNode(); }, [](QSGRectangleNode& node, const Box& box) {
+            node.setRect(box.rect);
+            node.setColor(box.color);
+        });
+    };
+    std::map<qint64, std::unique_ptr<QSGTexture>> before = std::exchange(drawn->textures, {});
+    const auto pictures = [&](Drawn::Layer layer, const std::vector<Tile>& list) {
+        fill<QSGImageNode>(drawn->layers[layer], list, [&] {
+            QSGImageNode* node = window()->createImageNode();
+            node->setFiltering(QSGTexture::Linear);
+            return node;
+        }, [&](QSGImageNode& node, const Tile& tile) {
+            auto& texture = drawn->textures[tile.image.cacheKey()];
+            if (!texture) {
+                if (const auto known = before.find(tile.image.cacheKey()); known != before.end()) texture = std::move(known->second);
+                else texture.reset(window()->createTextureFromImage(tile.image));
+            }
+            node.setTexture(texture.get());
+            node.setSourceRect(tile.source);
+            node.setRect(tile.rect);
+        });
+    };
+    rectangles(Drawn::Back, boxes);
+    pictures(Drawn::Film, film);
+    pictures(Drawn::Names, names);
+    rectangles(Drawn::Front, front);
+    return drawn;
 }
 
 } // namespace librestory
