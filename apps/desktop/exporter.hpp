@@ -10,6 +10,9 @@
 
 namespace librestory {
 
+class Renderer;
+struct Image;
+
 // Writes the whole sequence to a video file, in the background and as it was
 // when the export was started. Several are written one after the other. The file appears under its name only when it is
 // complete, so a stopped or failed export never damages an earlier one.
@@ -35,7 +38,7 @@ public:
     int waiting() const { return static_cast<int>(waiting_.size()); }
 
     // The extension chooses the format: .mp4 for sharing, .mkv without loss, .wav for
-    // the sound alone with 24 bits.
+    // the sound alone with 24 bits, .png for the picture of the first frame.
     // Replaces an existing file, but never one that the project uses.
     // The side is the shorter one of the picture in pixels, or 0 for the canvas.
     // The quality multiplies the usual bit rate of an .mp4. The frames are
@@ -67,6 +70,7 @@ private:
         std::int64_t bitRate = 0;
         bool lossless = false;
         bool sound = false; // and no picture
+        bool picture = false; // a single one, and no sound
         double loudness = 0; // see start()
         double gain = 1;     // that gives it, set by measure()
         std::shared_ptr<Files> files;
@@ -78,6 +82,12 @@ private:
     // Why it failed, or nothing.
     std::optional<QString> write(const Job&, bool hardware, bool& encoderFailed, std::optional<double>& loudness, std::stop_token);
     std::optional<QString> writeSound(const Job&, std::optional<double>& loudness, std::stop_token);
+    struct Made {
+        std::shared_ptr<const Image> image; // null where nothing is shown
+        QString problem;
+    };
+    static Made compose(Renderer&, const Job&, std::int64_t frame, std::stop_token);
+    std::optional<QString> writePicture(const Job&, std::stop_token);
     void report(const Job&, bool finished, bool success, const QString&);
     bool refuse(const QString&);
     void launch(Job);

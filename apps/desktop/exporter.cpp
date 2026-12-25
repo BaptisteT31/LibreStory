@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "apps/desktop/exporter.hpp"
 
+#include <QFile>
+#include <QImage>
 #include <QLocale>
 #include <algorithm>
 #include <cmath>
@@ -157,13 +159,16 @@ bool Exporter::start(const QUrl& url, int side, double quality, qint64 first, qi
     const QString extension = QString::fromStdWString(job.file.extension().wstring()).toLower();
     job.lossless = extension == QStringLiteral(".mkv");
     job.sound = extension == QStringLiteral(".wav");
-    if (!job.lossless && !job.sound && extension != QStringLiteral(".mp4")) return refuse(tr("The name of an export has to end in .mp4, .mkv or .wav"));
+    job.picture = extension == QStringLiteral(".png");
+    if (!job.lossless && !job.sound && !job.picture && extension != QStringLiteral(".mp4")) return refuse(tr("The name of an export has to end in .mp4, .mkv, .wav or .png"));
     const std::int64_t last = lengthOf(*job.sequence);
     job.frames = {std::max<std::int64_t>(0, first), end < 0 ? last : std::min<std::int64_t>(end, last)};
     if (!(quality > 0 && quality <= 4) || !(loudness == 0 || (loudness >= -40 && loudness <= -5))) return false;
-    job.loudness = loudness;
+    if (job.picture) job.frames.end = std::min(job.frames.end, job.frames.start + 1);
+    else job.loudness = loudness;
     job.size = sized(*job.sequence, side);
     job.bitRate = bitRate(*job.sequence, job.size, quality);
+    if (last > 0 && job.picture && job.frames.empty()) return refuse(tr("There is no picture at this place"));
     if (last > 0 && job.frames.empty()) return refuse(tr("There is nothing between the marks"));
     if (last == 0) return refuse(tr("There is nothing to export yet"));
     job.partial = job.file;
@@ -269,6 +274,7 @@ void Exporter::work(Job job, std::stop_token stop) {
     std::optional<double> loudness;
     const auto attempt = [&](bool hardware) -> std::optional<QString> {
         try {
+            if (job.picture) return writePicture(job, stop);
             return job.sound ? writeSound(job, loudness, stop) : write(job, hardware, encoderFailed, loudness, stop);
         } catch (const std::bad_alloc&) {
             return tr("there is not enough memory");
@@ -301,6 +307,32 @@ void Exporter::work(Job job, std::stop_token stop) {
     report(job, true, !problem, result);
 }
 
+Exporter::Made Exporter::compose(Renderer& renderer, const Job& job, std::int64_t frame, std::stop_token stop) {
+    const Sequence& sequence = *job.sequence;
+    const auto pathOf = [&](const Asset& asset) {
+        const auto found = std::ranges::find_if(sequence.assets, [&](const auto& entry) { return &entry.second == &asset; });
+        return found == sequence.assets.end() ? std::filesystem::path{} : job.paths.at(found->first);
+    };
+    const auto plan = Plan::compile(sequence, {frame, frame + 1});
+    if (!plan) return {nullptr, tr("this edit cannot be written to a file")};
+    const auto targets = Renderer::targets(sequence, **plan, frame, job.size, pathOf);
+    const auto layers = renderer.visible(targets, job.size, stop);
+    if (!layers.problem.isEmpty()) return {nullptr, layers.problem};
+    return {Renderer::draw(layers, job.size), {}};
+}
+
+std::optional<QString> Exporter::writePicture(const Job& job, std::stop_token stop) {
+    Renderer renderer;
+    const auto [image, problem] = compose(renderer, job, job.frames.start, stop);
+    if (stop.stop_requested()) return std::nullopt;
+    if (!problem.isEmpty()) return problem;
+    if (!image) return tr("there is no picture at this place");
+    const QImage shot(reinterpret_cast<const uchar*>(image->pixels.data()), image->width, image->height, image->width * 4, QImage::Format_RGB32);
+    QFile out(QString::fromStdWString(job.partial.wstring()));
+    if (!out.open(QIODevice::WriteOnly) || !shot.save(&out, "PNG") || !out.flush()) return tr("%1 could not be written. The disk may be full").arg(shown(job.file));
+    return std::nullopt;
+}
+
 std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& encoderFailed, std::optional<double>& loudness, std::stop_token stop) {
     encoderFailed = false;
     const Sequence& sequence = *job.sequence;
@@ -319,20 +351,8 @@ std::optional<QString> Exporter::write(const Job& job, bool hardware, bool& enco
     Mixer mixer(soundFrom(media));
     mixer.load(job.sequence, job.paths);
     mixer.setGain(job.gain);
-    const auto pathOf = [&](const Asset& asset) {
-        const auto found = std::ranges::find_if(sequence.assets, [&](const auto& entry) { return &entry.second == &asset; });
-        return found == sequence.assets.end() ? std::filesystem::path{} : job.paths.at(found->first);
-    };
     // Pictures are made on another thread while earlier ones are encoded.
-    struct Made { Renderer::Shared image; QString problem; };
-    const auto make = [&](std::int64_t frame, std::stop_token ended) -> Made {
-        const auto plan = Plan::compile(sequence, {frame, frame + 1});
-        if (!plan) return {nullptr, tr("this edit cannot be written to a file")};
-        const auto targets = Renderer::targets(sequence, **plan, frame, size, pathOf);
-        const auto layers = renderer.visible(targets, size, ended);
-        if (!layers.problem.isEmpty()) return {nullptr, layers.problem};
-        return {Renderer::draw(layers, size), {}};
-    };
+    const auto make = [&](std::int64_t frame, std::stop_token ended) { return compose(renderer, job, frame, ended); };
     const auto black = [&] {
         const auto count = static_cast<std::size_t>(size.width()) * static_cast<std::size_t>(size.height());
         return std::make_shared<const Image>(Image{size.width(), size.height(), Pixels(count, 0xff000000u)});

@@ -76,9 +76,35 @@ void keepsFrames() {
     }
 }
 
+void namesChapters() {
+    const Rational rate(30000, 1001);
+    Session session = *Session::create(rate, 48000);
+    const AssetId any = *session.addAsset({Rational{0}, Rational{10'000}});
+    const auto at = [&](std::int64_t second) { return -floor(Rational{-second} * rate); }; // the first frame in it
+    CHECK(session.apply(session.revision(), std::vector<InsertClip>{{session.addTrack(TrackKind::Video), {{}, {}, any, {0, at(3700)}, Rational{0}, Rational{1}, false}}}));
+    const auto now = [&] { return chapters(*session.snapshot(), "Start"); };
+    const auto mark = [&](std::int64_t frame, const char* name) { CHECK(session.setMarker(frame, name)); };
+    mark(at(30), "");
+    mark(at(40), "  ");
+    CHECK(now().text.empty() && !now().complete); // only names count
+    mark(at(65), " Setup ");
+    CHECK(now().text == "0:00 Start\n1:05 Setup\n" && !now().complete);
+    mark(at(3661), "End");
+    CHECK(now().text == "0:00 Start\n1:05 Setup\n1:01:01 End\n" && now().complete);
+    mark(at(3700), "After the end");
+    mark(at(3661) - 1, "Before"); // still in the second before
+    CHECK(now().text == "0:00 Start\n1:05 Setup\n1:01:00 Before\n1:01:01 End\n" && !now().complete);
+    CHECK(session.setMarker(at(3661) - 1, std::nullopt) && now().complete);
+    mark(5, "Hello"); // within the first second
+    CHECK(now().text == "0:00 Hello\n1:05 Setup\n1:01:01 End\n" && now().complete);
+    mark(at(3691), "Bye"); // 9 seconds before the end
+    CHECK(!now().complete);
+}
+
 } // namespace
 
 int main() {
+    namesChapters();
     reads();
     survivesAnything();
     keepsFrames();

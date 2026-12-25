@@ -118,12 +118,12 @@ ApplicationWindow {
         id: exportFile
         title: qsTr("Export the edit")
         fileMode: FileDialog.SaveFile
-        defaultSuffix: ["mp4", "mkv", "wav", "srt"][format.currentIndex]
-        nameFilters: [[qsTr("Video for sharing") + " (*.mp4)"], [qsTr("Lossless video") + " (*.mkv)"], [qsTr("Sound") + " (*.wav)"], [qsTr("Subtitles") + " (*.srt)"]][format.currentIndex]
+        defaultSuffix: ["mp4", "mkv", "wav", "srt", "png"][format.currentIndex]
+        nameFilters: [[qsTr("Video for sharing") + " (*.mp4)"], [qsTr("Lossless video") + " (*.mkv)"], [qsTr("Sound") + " (*.wav)"], [qsTr("Subtitles") + " (*.srt)"], [qsTr("Picture") + " (*.png)"]][format.currentIndex]
         onAccepted: {
             if (exportOptions.words) return window.editor.exportSubtitles(selectedFile);
             player.pause();
-            exporter.start(selectedFile, side.currentValue ?? 0, exportOptions.lossless || exportOptions.sound ? 1 : quality.currentValue,
+            exporter.start(selectedFile, side.currentValue ?? 0, !quality.enabled ? 1 : quality.currentValue,
                            exportOptions.first, exportOptions.end, loudness.currentValue);
         }
     }
@@ -133,8 +133,9 @@ ApplicationWindow {
         readonly property bool lossless: format.currentIndex === 1
         readonly property bool sound: format.currentIndex === 2
         readonly property bool words: format.currentIndex === 3
+        readonly property bool picture: format.currentIndex === 4
         readonly property bool marked: timeline.markIn >= 0 || timeline.markOut >= 0
-        readonly property int first: part.currentIndex === 1 ? Math.max(0, timeline.markIn) : 0
+        readonly property int first: picture ? timeline.playhead : part.currentIndex === 1 ? Math.max(0, timeline.markIn) : 0
         readonly property int end: part.currentIndex === 1 ? timeline.markOut : -1
         anchors.centerIn: parent
         width: 420
@@ -159,7 +160,7 @@ ApplicationWindow {
                 id: format
                 objectName: "format"
                 Layout.fillWidth: true
-                model: [qsTr("MP4, for sharing"), qsTr("MKV, lossless and large"), qsTr("WAV, only the sound"), qsTr("SRT, only the texts")]
+                model: [qsTr("MP4, for sharing"), qsTr("MKV, lossless and large"), qsTr("WAV, only the sound"), qsTr("SRT, only the texts"), qsTr("PNG, the picture at the playhead")]
                 Accessible.name: qsTr("Format")
             }
             Label { text: qsTr("Size") }
@@ -177,7 +178,7 @@ ApplicationWindow {
                 id: quality
                 objectName: "quality"
                 Layout.fillWidth: true
-                enabled: !exportOptions.lossless && !exportOptions.words && !exportOptions.sound
+                enabled: !exportOptions.lossless && !exportOptions.words && !exportOptions.sound && !exportOptions.picture
                 textRole: "text"
                 valueRole: "value"
                 model: [{ text: qsTr("High"), value: 1 }, { text: qsTr("Medium"), value: 0.5 }, { text: qsTr("Small file"), value: 0.2 }]
@@ -188,7 +189,7 @@ ApplicationWindow {
                 id: loudness
                 objectName: "loudness"
                 Layout.fillWidth: true
-                enabled: !exportOptions.words
+                enabled: !exportOptions.words && !exportOptions.picture
                 textRole: "text"
                 valueRole: "value"
                 model: [{ text: qsTr("As in the edit"), value: 0 }, { text: qsTr("Online video, -14 LUFS"), value: -14 },
@@ -200,7 +201,7 @@ ApplicationWindow {
                 id: part
                 objectName: "part"
                 Layout.fillWidth: true
-                enabled: exportOptions.marked && !exportOptions.words
+                enabled: exportOptions.marked && !exportOptions.words && !exportOptions.picture
                 model: [qsTr("Whole edit"), qsTr("Between the marks")]
                 Accessible.name: qsTr("Part")
             }
@@ -211,6 +212,7 @@ ApplicationWindow {
                 color: "#aebacd"
                 text: {
                     if (exportOptions.words) return qsTr("Every text that is shown, with its time in the whole edit.");
+                    if (exportOptions.picture) return qsTr("One picture as the preview shows it, such as for a thumbnail.");
                     const bytes = exportOptions.visible && !exportOptions.lossless && !exportOptions.sound
                         ? exporter.estimate(side.currentValue ?? 0, quality.currentValue ?? 1, exportOptions.first, exportOptions.end) : 0;
                     const size = bytes > 0 ? qsTr("Up to about %1 MB. ").arg(Math.max(1, Math.round(bytes / 1e6)).toLocaleString(Qt.locale(), "f", 0)) : "";
@@ -221,6 +223,52 @@ ApplicationWindow {
         footer: DialogButtonBox {
             Button { text: qsTr("Choose the file…"); DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
             Button { text: qsTr("Cancel"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
+        }
+    }
+    // The named markers, to paste under a video.
+    Dialog {
+        id: chapters
+        objectName: "chapters"
+        property var found: ({})
+        anchors.centerIn: parent
+        width: 420
+        modal: true
+        title: qsTr("Chapters for YouTube")
+        onAboutToShow: found = timeline.chapters()
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 8
+            ScrollView {
+                visible: chapterText.text !== ""
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(240, chapterText.implicitHeight)
+                TextArea {
+                    id: chapterText
+                    objectName: "chapterText"
+                    readOnly: true
+                    selectByMouse: true
+                    text: chapters.found.text ?? ""
+                    Accessible.name: qsTr("Chapters")
+                }
+            }
+            Label {
+                objectName: "chapterHint"
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: "#aebacd"
+                text: chapterText.text === "" ? qsTr("Add a marker with M where a chapter begins, and double-click it to name it. Markers without a name are left out.")
+                    : chapters.found.complete ? qsTr("Paste this into the description of the video.")
+                    : qsTr("YouTube wants at least three chapters, each 10 seconds or longer. It ignores this list until then.")
+            }
+        }
+        footer: DialogButtonBox {
+            Button {
+                objectName: "copyChapters"
+                text: qsTr("Copy")
+                enabled: chapterText.text !== ""
+                onClicked: { chapterText.selectAll(); chapterText.copy(); chapters.close(); }
+            }
+            Button { text: qsTr("Close"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
         }
     }
     Dialog {
@@ -398,6 +446,7 @@ ApplicationWindow {
         Entry { text: qsTr("Add a text"); keys: qsTr("T"); enabled: !window.editor.readOnly; onTriggered: timeline.type() }
         Entry { text: qsTr("Add a blur"); keys: qsTr("B"); enabled: !window.editor.readOnly; onTriggered: timeline.addCover() }
         Entry { text: qsTr("Add or remove a marker"); keys: qsTr("M"); enabled: !window.editor.readOnly; onTriggered: timeline.toggleMarker() }
+        Entry { objectName: "showChapters"; text: qsTr("Chapters for YouTube…"); onTriggered: chapters.open() }
         MenuSeparator {}
         Entry { text: qsTr("Keyboard shortcuts"); keys: qsTr("F1"); onTriggered: keys.open() }
     }

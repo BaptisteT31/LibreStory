@@ -95,3 +95,5 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Change the shape of the picture at any time: wide, vertical, square or portrait.
 - One button gives every part of a recording the place, size and movement of the selected one.
 - Sounds start and stop within 5 ms at a cut, so that a cut in a loud moment no longer clicks. A cut between two parts that follow each other in the file stays exact.
+- Export the picture at the playhead as a PNG file, for a thumbnail.
+- The named markers as a list of chapters, ready to paste into a YouTube description.

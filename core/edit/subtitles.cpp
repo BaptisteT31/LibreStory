@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <optional>
 
+#include "core/edit/session.hpp"
+
 namespace librestory {
 namespace {
 
@@ -176,6 +178,25 @@ std::vector<Caption> captions(std::span<const Cue> cues, const Rational& rate) {
         }
         if (!result.empty()) result.back().frames.end = std::min(result.back().frames.end, start);
         result.push_back({{start, end}, cue.text});
+    }
+    return result;
+}
+
+Chapters chapters(const Sequence& sequence, std::string_view start) {
+    const auto seconds = [&](std::int64_t frame) { return floor(Rational{frame} / sequence.rate); };
+    const std::int64_t end = lengthOf(sequence);
+    std::vector<std::pair<std::int64_t, std::string_view>> lines;
+    for (const auto& [frame, name] : sequence.markers)
+        if (const auto title = trimmed(name); !title.empty() && frame < end) lines.emplace_back(seconds(frame), title);
+    if (lines.empty()) return {};
+    if (lines.front().first > 0) lines.emplace(lines.begin(), 0, start);
+    Chapters result{{}, lines.size() >= 3};
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        const auto& [at, title] = lines[i];
+        if ((i + 1 < lines.size() ? lines[i + 1].first : seconds(end)) - at < 10) result.complete = false;
+        const auto two = [](std::int64_t value) { return (value < 10 ? "0" : "") + std::to_string(value); };
+        result.text += at < 3600 ? std::to_string(at / 60) : std::to_string(at / 3600) + ':' + two(at / 60 % 60);
+        result.text.append(":").append(two(at % 60)).append(" ").append(title).append("\n");
     }
     return result;
 }

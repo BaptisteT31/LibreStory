@@ -33,4 +33,13 @@ struct Caption {
 // where the next one starts, and cues that start together become one.
 std::vector<Caption> captions(std::span<const Cue>, const Rational& rate);
 
+// The markers that have a name, as the lines of a video description from which YouTube
+// makes chapters. The first one has to be at 0:00, so a line for the start is added
+// when no marker is there.
+struct Chapters {
+    std::string text;
+    bool complete = false; // at least three, each 10 seconds or longer, as YouTube wants
+};
+Chapters chapters(const Sequence&, std::string_view start);
+
 } // namespace librestory

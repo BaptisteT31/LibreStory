@@ -11,6 +11,7 @@
 #include <cmath>
 #include <map>
 
+#include "core/edit/subtitles.hpp"
 #include "engine/audio/leveler.hpp"
 #include "engine/audio/loudness.hpp"
 
@@ -1171,6 +1172,12 @@ void Timeline::nameMarker(qint64 frame, const QString& name) {
     if (!sequence) return;
     const auto marker = sequence->markers.find(frame);
     if (marker != sequence->markers.end() && marker->second != name.toStdString()) editor_->setMarker(frame, name);
+}
+
+QVariantMap Timeline::chapters() const {
+    const auto sequence = editor_ ? editor_->sequence() : nullptr;
+    const auto [text, complete] = sequence ? librestory::chapters(*sequence, tr("Start").toStdString()) : Chapters{};
+    return {{QStringLiteral("text"), QString::fromStdString(text)}, {QStringLiteral("complete"), complete}};
 }
 
 void Timeline::goToMarker(int direction) {
