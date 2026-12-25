@@ -5,9 +5,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <string_view>
-#include <set>
 #include <map>
+#include <set>
+#include <string_view>
 
 #include "apps/desktop/media_service.hpp"
 #include "core/edit/subtitles.hpp"
@@ -584,6 +584,74 @@ std::optional<ClipId> Editor::addAbove(std::int64_t frame, Clip clip) {
     session_ = std::move(next);
     finish(change);
     return change->clips.front().after->id;
+}
+
+std::vector<ClipId> Editor::paste(const std::vector<std::pair<TrackId, Clip>>& copies, std::int64_t frame) {
+    if (!session_ || copies.empty()) return {};
+    if (readOnly()) {
+        say(tr("This project is read-only"), false);
+        return {};
+    }
+    const std::int64_t delta = frame - std::ranges::min(copies, {}, [](const auto& copy) { return copy.second.frames.start; }).second.frames.start;
+    // On a copy, so that a refusal leaves no empty track behind.
+    Session next = *session_;
+    std::vector<InsertClip> inserts;
+    std::map<std::uint64_t, LinkId> links;
+    std::set<std::uint64_t> used;
+    std::size_t lowest = 0; // for the next pictures
+    const auto before = next.snapshot();
+    for (std::size_t own = 0; own < before->tracks.size(); ++own) {
+        const Track& from = *before->tracks[own];
+        std::vector<Clip> clips;
+        for (const auto& [track, clip] : copies)
+            if (track == from.id) clips.push_back(clip);
+        if (clips.empty()) continue;
+        std::ranges::sort(clips, {}, [](const Clip& clip) { return clip.frames.start; });
+        for (std::size_t i = 0; i < clips.size(); ++i) {
+            Clip& clip = clips[i];
+            if (i == 0 || clips[i - 1].frames.end != clip.frames.start + delta) clip.levels.crossfade = 0; // with a clip that is not there
+            clip.frames = {clip.frames.start + delta, clip.frames.end + delta};
+            if (!clip.link) continue;
+            auto& link = links[clip.link.value];
+            if (!link) link = next.newLink();
+            clip.link = link;
+        }
+        const std::size_t count = next.snapshot()->tracks.size();
+        const auto fits = [&](std::size_t index) {
+            if (index >= count) return false;
+            const Track& track = *next.snapshot()->tracks[index];
+            if (track.kind != from.kind || track.state.locked || track.state.muted != from.state.muted || used.contains(track.id.value)) return false;
+            return std::ranges::none_of(track.clips, [&](const Clip& other) {
+                return std::ranges::any_of(clips, [&](const Clip& clip) { return other.frames.start < clip.frames.end && other.frames.end > clip.frames.start; });
+            });
+        };
+        const bool picture = from.kind == TrackKind::Video;
+        std::size_t place = std::max(own, picture ? lowest : 0);
+        if (!fits(place)) {
+            place = picture ? place + 1 : 0;
+            while (place < count && !fits(place)) ++place;
+        }
+        TrackId track;
+        if (place < count) {
+            track = next.snapshot()->tracks[place]->id;
+        } else {
+            track = next.addTrack(from.kind);
+            (void)next.setState(track, {.muted = from.state.muted}); // what was silent stays silent
+        }
+        used.insert(track.value);
+        if (picture) lowest = place + 1;
+        for (const Clip& clip : clips) inserts.push_back({track, clip});
+    }
+    const auto change = next.apply(next.revision(), inserts);
+    if (!change) {
+        say(explain(change.error()), false);
+        return {};
+    }
+    session_ = std::move(next);
+    finish(change);
+    std::vector<ClipId> made;
+    for (const ClipChange& one : change->clips) made.push_back(one.after->id);
+    return made;
 }
 
 bool Editor::setState(TrackId track, TrackState state) {

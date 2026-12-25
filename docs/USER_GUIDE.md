@@ -29,6 +29,7 @@ Video tracks are above, sound tracks below. A video track covers the ones under 
 | Shorten or extend a clip | Drag its left or right edge, or press `Q` or `W` to bring that edge to the playhead |
 | Show other tracks, if they do not all fit | `Shift` and the mouse wheel, or the bar at the right |
 | Select several clips | `Ctrl` and a click on each. `Ctrl+A` selects all |
+| Copy clips, such as a title or a sound | `Ctrl+C`, then `Ctrl+V` at the playhead. `Ctrl+X` takes them away first. If something is in the way, the copy goes to another track |
 | Move a cut and leave the rest in place | Drag the cut with `Alt`, or press `E` to bring it to the playhead |
 | Move a clip between its neighbors without leaving a gap | Press `D` or `F` |
 | Show another part of the file in the same place | Drag the clip with `Alt`, or press `X` or `C` |

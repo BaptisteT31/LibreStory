@@ -822,6 +822,100 @@ int main(int argc, char** argv) {
     CHECK(std::is_sorted(order.begin(), order.end()) && blank == 0 && elapsed.elapsed() >= 3000 && player->interruptions() == 0);
     save("window-played.png");
 
+    // Copies, with the keys.
+    {
+        Sequence blankOne;
+        blankOne.rate = Rational(30000, 1001);
+        blankOne.width = fixtureWidth;
+        blankOne.height = fixtureHeight;
+        Session base = *Session::restore(blankOne, 1, 1);
+        const AssetId take = *base.addAsset({Rational{0}, Rational(90 * 1001, 30000), file("play/both.mkv").generic_string(), 0});
+        const AssetId voice = *base.addAsset({Rational{0}, Rational(90 * 1001, 30000), file("play/both.mkv").generic_string(), 1});
+        const TrackId v1 = base.addTrack(TrackKind::Video), v2 = base.addTrack(TrackKind::Video), a1 = base.addTrack(TrackKind::Audio);
+        const LinkId pair = base.newLink();
+        Clip title{{}, {}, take, {10, 20}, Rational{0}, Rational{1}, false};
+        title.text.content = "Title";
+        Clip said{{}, pair, voice, {0, 60}, Rational{0}, Rational{1}, false};
+        said.levels.volume = Rational(1, 2);
+        CHECK(base.apply(base.revision(), std::vector<InsertClip>{{v1, {{}, pair, take, {0, 60}, Rational{0}, Rational{1}, false}}, {v2, title}, {a1, said}}));
+        CHECK(place.mkdir(QStringLiteral("pasted")));
+        CHECK(ProjectStore::create(files, file("pasted"), base));
+        CHECK(editor.openProject(url("pasted")));
+        const auto press = [&](Qt::Key key) { QTest::keyClick(window, key, Qt::ControlModifier); };
+        const auto alike = [](Clip one, const Clip& other, std::int64_t later) {
+            one.id = other.id;
+            one.link = other.link;
+            one.frames = {one.frames.start + later, one.frames.end + later};
+            return one == other;
+        };
+        timeline->forceActiveFocus();
+        const std::uint64_t fresh = digest(*editor.sequence());
+        press(Qt::Key_V); // nothing to paste
+        CHECK(!timeline->canPaste() && digest(*editor.sequence()) == fresh);
+        // A picture takes its sound along. After the last clip there is room on their tracks.
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(30, 0));
+        press(Qt::Key_C);
+        CHECK(timeline->canPaste() && digest(*editor.sequence()) == fresh);
+        timeline->goTo(60);
+        press(Qt::Key_V);
+        CHECK(timeline->playhead() == 120);
+        press(Qt::Key_V); // the next one follows
+        CHECK(editor.saved() && editor.sequence()->tracks.size() == 3 && timeline->playhead() == 180);
+        CHECK(clips(editor, 0).size() == 3 && clips(editor, 1).size() == 1 && clips(editor, 2).size() == 3);
+        for (const std::size_t i : {1u, 2u}) {
+            for (const std::size_t track : {0u, 2u}) CHECK(alike(clips(editor, track)[0], clips(editor, track)[i], static_cast<std::int64_t>(i) * 60));
+            CHECK(clips(editor, 0)[i].link && clips(editor, 0)[i].link == clips(editor, 2)[i].link && clips(editor, 0)[i].link != clips(editor, 0)[i - 1].link);
+        }
+        CHECK(timeline->selected() == clips(editor, 0)[2].id && timeline->selection()[QStringLiteral("count")] == 2);
+        CHECK(editor.undo() && editor.undo() && digest(*editor.sequence()) == fresh);
+        // Over other clips: nothing is replaced, and the title stays above its picture.
+        press(Qt::Key_A);
+        press(Qt::Key_C);
+        timeline->goTo(30);
+        press(Qt::Key_V);
+        const auto now = editor.sequence();
+        CHECK(now->tracks.size() == 5 && clips(editor, 0).size() == 1 && clips(editor, 2).size() == 1 && clips(editor, 1).size() == 2);
+        CHECK(alike(clips(editor, 0)[0], clips(editor, 1)[1], 30) && now->tracks[3]->kind == TrackKind::Video && now->tracks[4]->kind == TrackKind::Audio);
+        CHECK(alike(clips(editor, 2)[0], clips(editor, 4)[0], 30) && alike(clips(editor, 1)[0], clips(editor, 3)[0], 30));
+        CHECK(timeline->selection()[QStringLiteral("count")] == 3 && timeline->playhead() == 90);
+        save("window-paste.png");
+        CHECK(editor.undo());
+        // Cut and pasted at the same place, on a track that is locked later, and without sound.
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(15, 1));
+        const Clip old = clips(editor, 1)[0];
+        press(Qt::Key_X);
+        CHECK(clips(editor, 1).empty() && timeline->canPaste());
+        timeline->goTo(10);
+        press(Qt::Key_V);
+        CHECK(clips(editor, 1).size() == 1 && alike(old, clips(editor, 1)[0], 0) && timeline->playhead() == 20);
+        CHECK(editor.setState(v2, {.locked = true}));
+        press(Qt::Key_V);
+        CHECK(clips(editor, 1).size() == 1 && clips(editor, 3).size() == 1 && clips(editor, 3)[0].frames == (Range{20, 30}));
+        CHECK(editor.setState(a1, {.muted = true}));
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(40, 2));
+        press(Qt::Key_C);
+        timeline->goTo(30);
+        press(Qt::Key_V); // the free sound track is not muted, so it is not used
+        CHECK(clips(editor, 4).empty() && editor.sequence()->tracks.size() == 6 && editor.sequence()->tracks[5]->state.muted && clips(editor, 5).size() == 1);
+        // A crossfade needs the clip before it.
+        CHECK(editor.setState(a1, {}) && editor.apply(SplitClip{clips(editor, 0)[0].id, 30}));
+        Levels soft = clips(editor, 2)[1].levels;
+        soft.crossfade = 5;
+        CHECK(editor.apply(PlaceClip{clips(editor, 2)[1].id, {}, soft}));
+        QTest::mouseClick(window, Qt::LeftButton, {}, at(50, 2));
+        press(Qt::Key_C);
+        timeline->goTo(200);
+        press(Qt::Key_V);
+        CHECK(clips(editor, 2).back().frames == (Range{200, 230}) && clips(editor, 2).back().levels.crossfade == 0 && clips(editor, 2)[1].levels.crossfade == 5);
+        press(Qt::Key_A);
+        press(Qt::Key_C);
+        timeline->goTo(300);
+        press(Qt::Key_V);
+        CHECK(clips(editor, 2)[4].frames == (Range{330, 360}) && clips(editor, 2)[4].levels.crossfade == 5);
+        // Another project has other files.
+        CHECK(editor.openProject(folder) && !timeline->canPaste());
+    }
+
     // Text above a picture, written in the panel.
     {
         Sequence empty;

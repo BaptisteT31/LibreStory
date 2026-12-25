@@ -367,6 +367,7 @@ ApplicationWindow {
                 [qsTr("Ctrl+Left, Ctrl+Right"), qsTr("Previous or next marker")],
                 [qsTr("Up, Down"), qsTr("Select the clip or the gap under the playhead, line by line. With Shift, add the clip")],
                 [qsTr("Ctrl+A, Ctrl+Shift+A"), qsTr("Select all clips, or those that start at the playhead or later")],
+                [qsTr("Ctrl+C, Ctrl+X, Ctrl+V"), qsTr("Copy or cut the selected clips, and paste them at the playhead")],
                 [qsTr("Ctrl+L, Ctrl+U"), qsTr("Link the selected clips, or undo their links")],
                 [qsTr("Enter"), qsTr("Change the values of the selected clip. Escape comes back")],
                 [qsTr("Alt+Left, Alt+Right"), qsTr("Move the selected clip by one frame, by ten with Shift")],
@@ -427,6 +428,10 @@ ApplicationWindow {
         Entry { objectName: "startHere"; text: qsTr("Start here"); keys: qsTr("Q"); enabled: actions.any; onTriggered: timeline.trimToPlayhead(true) }
         Entry { objectName: "endHere"; text: qsTr("End here"); keys: qsTr("W"); enabled: actions.any; onTriggered: timeline.trimToPlayhead(false) }
         Entry { objectName: "cutHere"; text: qsTr("Move the nearest cut here"); keys: qsTr("E"); enabled: actions.any; onTriggered: timeline.rollToPlayhead() }
+        MenuSeparator {}
+        Entry { objectName: "copy"; text: qsTr("Copy"); keys: qsTr("Ctrl+C"); enabled: timeline.levels.fadeIn !== undefined; onTriggered: timeline.copySelected() }
+        Entry { text: qsTr("Cut"); keys: qsTr("Ctrl+X"); enabled: actions.any; onTriggered: timeline.cutSelected() }
+        Entry { objectName: "paste"; text: qsTr("Paste here"); keys: qsTr("Ctrl+V"); enabled: timeline.canPaste && !window.editor.readOnly; onTriggered: timeline.paste() }
         MenuSeparator {}
         Entry { text: qsTr("Delete"); keys: qsTr("Delete"); enabled: actions.any; onTriggered: timeline.removeSelected() }
         Entry {
@@ -1462,6 +1467,9 @@ ApplicationWindow {
                         else return;
                     }
                     else if (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_A) selectFrom(event.modifiers & Qt.ShiftModifier ? playhead : 0);
+                    else if (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_C) copySelected();
+                    else if (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_X) cutSelected();
+                    else if (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_V) paste();
                     else if (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_L) link(true);
                     else if (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_U) link(false);
                     else if (event.key === Qt.Key_Up) pickLine(-1, far > 1);

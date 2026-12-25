@@ -24,6 +24,7 @@ class Timeline : public QQuickItem {
     Q_PROPERTY(qint64 markIn READ markIn NOTIFY viewChanged)
     Q_PROPERTY(qint64 markOut READ markOut NOTIFY viewChanged)
     // The frame and the name of each marker.
+    Q_PROPERTY(bool canPaste READ canPaste NOTIFY selectionChanged)
     Q_PROPERTY(QVariantList markers READ markers NOTIFY tracksChanged)
     Q_PROPERTY(QStringList trackNames READ trackNames NOTIFY tracksChanged)
     // For each name: picture, locked, muted and solo.
@@ -160,6 +161,12 @@ public:
     // Cuts the parts that are shown, as one edit.
     Q_INVOKABLE void cutSilences();
     Q_INVOKABLE void forgetSilences();
+    // Remembers the selected clips, with what is linked to them, until another project opens.
+    Q_INVOKABLE void copySelected();
+    Q_INVOKABLE void cutSelected();
+    // Adds them at the playhead, selects them and goes to their end. See Editor::paste().
+    Q_INVOKABLE void paste();
+    bool canPaste() const { return !copies_.empty(); }
     // Adds a text at the playhead and selects it.
     Q_INVOKABLE void addText();
     // One value of text(). What was typed belongs to the clip that was selected then.
@@ -316,6 +323,7 @@ private:
     LinkId selectedLink_;
     std::set<std::uint64_t> others_, otherLinks_; // more selected clips, and what they are linked to
     bool single_ = false; // a click without a drag selects only its clip
+    std::vector<std::pair<TrackId, Clip>> copies_;
     TrackId gapTrack_; // of the selected gap, which is the one around gapFrame_
     std::int64_t gapFrame_ = 0;
     std::optional<QPointF> grabbed_; // where the drag of the selected clip began
