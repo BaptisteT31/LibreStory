@@ -98,6 +98,7 @@ To export a part, press `I` on its first frame and `O` on its last one before yo
 A project is a folder. Copy the whole folder to back it up, and copy your recordings as well.
 
 - **Recent projects:** the window lists them when it starts. Later they are behind **Open…**. The list is only on your computer, and **×** takes a project off it without deleting anything.
+- **Opening again:** what the editor measured in your sounds is kept in `%LOCALAPPDATA%\LibreStory\LibreStory\cache`, at most 200 MB, so that a project opens faster the next time. It has no sound and no file names, and you can delete that folder.
 - **After a crash:** open the project again. The edits that were saved are there.
 - **"Damage was found":** the editor shows the last version that it can read and does not change it. Copy the folder before you do anything else.
 - **Missing files:** a bar above the picture names the media that was moved or renamed. **Search a folder…** finds files with the same name. **Replace…** takes one with another name.

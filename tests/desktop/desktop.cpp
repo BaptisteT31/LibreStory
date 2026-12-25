@@ -274,6 +274,62 @@ void looksOfLetters(Editor& editor, Timeline& timeline, QQuickWindow& window, QP
     CHECK(digest(*editor.sequence()) == before);
 }
 
+// The second start does not read the sound again.
+void keepsShapes(const std::filesystem::path& sound, const std::filesystem::path& folder, const Waveforms::Shape& expected) {
+    const auto services = mediaServices();
+    Waveforms::store() = folder;
+    // Whether the shape is right, and how many media processes it took.
+    int started = 0;
+    mediaServices() = [&] { ++started; return services(); };
+    const auto read = [&](int stream = 0) {
+        started = 0;
+        Waveforms waveforms;
+        const auto shape = waveforms.of({sound, stream});
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds{20};
+        while (!waveforms.settled() && std::chrono::steady_clock::now() < until) QTest::qWait(5);
+        CHECK(waveforms.settled());
+        return shape->whole() && shape->first == expected.first && shape->values == expected.values && shape->firstTenth == expected.firstTenth && shape->tenths == expected.tenths;
+    };
+    const auto stored = [&] {
+        std::vector<std::filesystem::path> list;
+        for (const auto& entry : std::filesystem::directory_iterator(folder)) list.push_back(entry.path());
+        return list;
+    };
+    CHECK(read() && started == 1 && stored().size() == 1);
+    CHECK(read() && started == 0);
+    // A damaged one is read again and replaced.
+    const auto place = stored()[0];
+    QFile damaged(place);
+    CHECK(damaged.open(QIODevice::ReadWrite) && damaged.seek(500) && damaged.putChar(77));
+    damaged.close();
+    CHECK(read() && started == 1 && read() && started == 0);
+    CHECK(QFile::resize(QString::fromStdWString(place.wstring()), 60) && read() && started == 1);
+    // Another stream, which this file does not have, is not the same sound.
+    CHECK(!read(1) && started == 1 && stored().size() == 1);
+    // A file that changed is another one.
+    const QDateTime time = QFileInfo(sound).lastModified();
+    const auto change = [&](const QDateTime& to) {
+        QFile file(sound);
+        CHECK(file.open(QIODevice::ReadWrite) && file.setFileTime(to, QFileDevice::FileModificationTime));
+    };
+    change(time.addMSecs(20));
+    CHECK(read() && started == 1 && stored().size() == 2);
+    QTest::qWait(50); // more than a tick of the clock of the system
+    change(time);
+    CHECK(read() && started == 0); // used last, so the other one goes first
+    const auto size = std::filesystem::file_size(place);
+    Waveforms::tidy(folder, 2 * size);
+    CHECK(stored().size() == 2);
+    { QFile other(folder / "notes.txt"); CHECK(other.open(QIODevice::WriteOnly) && other.write("mine") == 4); }
+    Waveforms::tidy(folder, size);
+    CHECK(stored().size() == 2 && std::filesystem::exists(place));
+    Waveforms::tidy(folder, 0);
+    CHECK(stored().size() == 1 && std::filesystem::exists(folder / "notes.txt"));
+    Waveforms::store().clear();
+    CHECK(read() && started == 1 && stored().size() == 1);
+    mediaServices() = services;
+}
+
 // The list of the last projects, in a window without one and in one with a project.
 void findsRecentProjects(const std::shared_ptr<Files>& files) {
     const QTemporaryDir folder;
@@ -2441,6 +2497,8 @@ int main(int argc, char** argv) {
         CHECK(missing->peak(0, 100) == 0);
         // The loudness is kept for each side and each tenth.
         CHECK(shape->firstTenth == 0 && shape->tenths.size() == 120 && shape->tenths[25].first < 1e-9 && shape->tenths[25].second > .01 && shape->tenths[15].second < 1e-9);
+
+        keepsShapes(file("steps.wav"), file("stored"), *shape);
 
         // Silences of the same sound, with a text that is linked to it.
         {

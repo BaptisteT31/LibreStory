@@ -102,3 +102,4 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - A histogram on the picture, with the share of it that is all black or all white.
 - The recent projects are listed at the start and behind the Open button, and the title of the window names the project.
 - Texts have a font, bold letters and an outline in any color. Projects now use schema 24.
+- The drawing and the loudness of a sound are kept on the disk, so a project that was open before no longer reads its recordings again.
