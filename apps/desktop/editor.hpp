@@ -34,6 +34,11 @@ class Editor : public QObject {
     Q_PROPERTY(QStringList shapes READ shapes NOTIFY shapeChanged)
     Q_PROPERTY(int shape READ shape NOTIFY shapeChanged)
     Q_PROPERTY(QString message READ message NOTIFY changed)
+    // Name of the project folder, or nothing.
+    Q_PROPERTY(QString name READ name NOTIFY changed)
+    // The projects that were opened last and are still there, without the open one: name,
+    // folder and url. Kept in the settings of the user.
+    Q_PROPERTY(QVariantList recent READ recent NOTIFY recentChanged)
 
 public:
     explicit Editor(std::shared_ptr<Files>, QObject* parent = nullptr);
@@ -46,6 +51,10 @@ public:
     QStringList missing() const;
     QVariantList media() const { return media_; }
     QString message() const { return message_; }
+    QString name() const;
+    QVariantList recent() const;
+    // Takes it off the list. The project stays.
+    Q_INVOKABLE void forgetRecent(const QString& folder);
     // Null while no project is open.
     std::shared_ptr<const Sequence> sequence() const { return session_ ? session_->snapshot() : nullptr; }
 
@@ -111,6 +120,7 @@ Q_SIGNALS:
     void changed();
     void mediaChanged();
     void shapeChanged();
+    void recentChanged();
     void imported(qint64 frame); // where the new clip starts
 
 private:
@@ -124,6 +134,7 @@ private:
     // After the last clip, or at a frame.
     bool insert(const std::filesystem::path& file, const MediaSource&, std::optional<std::int64_t> frame);
     void listMedia();
+    void remember();
     bool insertSubtitles(const std::filesystem::path& file, const std::string& content);
     bool finish(const Result<ChangeSet>&);
     bool say(const QString& message, bool success);

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "apps/desktop/editor.hpp"
 
+#include <QDir>
+#include <QSettings>
 #include <QStringDecoder>
 #include <algorithm>
 #include <array>
@@ -169,7 +171,48 @@ void Editor::adopt(ProjectStore store, Session session, const std::filesystem::p
     ++project_;
     original_ = {session_->snapshot()->width, session_->snapshot()->height};
     findMissing();
+    remember();
     Q_EMIT shapeChanged();
+}
+
+namespace {
+constexpr qsizetype mostRecent = 10;
+QString recentKey() { return QStringLiteral("projects/recent"); }
+QString shownFolder(const std::filesystem::path& folder) { return QDir::toNativeSeparators(QDir::cleanPath(QString::fromStdWString(folder.wstring()))); }
+} // namespace
+
+QString Editor::name() const {
+    return session_ ? QDir(QString::fromStdWString(folder_.wstring())).dirName() : QString();
+}
+
+void Editor::remember() {
+    QSettings settings;
+    QStringList folders = settings.value(recentKey()).toStringList();
+    const QString own = shownFolder(folder_);
+    folders.removeIf([&](const QString& other) { return other.compare(own, Qt::CaseInsensitive) == 0; });
+    folders.prepend(own);
+    settings.setValue(recentKey(), folders.mid(0, mostRecent));
+    Q_EMIT recentChanged();
+}
+
+void Editor::forgetRecent(const QString& folder) {
+    QSettings settings;
+    QStringList folders = settings.value(recentKey()).toStringList();
+    if (!folders.removeAll(folder)) return;
+    settings.setValue(recentKey(), folders);
+    Q_EMIT recentChanged();
+}
+
+QVariantList Editor::recent() const {
+    QVariantList list;
+    const QString own = session_ ? shownFolder(folder_) : QString();
+    for (const QString& folder : QSettings().value(recentKey()).toStringList()) {
+        const std::filesystem::path place = folder.toStdWString();
+        std::error_code error; // a disk that is not there now can come back, so it stays in the settings
+        if (folder.compare(own, Qt::CaseInsensitive) == 0 || !isLocal(place) || !place.is_absolute() || !std::filesystem::is_directory(place, error)) continue;
+        list.push_back(QVariantMap{{QStringLiteral("name"), QDir(folder).dirName()}, {QStringLiteral("folder"), folder}, {QStringLiteral("url"), QUrl::fromLocalFile(folder)}});
+    }
+    return list;
 }
 
 void Editor::findMissing() {
