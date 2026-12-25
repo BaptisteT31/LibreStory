@@ -50,13 +50,14 @@ int compareWithDefinition() {
         return Rational(low + static_cast<int>(random() % static_cast<unsigned>(high - low + 1)), over);
     };
     int compared = 0;
-    for (int round = 0; round < 60; ++round) {
+    for (int round = 0; round < 100; ++round) {
+        const Blend blend = round < 60 ? Blend::Normal : static_cast<Blend>(round % 4 + 1);
         const int width = 64 + static_cast<int>(random() % 60), height = 48 + static_cast<int>(random() % 40);
         const Image lower = noise(width, height, random);
         const Image upper = noise(9 + static_cast<int>(random() % 12), 7 + static_cast<int>(random() % 9), random);
         const Placement place{part(-40, 40, 100), part(-40, 40, 100), part(40, 250, 100), part(0, 40, 100),
                               part(0, 40, 100), part(0, 40, 100), part(0, 40, 100), part(0, 100, 100)};
-        const std::array drawings{Drawing{&lower, {}}, Drawing{&upper, place}};
+        const std::array drawings{Drawing{&lower, {}}, Drawing{&upper, place, Rational{1}, {}, blend}};
         const Image got = compose(drawings, width, height);
         const double scale = real(place.scale) * std::min(double(width) / upper.width, double(height) / upper.height);
         const double wide = upper.width * scale, tall = upper.height * scale;
@@ -77,8 +78,13 @@ int compareWithDefinition() {
                         const int x0 = static_cast<int>(sx), y0 = static_cast<int>(sy);
                         const int x1 = std::min(x0 + 1, upper.width - 1), y1 = std::min(y0 + 1, upper.height - 1);
                         const double fx = sx - x0, fy = sy - y0;
-                        const double above = (value(upper, x0, y0) * (1 - fx) + value(upper, x1, y0) * fx) * (1 - fy) +
+                        double above = (value(upper, x0, y0) * (1 - fx) + value(upper, x1, y0) * fx) * (1 - fy) +
                                              (value(upper, x0, y1) * (1 - fx) + value(upper, x1, y1) * fx) * fy;
+                        const double most = 1 - 2 * (1 - want) * (1 - above);
+                        if (blend == Blend::Screen) above = 1 - (1 - want) * (1 - above);
+                        if (blend == Blend::Add) above = std::min(1., want + above);
+                        if (blend == Blend::Multiply) above *= want;
+                        if (blend == Blend::Overlay) above = want < .5 ? 2 * want * above : most;
                         const double opacity = real(place.opacity);
                         want = toCode(toLight(want) * (1 - opacity) + toLight(above) * opacity);
                     }
@@ -271,6 +277,17 @@ int main() {
     CHECK(at(seen, 1, 0) == at(compose(std::array{Drawing{&picture, {}}, Drawing{&sheet, whole}}, 64, 36), 1, 0));
     CHECK(at(through(part), 0, 0) == at(compose(std::array{Drawing{&picture, {}}, Drawing{&sheet, part}}, 64, 36), 0, 0));
     CHECK(!covers({&glass, {}}, 64, 36));
+
+    // Every blend shows what is below, and has a color that changes nothing.
+    for (const Blend blend : {Blend::Screen, Blend::Add, Blend::Multiply, Blend::Overlay}) {
+        CHECK(!covers({&picture, {}, Rational{1}, {}, blend}, 64, 36));
+        const Image nothing = plain(64, 36, blend == Blend::Multiply ? white : black);
+        const Image same = compose(std::array{Drawing{&picture, {}}, Drawing{&nothing, {}, Rational{1}, {}, blend}}, 64, 36);
+        CHECK((same.pixels == picture.pixels) == (blend != Blend::Overlay));
+        // The transparent part of a picture changes nothing either.
+        const Image veiled = compose(std::array{Drawing{&picture, {}}, Drawing{&glass, {}, Rational{1}, {}, blend}}, 64, 36);
+        CHECK(std::equal(veiled.pixels.begin() + 2, veiled.pixels.end(), picture.pixels.begin() + 2));
+    }
 
     // Enlarged and cropped to its middle, it covers the canvas again.
     Placement zoom;

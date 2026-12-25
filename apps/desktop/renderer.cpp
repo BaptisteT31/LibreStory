@@ -50,11 +50,11 @@ void Renderer::clear() {
 Renderer::Shared Renderer::draw(const Layers& layers, QSize size) {
     if (layers.pictures.empty()) return nullptr;
     // One picture that fills the canvas needs no copy.
-    const auto& [only, placement, share, clip, cover] = layers.pictures.front();
-    if (layers.pictures.size() == 1 && !cover && !only->transparent && placement == Placement{} && share == Rational{1} && QSize(only->width, only->height) == size) return only;
+    const auto& [only, placement, share, clip, cover, blend] = layers.pictures.front();
+    if (layers.pictures.size() == 1 && !cover && blend == Blend::Normal && !only->transparent && placement == Placement{} && share == Rational{1} && QSize(only->width, only->height) == size) return only;
     std::vector<Drawing> drawings;
     for (auto layer = layers.pictures.rbegin(); layer != layers.pictures.rend(); ++layer)
-        drawings.push_back({layer->image.get(), layer->placement, layer->share, layer->cover});
+        drawings.push_back({layer->image.get(), layer->placement, layer->share, layer->cover, layer->blend});
     return std::make_shared<const Image>(compose(drawings, size.width(), size.height()));
 }
 
@@ -74,6 +74,7 @@ Renderer::Targets Renderer::targets(const Sequence& sequence, const Plan& plan, 
         target.text = clip.text;
         target.cover = clip.cover;
         target.grade = clip.grade;
+        target.blend = clip.blend;
         if (layer->partner) {
             target.partner = layer->partner;
             target.entering = !layer->leaving;
@@ -114,7 +115,7 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
     const auto fills = [&](const Target& target) {
         const auto& [known, transparent] = knownOf(target);
         const Image shape{known.width(), known.height(), {}, transparent};
-        return !known.isEmpty() && target.grade.noGreen == Rational{0} && target.grade.noBlue == Rational{0} && covers({&shape, target.placement}, size.width(), size.height());
+        return !known.isEmpty() && target.grade.noGreen == Rational{0} && target.grade.noBlue == Rational{0} && covers({&shape, target.placement, Rational{1}, {}, target.blend}, size.width(), size.height());
     };
     // Whether the target after this one is the other clip of a crossfade.
     const auto paired = [&](std::size_t i) {
@@ -146,7 +147,7 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
                 results.push_back(std::async(std::launch::deferred, [&] { return std::pair{Shared{}, target.problem}; }));
                 continue;
             }
-            last = hides(end, [&](const Target& t) { return knownOf(t).size.isEmpty() ? t.placement.opacity == Rational{1} : fills(t); });
+            last = hides(end, [&](const Target& t) { return knownOf(t).size.isEmpty() ? t.placement.opacity == Rational{1} && t.blend == Blend::Normal : fills(t); });
             Lane& lane = lanes_.at({target.track, target.side});
             const bool alone = last && next == end; // no thread for a single track
             results.push_back(std::async(alone ? std::launch::deferred : std::launch::async,
@@ -164,7 +165,7 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
         for (std::size_t i = next; i < end; ++i) {
             if (!there(i)) continue;
             const Target& target = targets[i];
-            Layers::Picture picture{.image = pictures[i - next], .placement = target.placement, .clip = target.clip, .cover = target.cover};
+            Layers::Picture picture{.image = pictures[i - next], .placement = target.placement, .clip = target.clip, .cover = target.cover, .blend = target.blend};
             const bool above = paired(i) && there(i + 1), below = i > 0 && paired(i - 1) && there(i - 1);
             if (above) picture.share = fine(target.share);
             else if (!below) fade(picture.placement, target.share); // the other one is missing

@@ -564,6 +564,7 @@ struct Builder {
                 clip.placement = like->placement;
                 clip.path = like->path;
                 clip.smooth = like->smooth;
+                clip.blend = like->blend;
                 if (clip != other) change({track->id, &other}, clip);
             }
             if (changes.empty()) throw Rejected{Error::InvalidArgument}; // they already look the same
@@ -574,6 +575,10 @@ struct Builder {
 
     void operator()(const SetGrade& command) {
         each(command.clips, [&](Clip& clip) { clip.grade = command.grade; });
+    }
+
+    void operator()(const SetBlend& command) {
+        each(command.clips, [&](Clip& clip) { clip.blend = command.blend; });
     }
 
     void operator()(const SmoothClip& command) {
@@ -638,6 +643,7 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
             if (value < Rational{-1} || value > Rational{1}) throw Rejected{Error::InvalidArgument};
         if (clip.grade.noGreen < Rational{0} || clip.grade.noBlue < Rational{0}) throw Rejected{Error::InvalidArgument};
     }
+    if (clip.blend != Blend::Normal && (kind != TrackKind::Video || clip.cover || clip.blend < Blend::Normal || clip.blend > Blend::Overlay)) throw Rejected{Error::InvalidArgument};
     if (clip.smooth && clip.path.empty()) throw Rejected{Error::InvalidArgument};
     if (!clip.path.empty()) {
         const Pose& first = clip.path.front();
@@ -1013,6 +1019,7 @@ std::uint64_t digest(const Sequence& sequence) {
             for (const Rational& value : {clip.cover.width, clip.cover.height, clip.cover.blur}) hash.add(value);
             hash.add(std::uint64_t{clip.smooth});
             for (const Rational& value : {clip.grade.brightness, clip.grade.contrast, clip.grade.saturation, clip.grade.warmth, clip.grade.noGreen, clip.grade.noBlue}) hash.add(value);
+            hash.add(static_cast<std::uint64_t>(clip.blend));
             hash.add(std::uint64_t{clip.path.size()});
             for (const Pose& pose : clip.path) {
                 hash.add(pose.at);

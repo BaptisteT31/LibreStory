@@ -16,11 +16,13 @@ struct Drawing {
     // Instead of the picture: hides what the drawings before it show in a rectangle.
     // Only colors from inside the rectangle spread in it.
     Cover cover = {};
+    Blend blend = Blend::Normal; // of the picture with what is below it
 };
 
 // Draws the pictures over black, bottom to top. This is the reference that a GPU
 // version has to match. Opacity mixes light, not the coded values, so a half
-// transparent white over black looks half as bright.
+// transparent white over black looks half as bright. Blend works on the coded values, as
+// in other editors, and opacity then mixes its result with what is below.
 // ponytail: edges between pixels are not smoothed. That matters once a position
 // is animated.
 Image compose(std::span<const Drawing>, int width, int height);

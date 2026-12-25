@@ -39,6 +39,7 @@ public:
         Text text = {};    // instead of a file
         Cover cover = {};  // the same
         Grade grade = {};  // of a file
+        Blend blend = Blend::Normal;
         bool drawn() const { return cover || !text.content.empty(); }
         bool empty() const { return file.empty() && !drawn(); }
     };
@@ -51,6 +52,7 @@ public:
             Rational share{1}; // see Drawing
             ClipId clip = {};
             Cover cover = {}; // instead of the image
+            Blend blend = Blend::Normal;
         };
         std::vector<Picture> pictures; // top to bottom
         QString problem;               // why others are missing, or nothing

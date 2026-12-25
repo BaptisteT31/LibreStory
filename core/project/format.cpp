@@ -220,12 +220,19 @@ std::string text(const Grade& grade) {
            ",\"noGreen\":" + text(grade.noGreen) + ",\"noBlue\":" + text(grade.noBlue) + "}";
 }
 
+constexpr std::array<std::string_view, 5> blends{"normal", "screen", "add", "multiply", "overlay"}; // in the order of Blend
+
+std::string text(Blend blend) {
+    if (blend == Blend::Normal) return {};
+    return ",\"blend\":" + quoted(blends.at(static_cast<std::size_t>(blend)));
+}
+
 std::string text(const Clip& clip) {
     return "{\"id\":" + std::to_string(clip.id.value) + ",\"link\":" + std::to_string(clip.link.value) +
            ",\"asset\":" + std::to_string(clip.asset.value) + ",\"start\":" + std::to_string(clip.frames.start) +
            ",\"end\":" + std::to_string(clip.frames.end) + ",\"in\":" + text(clip.sourceIn) +
            ",\"speed\":" + text(clip.speed) + ",\"reversed\":" + (clip.reversed ? "true" : "false") +
-           text(clip.placement) + text(clip.levels) + text(clip.text) + text(clip.cover) + text(clip.path) + (clip.smooth ? ",\"smooth\":true" : "") + text(clip.grade) + "}";
+           text(clip.placement) + text(clip.levels) + text(clip.text) + text(clip.cover) + text(clip.path) + (clip.smooth ? ",\"smooth\":true" : "") + text(clip.grade) + text(clip.blend) + "}";
 }
 
 std::string text(const std::optional<Clip>& clip) { return clip ? text(*clip) : "null"; }
@@ -291,6 +298,13 @@ Grade grade(const Json& json) {
             found.has("noGreen") ? found["noGreen"].rational() : Rational{0}, found.has("noBlue") ? found["noBlue"].rational() : Rational{0}};
 }
 
+Blend blend(const Json& json) {
+    if (!json.has("blend")) return Blend::Normal;
+    const auto found = std::find(blends.begin(), blends.end(), json["blend"].as<std::string>());
+    if (found == blends.end()) throw Malformed();
+    return static_cast<Blend>(found - blends.begin());
+}
+
 Clip clip(const Json& json) {
     return {{json["id"].id()},
             {json["link"].id()},
@@ -305,7 +319,8 @@ Clip clip(const Json& json) {
             cover(json),
             path(json),
             json.has("smooth") && json["smooth"].as<bool>(),
-            grade(json)};
+            grade(json),
+            blend(json)};
 }
 
 std::optional<Clip> optionalClip(const Json& json) {

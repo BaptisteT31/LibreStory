@@ -676,6 +676,27 @@ void Timeline::setGrade(const QString& name, double percent) {
     if (same || !editor_->apply(SetGrade{ids, wanted})) Q_EMIT selectionChanged(); // shows what is stored
 }
 
+int Timeline::blend() const {
+    const auto current = chosen();
+    if (!current || editor_->sequence()->tracks[current->track]->kind != TrackKind::Video || current->clip.cover) return -1;
+    return static_cast<int>(current->clip.blend);
+}
+
+void Timeline::setBlend(int blend) {
+    if (this->blend() < 0) return;
+    const auto current = chosen();
+    const auto wanted = static_cast<Blend>(blend);
+    std::vector<ClipId> ids{current->clip.id};
+    bool same = current->clip.blend == wanted;
+    if (current->clip.text.content.empty()) // the whole recording, as for its colors
+        for (const Clip& clip : editor_->sequence()->tracks[current->track]->clips) {
+            if (clip.id == current->clip.id || clip.asset != current->clip.asset || clip.cover || !clip.text.content.empty()) continue;
+            ids.push_back(clip.id);
+            same = same && clip.blend == wanted;
+        }
+    if (same || !editor_->apply(SetBlend{ids, wanted})) Q_EMIT selectionChanged(); // shows what is stored
+}
+
 std::vector<ClipId> Timeline::takes() const {
     std::vector<ClipId> ids;
     const auto current = chosen();
@@ -976,7 +997,7 @@ void Timeline::styleTrack() {
     const auto same = [&](const Clip& clip) {
         Text text = current->clip.text;
         text.content = clip.text.content;
-        return clip.text.content.empty() || (clip.text == text && clip.placement == current->clip.placement && clip.path == current->clip.path && clip.smooth == current->clip.smooth);
+        return clip.text.content.empty() || (clip.text == text && clip.placement == current->clip.placement && clip.path == current->clip.path && clip.smooth == current->clip.smooth && clip.blend == current->clip.blend);
     };
     const auto changed = std::ranges::count_if(before->tracks[current->track]->clips, [&](const Clip& clip) { return !same(clip); });
     if (changed == 0) editor_->tell(tr("The other texts on this track already look like this one"));
