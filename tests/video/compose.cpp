@@ -111,10 +111,10 @@ void colors() {
     double worst = 0;
     for (int round = 0; round < 200; ++round) {
         const auto part = [&] { return Rational(static_cast<int>(random() % 201) - 100, 100); };
-        Grade grade{part(), part(), part(), part()};
-        if (round < 8) { // one of them, at its end
+        Grade grade{part(), part(), part(), part(), {}, {}, part(), part()};
+        if (round < 12) { // one of them, at its end
             grade = {};
-            grade.*std::array{&Grade::brightness, &Grade::contrast, &Grade::saturation, &Grade::warmth}[static_cast<std::size_t>(round / 2)] = Rational{round % 2 ? 1 : -1};
+            grade.*std::array{&Grade::brightness, &Grade::contrast, &Grade::saturation, &Grade::warmth, &Grade::shadows, &Grade::highlights}[static_cast<std::size_t>(round / 2)] = Rational{round % 2 ? 1 : -1};
         }
         const Image got = graded(picture, grade);
         CHECK(got.width == 97 && got.height == 61);
@@ -122,7 +122,9 @@ void colors() {
             std::array<double, 3> want{}; // blue, green, red
             for (std::size_t c = 0; c < 3; ++c) {
                 const double warm = c == 2 ? 1 + real(grade.warmth) / 4 : c == 0 ? 1 - real(grade.warmth) / 4 : 1;
-                const double value = std::pow(std::min(1., (picture.pixels[i] >> (8 * c) & 255) / 255. * warm), std::pow(2, -real(grade.brightness)));
+                double value = std::pow(std::min(1., (picture.pixels[i] >> (8 * c) & 255) / 255. * warm), std::pow(2, -real(grade.brightness)));
+                const double dark = real(grade.shadows), light = real(grade.highlights);
+                value += (dark > 0 ? 2 * dark : dark) * value * std::pow(1 - value, 3) + (light < 0 ? 2 * light : light) * std::pow(value, 3) * (1 - value);
                 want[c] = std::clamp((value - .5) * (1 + real(grade.contrast)) + .5, 0., 1.);
             }
             const double gray = .2126 * want[2] + .7152 * want[1] + .0722 * want[0];
@@ -134,6 +136,20 @@ void colors() {
     }
     std::printf("Colors: off by at most %.2f of 255\n", worst);
     CHECK(worst < .6); // half a step is the rounding itself
+    // The dark and light parts move, black and white stay, and the order of the grays too.
+    Image grays = plain(256, 1, black);
+    for (std::uint32_t i = 0; i < 256; ++i) grays.pixels[i] |= i * 0x010101;
+    for (const int dark : {-1, 0, 1})
+        for (const int light : {-1, 0, 1}) {
+            Grade grade;
+            grade.shadows = Rational{dark};
+            grade.highlights = Rational{light};
+            const Image got = graded(grays, grade);
+            CHECK(got.pixels.front() == black && got.pixels.back() == white && std::ranges::is_sorted(got.pixels));
+            const auto moved = [&](int from) { return static_cast<int>(at(got, from, 0) & 255) - from; };
+            if (!light) CHECK(dark == 0 ? moved(64) == 0 : dark * moved(64) > 20 && std::abs(moved(230)) < 2);
+            if (!dark) CHECK(light == 0 ? moved(191) == 0 : light * moved(191) > 20 && std::abs(moved(25)) < 2);
+        }
     // Gray stays gray without warmth, and a transparent picture keeps its opacity.
     Image veil = plain(2, 1, 0x40808080);
     veil.transparent = true;

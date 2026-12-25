@@ -91,3 +91,4 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - A picture can stand still for a while. What follows moves.
 - Blend a picture or a text with the tracks below: screen, add, multiply and overlay. Project format 22.
 - A script that copies the editor and all it needs into one folder that starts on its own, for your own computers.
+- Make the dark or the light parts of a picture lighter or darker on their own. Project format 23.

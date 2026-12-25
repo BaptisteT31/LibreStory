@@ -890,6 +890,8 @@ ApplicationWindow {
                     { field: "scale", label: qsTr("Scale (%)"), from: 0.1, to: 10000 },
                     { field: "opacity", label: qsTr("Opacity (%)"), from: 0, to: 100 },
                     { field: "brightness", label: qsTr("Brightness (%)"), from: -100, to: 100, step: 50, hint: qsTr("Lighter or darker, without losing black and white, in every part of this recording on the track. 0 changes nothing") },
+                    { field: "shadows", label: qsTr("Dark parts (%)"), from: -100, to: 100, step: 50, hint: qsTr("Lighter or darker shadows, in every part of this recording on the track. Raise it to see more of a dark game, 0 changes nothing") },
+                    { field: "highlights", label: qsTr("Light parts (%)"), from: -100, to: 100, step: 50, hint: qsTr("Lighter or darker sky and lamps, in every part of this recording on the track. 0 changes nothing") },
                     { field: "contrast", label: qsTr("Contrast (%)"), from: -100, to: 100, step: 50, hint: qsTr("More or less difference between dark and light, in every part of this recording on the track. 0 changes nothing") },
                     { field: "saturation", label: qsTr("Saturation (%)"), from: -100, to: 100, step: 50, hint: qsTr("Stronger or weaker colors, -100 is gray, in every part of this recording on the track. 0 changes nothing") },
                     { field: "warmth", label: qsTr("Warmth (%)"), from: -100, to: 100, step: 50, hint: qsTr("More orange or more blue, in every part of this recording on the track. 0 changes nothing") },
