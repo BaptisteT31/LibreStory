@@ -13,7 +13,7 @@ ApplicationWindow {
     minimumWidth: 780
     minimumHeight: 420
     visible: true
-    title: "LibreStory"
+    title: window.editor.open ? window.editor.name + " - LibreStory" : "LibreStory"
     color: "#15191e"
     palette {
         window: "#15191e"; windowText: "#f1f4f7"; button: "#2a323c"; buttonText: "#f1f4f7"
@@ -495,7 +495,33 @@ ApplicationWindow {
         RowLayout {
             anchors { fill: parent; leftMargin: 8; rightMargin: 12 }
             Tool { text: qsTr("New…"); onClicked: newFolder.open() }
-            Tool { text: qsTr("Open…"); onClicked: openFolder.open() }
+            Tool {
+                id: opening
+                objectName: "open"
+                text: qsTr("Open…")
+                // Without a project, the list is in the middle of the window.
+                onClicked: window.editor.open && window.editor.recent.length > 0 ? recentMenu.popup(opening, 0, height) : openFolder.open()
+                Menu {
+                    id: recentMenu
+                    objectName: "recentMenu"
+                    width: 300
+                    Entry { text: qsTr("Choose a folder…"); keys: qsTr("Ctrl+O"); onTriggered: openFolder.open() }
+                    MenuSeparator {}
+                    Instantiator {
+                        model: window.editor.recent
+                        delegate: Entry {
+                            required property var modelData
+                            text: modelData.name
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 600
+                            ToolTip.text: modelData.folder
+                            onTriggered: window.editor.openProject(modelData.url)
+                        }
+                        onObjectAdded: (index, object) => recentMenu.insertItem(index + 2, object)
+                        onObjectRemoved: (index, object) => recentMenu.removeItem(object)
+                    }
+                }
+            }
             Tool { text: qsTr("Sample…"); visible: !window.editor.open; onClicked: sampleFolder.open() }
             Tool {
                 text: window.editor.importing ? qsTr("Stop import") : qsTr("Import…")
@@ -1578,12 +1604,64 @@ ApplicationWindow {
         onRestored: panels.tracks = 0
     }
 
-    Label {
+    ColumnLayout {
+        id: welcome
         anchors.centerIn: parent
+        width: Math.min(460, parent.width - 40)
         visible: !window.editor.open
-        horizontalAlignment: Text.AlignHCenter
-        text: qsTr("Create or open a project, then import media or drop files here.")
-        color: "#aebacd"
+        spacing: 12
+        Label {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            text: qsTr("Create or open a project, then import media or drop files here.")
+            color: "#aebacd"
+        }
+        ListView {
+            id: recentList
+            objectName: "recentList"
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(contentHeight, window.height - 220)
+            visible: count > 0
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            focus: true
+            activeFocusOnTab: true
+            model: window.editor.recent
+            ScrollBar.vertical: ScrollBar {}
+            Keys.onReturnPressed: if (currentItem) window.editor.openProject(currentItem.modelData.url)
+            Accessible.role: Accessible.List
+            Accessible.name: qsTr("Recent projects")
+            delegate: ItemDelegate {
+                id: project
+                required property var modelData
+                required property int index
+                objectName: "recent" + index
+                width: ListView.view.width
+                height: 46
+                topPadding: 6
+                bottomPadding: 6
+                rightPadding: 40
+                highlighted: ListView.isCurrentItem && ListView.view.activeFocus
+                Accessible.name: modelData.name
+                contentItem: Column {
+                    Label { width: parent.width; text: project.modelData.name; elide: Text.ElideRight; color: "#f1f4f7" }
+                    Label { width: parent.width; text: project.modelData.folder; elide: Text.ElideMiddle; font.pixelSize: 11; color: "#aebacd" }
+                }
+                background: Rectangle { color: project.hovered || project.highlighted ? "#2a323c" : "#1b2027" }
+                onClicked: window.editor.openProject(modelData.url)
+                Tool {
+                    objectName: "forget" + project.index
+                    anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                    height: 24
+                    text: "×"
+                    Accessible.name: qsTr("Take %1 off the list").arg(project.modelData.name)
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Take it off this list. The project stays")
+                    onClicked: window.editor.forgetRecent(project.modelData.folder)
+                }
+            }
+        }
     }
 
     DropArea {

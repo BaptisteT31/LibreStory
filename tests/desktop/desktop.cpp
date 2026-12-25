@@ -212,6 +212,70 @@ void stillPictures(const std::shared_ptr<FullDisk>& files) {
     CHECK(on(945, 540) == 0xff0000 && on(975, 540) == 0 && on(900, 540) == 0);
 }
 
+// The list of the last projects, in a window without one and in one with a project.
+void findsRecentProjects(const std::shared_ptr<Files>& files) {
+    const QTemporaryDir folder;
+    QDir place(folder.path());
+    const auto url = [&](const char* name) { return QUrl::fromLocalFile(place.filePath(QString::fromUtf8(name))); };
+    QSettings().remove(QStringLiteral("projects/recent"));
+    const auto names = [](const Editor& editor) {
+        QStringList list;
+        for (const QVariant& one : editor.recent()) list.push_back(one.toMap()[QStringLiteral("name")].toString());
+        return list.join(QLatin1Char(' '));
+    };
+    for (const char* name : {"one", "été 2", "three"}) {
+        Editor other(files);
+        CHECK(place.mkdir(QString::fromUtf8(name)) && other.createProject(url(name)));
+    }
+    Editor editor(files); // as after a new start
+    CHECK(names(editor) == QStringLiteral("three été 2 one"));
+    CHECK(!editor.openProject(url("nothing")) && names(editor) == QStringLiteral("three été 2 one"));
+    QQmlApplicationEngine engine;
+    engine.setInitialProperties({{QStringLiteral("editor"), QVariant::fromValue(&editor)}});
+    QObject::connect(&engine, &QQmlEngine::warnings, [](const auto& list) {
+        for (const auto& warning : list) std::fprintf(stderr, "%s\n", qPrintable(warning.toString()));
+        CHECK(list.isEmpty());
+    });
+    engine.load(QUrl::fromLocalFile(QStringLiteral(MAIN_QML)));
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0));
+    CHECK(window && QTest::qWaitForWindowExposed(window));
+    QTest::qWait(100);
+    CHECK(window->grabWindow().save(QCoreApplication::applicationDirPath() + QStringLiteral("/window-recent.png")));
+    const auto click = [&](const char* name) {
+        auto* item = named(window->contentItem(), QString::fromUtf8(name));
+        CHECK(item && item->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, {}, item->mapToScene({item->width() / 2, item->height() / 2}).toPoint());
+        QTest::qWait(50);
+    };
+    click("forget0");
+    CHECK(!editor.isOpen() && names(editor) == QStringLiteral("été 2 one") && place.exists(QStringLiteral("three")));
+    click("recent1");
+    CHECK(editor.isOpen() && editor.name() == QStringLiteral("one") && names(editor) == QStringLiteral("été 2"));
+    // The others are behind the button now.
+    auto* menu = window->findChild<QObject*>(QStringLiteral("recentMenu"));
+    CHECK(menu && menu->property("count") == 3);
+    auto* open = window->findChild<QQuickItem*>(QStringLiteral("open"));
+    CHECK(open && QMetaObject::invokeMethod(open, "click"));
+    QTest::qWait(300);
+    CHECK(menu->property("opened").toBool());
+    CHECK(window->grabWindow().save(QCoreApplication::applicationDirPath() + QStringLiteral("/window-recent-menu.png")));
+    QTest::keyClick(window, Qt::Key_Down);
+    QTest::keyClick(window, Qt::Key_Down);
+    QTest::keyClick(window, Qt::Key_Return);
+    QTest::qWait(300);
+    CHECK(editor.name() == QStringLiteral("été 2") && names(editor) == QStringLiteral("one"));
+    // The same folder in other letters is the same project, and one that is away can come back.
+    CHECK(editor.openProject(url("ONE")) && names(editor) == QStringLiteral("été 2"));
+    CHECK(place.rename(QString::fromUtf8("été 2"), QStringLiteral("away")) && names(editor).isEmpty());
+    CHECK(place.rename(QStringLiteral("away"), QString::fromUtf8("été 2")) && names(editor) == QStringLiteral("été 2"));
+    // Never a server, and no more than ten. The second path has the same form and does exist.
+    QStringList many{QStringLiteral("//server/share/project"), QStringLiteral("\\\\?\\") + QDir::toNativeSeparators(place.filePath(QStringLiteral("three")))};
+    CHECK(std::filesystem::is_directory(many[1].toStdWString()));
+    for (int i = 0; i < 12; ++i) many.push_back(place.filePath(QStringLiteral("p%1").arg(i)));
+    QSettings().setValue(QStringLiteral("projects/recent"), many);
+    CHECK(editor.recent().isEmpty() && editor.openProject(url("été 2")) && QSettings().value(QStringLiteral("projects/recent")).toStringList().size() == 10);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -255,6 +319,7 @@ int main(int argc, char** argv) {
         return timeline->mapToScene(timeline->position(frame, track)).toPoint();
     };
     save("window-empty.png");
+    CHECK(window->title() == QStringLiteral("LibreStory") && editor.recent().isEmpty() && editor.name().isEmpty());
 
     const QUrl folder = QUrl::fromLocalFile(first.path());
     CHECK(!editor.openProject(folder) && !editor.isOpen());
@@ -263,6 +328,7 @@ int main(int argc, char** argv) {
     CHECK(editor.isOpen() && clips(editor, 0).size() == 40);
     CHECK(timeline->trackNames() == QStringList({"V2", "V1", "A1"}));
     const auto start = digest(*editor.sequence());
+    CHECK(editor.recent().isEmpty() && editor.name() == QFileInfo(first.path()).fileName() && window->title().startsWith(editor.name() + QStringLiteral(" - ")));
     QTest::qWait(50);
 
     // Select by click, split by key. The linked sound is cut with the picture.
@@ -3113,4 +3179,5 @@ int main(int argc, char** argv) {
     }
     stillPictures(files);
     CHECK(warnings == 0);
+    findsRecentProjects(files);
 }
