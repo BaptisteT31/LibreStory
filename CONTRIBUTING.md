@@ -40,6 +40,14 @@ $env:PATH = "$PWD\build\vendor\ffmpeg\bin;C:\Qt\6.8.1\mingw_64\bin;C:\Qt\Tools\m
 
 Create a project with **New**, then use **Import** or drop files on the window. **Sample** creates a project without media to try the timeline. **Space** plays and pauses. On the timeline: click to select, drag to move, **S** to split, **Delete** to remove, **Shift** with **Delete** to also close the gap, click a gap and **Delete** to close it later, arrow keys to step, wheel to scroll and **Ctrl** with the wheel to zoom.
 
+To keep a copy that starts with a double click, without any of these tools on `PATH`:
+
+```powershell
+python -B scripts/package.py
+```
+
+This makes `build/package/LibreStory`, about 100 MB with Qt, FFmpeg and their license texts. The script then starts the program for five seconds with a small picture, and refuses the folder if a library comes from elsewhere. You can move the folder as a whole. It has not been tried on another computer yet. Do not pass it on: the [conditions for a release](docs/LICENSE_ANALYSIS.md#distribution-controls) are not met yet.
+
 The window test runs without a display or a GPU. It sends events to its own window only.
 
 ## Build the media engine
