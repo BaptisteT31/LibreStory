@@ -42,6 +42,38 @@ std::int64_t boundary(std::int64_t frame, const Sequence& sequence) {
     return *sample;
 }
 
+// Whether one clip goes on where the one before it stops, in the sequence and in the file,
+// so that nobody can hear the cut.
+bool goesOn(const Sequence& sequence, const Clip& before, const Clip& clip) {
+    if (before.frames.end != clip.frames.start || before.asset != clip.asset || before.speed != clip.speed || before.reversed != clip.reversed) return false;
+    if (before.levels.fadeOut || clip.levels.fadeIn) return false;
+    Levels one = before.levels, other = clip.levels;
+    one.fadeIn = one.crossfade = other.fadeOut = other.crossfade = 0;
+    if (one != other) return false;
+    const auto end = [&](const Clip& c) { return c.sourceIn + sourceSpan(sequence, c, c.frames.end - c.frames.start); };
+    return clip.reversed ? before.sourceIn == end(clip) : clip.sourceIn == end(before);
+}
+
+// Whether the sound of a clip needs a soft start and a soft end.
+struct Edges {
+    bool start, end;
+};
+
+Edges softEdges(const Sequence& sequence, TrackId id, ClipId wanted) {
+    const auto track = std::ranges::find_if(sequence.tracks, [&](const auto& t) { return t->id == id; });
+    const auto& clips = (*track)->clips;
+    const auto clip = std::ranges::find_if(clips, [&](const Clip& c) { return c.id == wanted; });
+    const auto joined = [&](const Clip& one, const Clip& next) { return (next.levels.crossfade && crossfade(sequence, &one, next)) || goesOn(sequence, one, next); };
+    const Asset& asset = sequence.assets.at(clip->asset);
+    // Where the file itself begins or ends, nothing was cut. The attack of a sound effect
+    // often is its first sample.
+    const bool below = clip->sourceIn > asset.start, above = clip->sourceIn + sourceSpan(sequence, *clip, clip->frames.end - clip->frames.start) < asset.end;
+    Edges edges{clip->reversed ? above : below, clip->reversed ? below : above};
+    if (clip->levels.fadeIn || (clip != clips.begin() && joined(*std::prev(clip), *clip))) edges.start = false;
+    if (clip->levels.fadeOut || (std::next(clip) != clips.end() && joined(*clip, *std::next(clip)))) edges.end = false;
+    return edges;
+}
+
 } // namespace
 
 Mixer::Mixer(Open open) : open_(std::move(open)) {
@@ -299,12 +331,21 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
     const double balance = static_cast<double>(clip.levels.balance.num()) / static_cast<double>(clip.levels.balance.den());
     const double toLeft = std::min(1., 1 - balance), toRight = std::min(1., 1 + balance);
     const auto line = volumeLine(*sequence_, clip);
+    const Edges soft = softEdges(*sequence_, layer.track, clip.id);
+    const std::int64_t starts = boundary(clip.frames.start, *sequence_), ends = boundary(clip.frames.end, *sequence_);
+    const double turned = 5e-3 * sequence_->sampleRate; // samples of a soft edge
+    const auto softly = [&](std::int64_t samplesInside) {
+        const double share = (static_cast<double>(samplesInside) + .5) / turned;
+        return share < 1 ? std::pow(std::sin(share * std::numbers::pi / 2), 2) : 1;
+    };
     float* output = out.data() + (samples.start - first) * 2;
     for (std::int64_t n = 0; n < length; ++n, output += 2) {
         // From the position in the sequence, so that it does not depend on the request.
         const double moment = static_cast<double>(samples.start + n) * frame - static_cast<double>(clip.frames.start);
         double gain = volume * faded(clip, moment);
         if (!line.empty()) gain *= along(line, moment);
+        if (soft.start) gain *= softly(samples.start + n - starts);
+        if (soft.end) gain *= softly(ends - 1 - samples.start - n);
         if (clip.levels.under) {
             const double share = low_[static_cast<std::size_t>(samples.start + n - lowFirst_)];
             if (share > 0) gain *= std::pow(10, -static_cast<double>(clip.levels.under) * share / 20);

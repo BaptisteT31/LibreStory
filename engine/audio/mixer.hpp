@@ -48,7 +48,9 @@ private:
 // depends only on its position, never on how the requests were cut, so playback
 // and export give the same sound. One mixer serves one thread at a time.
 // A crossfade keeps the power of the sound, not its sum.
-// ponytail: cuts have no short fade.
+// A sound that is cut off at a loud moment would click, so it starts and stops within
+// 5 ms at a cut. It does not where the next clip goes on in the file with the same
+// settings, where the file itself begins or ends, and in a fade or crossfade.
 class Mixer {
 public:
     using Open = std::function<Result<std::unique_ptr<SoundSource>>(const std::filesystem::path&, int stream, std::stop_token)>;

@@ -53,7 +53,7 @@ Click a sound clip. Its values are at the right.
 - **Speed:** a faster or slower voice keeps its pitch. Uncheck **Keep the pitch** to hear it change.
 - **Volume over time:** check it on a sound, then set **At playhead (%)** at each moment that needs another volume. It changes evenly from one point to the next. The points stay with the file when you cut the clip. Drag a point on the clip to another moment.
 - **Music under a voice:** click the music and set **Lower under (dB)** to 12. It then goes down whenever another sound is heard, and comes back in longer pauses.
-- **Silences:** click **Cut silences…**. The parts that would go are red on the timeline. Change the level until only the pauses are red, then click **Cut them**.
+- **Silences:** click **Cut silences…**. The parts that would go are red on the timeline. Change the level until only the pauses are red, then click **Cut them**. Sounds start and stop softly at the cuts, so they do not click.
 - **Fades:** drag the two white handles at the top of the selected clip.
 
 The meter beside the picture shows the level of the whole edit.

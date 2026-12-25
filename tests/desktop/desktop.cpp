@@ -1922,7 +1922,11 @@ int main(int argc, char** argv) {
                 for (std::int64_t i = 0; i < samples(60) * 2; ++i) {
                     const std::int64_t source = i - samples(5) * 2 + samples(30) * 2;
                     const bool sounds = i >= samples(5) * 2 && i < samples(50) * 2;
-                    CHECK(block.samples[static_cast<std::size_t>(i)] == (sounds ? noise.samples[static_cast<std::size_t>(source)] / 2 : 0.f));
+                    // The first and the last 5 ms are soft, because the recording was cut there.
+                    const std::int64_t inside = std::min(i - samples(5) * 2, samples(50) * 2 - 1 - i) / 2;
+                    const double soft = !sounds || inside >= 240 ? 1 : (1 - std::cos(std::numbers::pi * (static_cast<double>(inside) + .5) / 240)) / 2;
+                    const double want = sounds ? soft * static_cast<double>(noise.samples[static_cast<std::size_t>(source)]) / 2 : 0;
+                    CHECK(std::abs(static_cast<double>(block.samples[static_cast<std::size_t>(i)]) - want) <= (soft == 1 ? 0 : 2e-7)); // of 24 bits
                 }
         }
 
