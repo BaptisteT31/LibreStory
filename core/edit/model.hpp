@@ -91,6 +91,10 @@ struct Text {
     Rational size{Rational(2, 25)}; // of the letters, in canvas heights
     std::uint32_t color = 0xffffff; // red, green and blue, 8 bits each
     bool box = false;               // a dark area behind the words
+    std::string font = {};          // the family. Empty for the usual one
+    bool bold = false;
+    Rational outline{};             // how far it goes around the letters, in sizes of the letters
+    std::uint32_t outlineColor = 0;
     friend bool operator==(const Text&, const Text&) = default;
 };
 

@@ -118,12 +118,20 @@ void textBelongsToOneClip() {
     CHECK(!insert(f.video, {"", Rational(1, 2)})); // a size without words
     CHECK(!insert(f.video, {"words", Rational{0}}) && !insert(f.video, {"words", Rational(11, 10)}));
     CHECK(!insert(f.video, {"words", Rational{1}, 0x1000000}) && !insert(f.video, {std::string(10'001, 'a')}));
+    const auto drawn = [](std::string font, Rational outline, std::uint32_t color) { return Text{"words", Rational(1, 5), 0, false, std::move(font), false, outline, color}; };
+    CHECK(!insert(f.video, drawn(std::string(201, 'a'), {}, 0)) && !insert(f.video, drawn("", Rational(-1, 100), 0)));
+    CHECK(!insert(f.video, drawn("", Rational(51, 100), 0)) && !insert(f.video, drawn("", {}, 0x1000000)));
     const auto added = insert(f.video, {"words"});
     CHECK(added);
     const ClipId id = added->clips[0].after->id;
     const auto before = f.session.snapshot();
     const Text other{"more\nwords", Rational(1, 5), 0xff8000, true};
     CHECK(f.apply(WriteText{id, other}) && f.clips(0)[0].text == other && digest(*f.session.snapshot()) != digest(*before));
+    for (const Text& look : {Text{other.content, other.size, other.color, true, "Arial"}, Text{other.content, other.size, other.color, true, "", true},
+                             Text{other.content, other.size, other.color, true, "", false, Rational(1, 10)}, Text{other.content, other.size, other.color, true, "", false, {}, 5}}) {
+        const auto plain = digest(*f.session.snapshot());
+        CHECK(f.apply(WriteText{id, look}) && digest(*f.session.snapshot()) != plain && f.session.undo(f.session.revision()));
+    }
     CHECK(f.apply(SplitClip{id, 5}) && f.clips(0)[1].text == other);
     CHECK(f.apply(WriteText{id, {"left"}}) && f.clips(0)[1].text == other);
     CHECK(f.apply(WriteText{id, {}}).error() == Error::InvalidArgument);
@@ -143,7 +151,7 @@ void textsShareAStyle() {
         CHECK(added);
         return added->clips[0].after->id;
     };
-    const ClipId first = insert(0, {"one"}), second = insert(20, {"two", Rational(1, 5), 0xff8000, true});
+    const ClipId first = insert(0, {"one"}), second = insert(20, {"two", Rational(1, 5), 0xff8000, true, "Arial", true, Rational(1, 9), 7});
     insert(40, {"three\n3", Rational(1, 10)});
     const ClipId film = f.pair({60, 70}, Rational{0});
     CHECK(f.apply(StyleTexts{film}).error() == Error::InvalidArgument && f.apply(StyleTexts{{999}}).error() == Error::UnknownClip);
@@ -156,7 +164,7 @@ void textsShareAStyle() {
     const char* words[] = {"one", "two", "three\n3"};
     for (std::size_t i = 0; i < 3; ++i) {
         Clip expected = before->tracks[0]->clips[i];
-        expected.text = {words[i], Rational(1, 5), 0xff8000, true};
+        expected.text = {words[i], Rational(1, 5), 0xff8000, true, "Arial", true, Rational(1, 9), 7};
         expected.placement = low;
         expected.path = before->tracks[0]->clips[1].path;
         expected.smooth = true;
