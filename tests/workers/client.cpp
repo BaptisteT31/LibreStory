@@ -30,7 +30,7 @@ int shown(const Image& image) {
 int main(int argc, char** argv) {
     CHECK(argc == 3);
     const fs::path program = argv[1], faulty = argv[2];
-    const fs::path folder = fs::temp_directory_path() / L"librestory-worker-t\u00e9st";
+    const fs::path folder = fs::temp_directory_path() / (L"librestory-worker-t\u00e9st-" + std::to_wstring(std::hash<std::string>{}(fs::current_path().string()))); // another build can run at the same time
     fs::remove_all(folder);
     fs::create_directories(folder);
     const fs::path video = folder / L"\u00e9t\u00e9.mkv", sound = folder / "sound.wav", both = folder / "both.mkv";

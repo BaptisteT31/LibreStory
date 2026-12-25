@@ -51,6 +51,9 @@ COLORS = {
     "deep.mp4": ("yuv420p10le", "libx265", "bt709", "limited", 270, "642x362"),
     "deep-full.mp4": ("yuv420p10le", "libx265", "bt709", "full", 0, "642x362"),
     "wide.mp4": ("yuv420p10le", "libx265", "bt2020nc", "limited", 0, "642x362"),
+    # HDR, with the transfer function at the end.
+    "pq.mp4": ("yuv420p10le", "libx265", "bt2020nc", "limited", 90, "642x362", "smpte2084"),
+    "hlg.mp4": ("yuv420p10le", "libx265", "bt2020nc", "limited", 0, "642x362", "arib-std-b67"),
 }
 
 
@@ -106,11 +109,11 @@ def main():
         return f"{name} (GPU: {', '.join(used) or 'none'})", 0, ""
 
     def colors(case):
-        name, (pixels, codec, matrix, scope, rotation, size) = case
+        name, (pixels, codec, matrix, scope, rotation, size, *hdr) = case
         path, plain = Path(folder) / f"colors-{name}", Path(folder) / f"plain-{name}"
         subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s={size}:r=30:d=1", "-vf",
-                        f"noise=alls=20:allf=t,format={pixels}", "-c:v", codec, "-crf", "12", "-colorspace", matrix, "-color_range",
-                        scope, *(["-x265-params", "log-level=error" + (":chromaloc=2" if name == "wide.mp4" else "")] if codec == "libx265" else []), str(plain)], check=True, timeout=120)
+                        f"noise=alls=20:allf=t,format={pixels}" + "".join(f",setparams=color_trc={one}:color_primaries=bt2020:colorspace={matrix}" for one in hdr), "-c:v", codec, "-crf", "12", "-colorspace", matrix, "-color_range",
+                        scope, *(["-x265-params", "log-level=error" + (":chromaloc=2" if matrix == "bt2020nc" else "")] if codec == "libx265" else []), str(plain)], check=True, timeout=120)
         subprocess.run([ffmpeg, "-v", "error", "-display_rotation", str(-rotation), "-i", str(plain), "-c", "copy",
                         *(["-bsf:v", "h264_metadata=crop_left=4:crop_top=6"] if name == "hd.mp4" else []), str(path)],
                        check=True, timeout=120)

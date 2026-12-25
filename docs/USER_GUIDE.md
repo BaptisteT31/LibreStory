@@ -110,7 +110,7 @@ If the project folder contains the recordings, you can move it as a whole. Other
 
 ## What it cannot do yet
 
-- The only sound effects are the low cut, less noise, the tone, the even level and music that goes down under a voice. There are no color curves and no HDR. The histogram is the only scope.
+- The only sound effects are the low cut, less noise, the tone, the even level and music that goes down under a voice. There are no color curves. HDR recordings are shown and exported with the colors of a usual screen, not as HDR. The histogram is the only scope.
 - Files on network paths cannot be imported.
 - It has been tested on one Windows 11 computer. Keep copies of projects that matter to you.
 

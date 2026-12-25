@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <utility>
 
+#include "engine/media/tone.hpp"
+
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wconversion"
 #pragma GCC diagnostic ignored "-Wpedantic"
@@ -24,11 +26,12 @@ using Microsoft::WRL::ComPtr;
 
 // Mirrors the constant buffer of the shader.
 struct Constants {
-    float rows[3][4]; // from Y, U, V and 1 to red, green and blue
+    Rows rows; // from Y, U, V and 1 to red, green and blue
     std::int32_t crop[2], source[2], wanted[2];
     std::int32_t first, stepX, stepY; // where a pixel goes, for the rotation
     float place[2]; // from the center of a group of four pixels to its color, in color samples
-    std::int32_t unused;
+    std::int32_t tone;    // 0 for none, 1 for PQ, 2 for HLG, and 4 more for BT.2020 colors
+    float bend[3], knee;  // see tone.hpp
     bool operator==(const Constants&) const = default;
 };
 static_assert(sizeof(Constants) % 16 == 0);
@@ -41,6 +44,9 @@ cbuffer Constants : register(b0) {
     int2 wanted;
     int first, stepX, stepY;
     float2 place;
+    int tone;
+    float3 bend;
+    float knee;
 };
 Texture2D<float> luma : register(t0);
 Texture2D<float2> chroma : register(t1);
@@ -57,6 +63,25 @@ Reach reach(float2 at, float2 ratio, float2 place) {
     return r;
 }
 float weight(float distance, float scale) { return max(0, 1 - abs(distance) / scale); }
+
+// The same steps as toned() on the CPU, with codes from 0 to 1.
+float3 toned(float3 code) {
+    float3 light;
+    if ((tone & 3) == 1) {
+        const float3 p = pow(code, 1 / 78.84375);
+        light = 10000 / 203.0 * pow(max(p - 0.8359375, 0) / (18.8515625 - 18.6875 * p), 1 / 0.1593017578125);
+    } else {
+        light = code <= 0.5 ? code * code / 3 : (exp((code - 0.55991073) / 0.17883277) + 0.28466892) / 12;
+        light *= 1000 / 203.0 * pow(min(dot(light, float3(0.2627, 0.678, 0.0593)), 1), 0.2);
+    }
+    if (tone & 4)
+        light = float3(dot(light, float3(1.660491, -0.587641, -0.07285)), dot(light, float3(-0.12455, 1.1329, -0.008349)),
+                       dot(light, float3(-0.018151, -0.100579, 1.11873)));
+    const float most = max(light.r, max(light.g, light.b));
+    if (most > knee) light *= bend.z * (most + bend.x) / ((most + bend.y) * most);
+    light = saturate(light);
+    return light <= 0.0031308 ? light * 12.92 : 1.055 * pow(light, 1 / 2.4) - 0.055;
+}
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -88,7 +113,9 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
     }
     const float4 yuv = float4(light, color / total, 1);
-    const uint3 rgb = (uint3)(clamp(float3(dot(rows[0], yuv), dot(rows[1], yuv), dot(rows[2], yuv)), 0, 255) + 0.5);
+    float3 code = clamp(float3(dot(rows[0], yuv), dot(rows[1], yuv), dot(rows[2], yuv)), 0, 255);
+    if (tone) code = toned(code / 255) * 255;
+    const uint3 rgb = (uint3)(code + 0.5);
     pixels[first + to.x * stepX + to.y * stepY] = 0xff000000u | rgb.r << 16 | rgb.g << 8 | rgb.b;
 }
 )";
@@ -110,23 +137,7 @@ ID3DBlob* program() {
 
 Constants constantsFor(const AVFrame& frame, const StreamInfo& stream, Size wanted, bool deep) {
     Constants c{};
-    // Texture values are 0 to 1. Ten bits are stored in the high bits of sixteen.
-    const double unit = deep ? 65535.0 / 65472.0 : 1, peak = deep ? 1023 : 255, step = deep ? 4 : 1;
-    const bool full = frame.color_range == AVCOL_RANGE_JPEG;
-    const double lightScale = (full ? 1 : peak / (219 * step)) * 255, colorScale = (full ? 1 : peak / (224 * step)) * 255;
-    const double black = full ? 0 : 16 * step / peak, gray = 128 * step / peak;
-    // The table of the CPU scaler, so that both use the same numbers.
-    const int* table = sws_getCoefficients(matrixOf(frame));
-    const double toRed = table[0] / 65536.0 * 224 / 255, toBlue = table[1] / 65536.0 * 224 / 255;
-    const double greenU = -table[2] / 65536.0 * 224 / 255, greenV = -table[3] / 65536.0 * 224 / 255;
-    const double factors[3][2] = {{0, toRed}, {greenU, greenV}, {toBlue, 0}};
-    for (int i = 0; i < 3; ++i) {
-        const double u = factors[i][0] * colorScale, v = factors[i][1] * colorScale;
-        c.rows[i][0] = static_cast<float>(lightScale * unit);
-        c.rows[i][1] = static_cast<float>(u * unit);
-        c.rows[i][2] = static_cast<float>(v * unit);
-        c.rows[i][3] = static_cast<float>(-lightScale * black - (u + v) * gray);
-    }
+    c.rows = rowsFor(frame, deep);
     c.crop[0] = static_cast<int>(frame.crop_left);
     c.crop[1] = static_cast<int>(frame.crop_top);
     c.source[0] = frame.width - c.crop[0];
@@ -144,6 +155,14 @@ Constants constantsFor(const AVFrame& frame, const StreamInfo& stream, Size want
     const ColorPlace place = colorPlaceOf(frame);
     c.place[0] = static_cast<float>((place.x - 128) / 512.0);
     c.place[1] = static_cast<float>((place.y - 128) / 512.0);
+    if (const Tone tone = toneOf(frame); tone.kind != Tone::None) {
+        c.tone = (tone.kind == Tone::Pq ? 1 : 2) + (tone.wide ? 4 : 0);
+        const auto [a, b, scale] = tone::bend();
+        c.bend[0] = static_cast<float>(a);
+        c.bend[1] = static_cast<float>(b);
+        c.bend[2] = static_cast<float>(scale);
+        c.knee = static_cast<float>(tone::knee);
+    }
     return c;
 }
 

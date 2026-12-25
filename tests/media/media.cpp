@@ -2,6 +2,7 @@
 // Without arguments: self-generated files. With arguments: checks one file that
 // holds numbered pictures, "FILE COUNT FIRST [ADAPTER]", used by codecs.py.
 #include "engine/media/media.hpp"
+#include "engine/media/tone.hpp"
 
 #include <algorithm>
 #include <array>
@@ -111,6 +112,8 @@ void sameColors(const fs::path& path, const Decoding& decoding) {
     auto soft = std::move(VideoReader::open(path, videoStream(path))).value();
     // Not below 33 pixels: there the CPU is up to 17 levels away from the exact
     // result in a corner, and the GPU half a level.
+    const bool hdr = soft.info().transfer == "smpte2084" || soft.info().transfer == "arib-std-b67";
+    CHECK(hdr == (path.filename().string().starts_with("colors-pq") || path.filename().string().starts_with("colors-hlg")));
     ImageConverter converter;
     const auto compare = [&](std::size_t index, int width, int height) {
         const auto want = converter(*soft.read(index), soft.info(), width, height);
@@ -121,7 +124,7 @@ void sameColors(const fs::path& path, const Decoding& decoding) {
             CHECK(got->pixels[i] >> 24 == 255);
             for (const int shift : {0, 8, 16}) {
                 const int off = std::abs(static_cast<int>(got->pixels[i] >> shift & 255) - static_cast<int>(want->pixels[i] >> shift & 255));
-                CHECK(off <= 5); // the CPU rounds the weights of its filter
+                CHECK(off <= (hdr ? 8 : 5)); // the CPU rounds the weights of its filter, and HDR makes more of that
                 far += off > 1;
             }
         }
@@ -297,6 +300,59 @@ void converterKeepsNothing(const fs::path& path) {
             CHECK(kept->width <= width && kept->height <= height);
         }
     }
+}
+
+// The expected values come from a program that was written from ST 2084, STD-B67 and
+// BT.2020 without this code.
+void hdrColors() {
+    using media::Tone;
+    struct Case {
+        Tone tone;
+        std::array<std::uint16_t, 3> code; // red, green, blue
+        std::array<double, 3> want;
+    };
+    const Case cases[] = {
+        {{Tone::Pq, true}, {0, 0, 0}, {0, 0, 0}},
+        {{Tone::Pq, true}, {9827, 9827, 9827}, {15.37, 15.37, 15.37}},       // 1 cd/m2
+        {{Tone::Pq, true}, {33297, 33297, 33297}, {186.27, 186.27, 186.27}}, // 100, as far as nothing changes
+        {{Tone::Pq, true}, {38055, 38055, 38055}, {226.58, 226.58, 226.58}}, // 203
+        {{Tone::Pq, true}, {49271, 49271, 49271}, {255, 255, 255}},          // 1000
+        {{Tone::Pq, true}, {65535, 65535, 65535}, {255, 255, 255}},          // 10000
+        {{Tone::Pq, true}, {33297, 0, 0}, {218.3, 0, 0}},
+        {{Tone::Pq, true}, {33297, 23397, 23397}, {214.3, 59.39, 80.8}},
+        {{Tone::Pq, false}, {33297, 23397, 23397}, {186.27, 88.41, 88.41}},
+        {{Tone::Hlg, true}, {13107, 13107, 13107}, {46.34, 46.34, 46.34}},
+        {{Tone::Hlg, true}, {49151, 49151, 49151}, {226.61, 226.61, 226.61}},
+        {{Tone::Hlg, true}, {65535, 65535, 65535}, {255, 255, 255}},
+        {{Tone::Hlg, true}, {45875, 32768, 13107}, {223.74, 115.96, 20.22}},
+    };
+    for (const auto& [tone, code, want] : cases) {
+        // Planes for green, blue and red, with room behind each line.
+        std::vector<std::uint16_t> pixels(3 * 5 * 2, 0x7777);
+        AVFrame frame{};
+        frame.width = 3;
+        frame.height = 2;
+        for (std::size_t plane = 0; plane < 3; ++plane) {
+            frame.data[plane] = reinterpret_cast<std::uint8_t*>(pixels.data() + 10 * plane);
+            frame.linesize[plane] = 5 * 2;
+            for (const std::size_t i : {0u, 1u, 2u, 5u, 6u, 7u}) pixels[10 * plane + i] = code[(plane + 1) % 3];
+        }
+        std::array<std::uint32_t, 6> out{};
+        media::toned(frame, tone, media::planarRgb, out.data());
+        for (const std::uint32_t pixel : out) {
+            CHECK(pixel >> 24 == 255);
+            for (std::size_t k = 0; k < 3; ++k) CHECK(std::abs(static_cast<double>(pixel >> (16 - 8 * k) & 255) - want[k]) <= .8);
+        }
+    }
+    AVFrame frame{};
+    frame.color_primaries = AVCOL_PRI_UNSPECIFIED;
+    frame.color_trc = AVCOL_TRC_BT709;
+    CHECK(media::toneOf(frame) == Tone{});
+    frame.color_trc = AVCOL_TRC_SMPTE2084;
+    CHECK(media::toneOf(frame) == (Tone{Tone::Pq, true}));
+    frame.color_trc = AVCOL_TRC_ARIB_STD_B67;
+    frame.color_primaries = AVCOL_PRI_BT709;
+    CHECK(media::toneOf(frame) == (Tone{Tone::Hlg, false}));
 }
 
 // A thread that converted a picture has to be able to end.
@@ -491,6 +547,7 @@ int main(int argc, char** argv) {
     missingPictures(folder);
     describesStreams(folder);
     images(folder);
+    hdrColors();
     converterKeepsNothing(folder / "long.mp4");
     threadsEndAfterConverting(folder / "long.mp4");
     exact(folder / "lossless.mkv", 240, 0, {true}); // no GPU decodes FFV1, so the CPU does

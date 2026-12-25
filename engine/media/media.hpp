@@ -125,7 +125,8 @@ struct Image {
 
 // Fits a picture into a box without enlarging it. The stream gives rotation and
 // pixel aspect. Colors use the matrix and range of the picture.
-// ponytail: no conversion of primaries and no tone mapping, so HDR looks flat.
+// HDR pictures (PQ and HLG) get the colors of a usual screen.
+// ponytail: no other conversion of primaries, so SDR in BT.2020 looks a little paler.
 Result<Image> toImage(const Picture&, const StreamInfo&, int maximumWidth, int maximumHeight);
 
 // The same, but keeps the scaler for the next picture, because starting its
