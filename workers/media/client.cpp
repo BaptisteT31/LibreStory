@@ -5,7 +5,7 @@
 #include <tuple>
 #include <utility>
 
-#include "workers/media/protocol.hpp"
+#include "workers/media/exchange.hpp"
 
 namespace librestory {
 namespace {
@@ -53,49 +53,19 @@ Result<std::uint64_t> MediaProcess::lend(const std::filesystem::path& file, std:
 
 Result<std::string> MediaProcess::ask(std::uint32_t kind, const std::string& body, const std::filesystem::path& file,
                                       std::chrono::milliseconds limit, std::stop_token stop) {
-    using Clock = std::chrono::steady_clock;
     if (stop.stop_requested()) return Error::Cancelled;
     if (body.size() > largestRequest) return Error::InvalidArgument;
     if (const auto error = start(file)) return *error;
-    const Header header{++number_, kind, static_cast<std::uint32_t>(body.size())};
-    std::string message(reinterpret_cast<const char*>(&header), sizeof header);
-    message += body;
-    if (!service_->send(message.data(), message.size())) return stopped(file);
-
-    // The process watches its own limits. This one is for a process that hangs.
-    auto deadline = Clock::now() + limit + grace;
     bool cancelled = false;
-    const auto receive = [&](void* data, std::size_t size) {
-        while (true) {
-            const auto read = service_->receive(data, size, std::chrono::milliseconds{10});
-            if (read != Service::Read::Waiting) return read;
-            if (stop.stop_requested() && !cancelled) {
-                cancelled = true;
-                service_->cancel(header.number);
-                deadline = std::min(deadline, Clock::now() + grace);
-            }
-            if (Clock::now() > deadline) return read;
-        }
-    };
-    Header reply{};
-    std::string answer;
-    // The process may still write into these, so it ends before they do.
-    auto read = receive(&reply, sizeof reply);
-    if (read == Service::Read::Done) {
-        if (reply.number != header.number || reply.size > largestAnswer ||
-            reply.kind > 1 + static_cast<std::uint32_t>(Error::WorkerStopped))
-            return stopped(file);
-        answer.resize(reply.size);
-        if (reply.size) read = receive(answer.data(), answer.size());
-    }
-    if (read != Service::Read::Done) {
+    auto answer = exchange(service_, {++number_, kind, static_cast<std::uint32_t>(body.size())}, body, limit, grace, stop, cancelled);
+    if (!answer) {
         const Error error = stopped(file);
         if (!cancelled) return error;
         --strikes_[file]; // slow to give up, which says little about the file
         return Error::Cancelled;
     }
-    if (reply.kind) return static_cast<Error>(reply.kind - 1);
-    return answer;
+    if (answer->status) return static_cast<Error>(answer->status - 1);
+    return std::move(answer->body);
 }
 
 Result<MediaSource> MediaProcess::inspect(const std::filesystem::path& file, std::stop_token stop, const ReadLimits& limits) {

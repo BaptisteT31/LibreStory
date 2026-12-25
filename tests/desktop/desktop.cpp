@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Drives the real window with events sent to it. The user's cursor is not used.
 #include <QBuffer>
+#include <QCryptographicHash>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -20,11 +22,13 @@
 #include "apps/desktop/player.hpp"
 #include "apps/desktop/preview.hpp"
 #include "apps/desktop/renderer.hpp"
+#include "apps/desktop/speech.hpp"
 #include "engine/video/grade.hpp"
 #include "platform/windows/files.hpp"
 #include "tests/check.hpp"
 #include "tests/media/fixture.hpp"
 #include "tests/workers/mark.hpp"
+#include "tests/workers/speech_fake.hpp"
 
 using namespace librestory;
 
@@ -406,6 +410,13 @@ int main(int argc, char** argv) {
     qmlRegisterType<Exporter>("LibreStory", 1, 0, "Exporter");
     qmlRegisterType<Histogram>("LibreStory", 1, 0, "Histogram");
     qmlRegisterType<Thumbnail>("LibreStory", 1, 0, "Thumbnail");
+    qmlRegisterType<Speech>("LibreStory", 1, 0, "Speech");
+    FakeSpeech::Log listener;
+    const QTemporaryDir models;
+    speechProgram() = argv[0]; // only has to be there
+    speechServices() = [&listener] { return std::make_unique<FakeSpeech>(listener); };
+    Speech::wanted() = {QStringLiteral("model"), QCryptographicHash::hash("a model", QCryptographicHash::Sha256).toHex(),
+                        QUrl(QStringLiteral("https://example.invalid/")), std::filesystem::path(models.path().toStdWString()) / "speech"};
     qmlRegisterUncreatableType<Editor>("LibreStory", 1, 0, "Editor", QString());
     QTemporaryDir first, second, fourth, fifth; // outlive the editor, which locks its project
     const QTemporaryDir own; // not the settings of the person who runs this
@@ -1818,6 +1829,81 @@ int main(int argc, char** argv) {
             CHECK(editor.importMedia(urls));
             wait([&] { return !editor.importing(); });
         };
+        { // Subtitles from speech, with a process that hears a word in every loud part.
+            AudioFixture voice;
+            const auto say = [&](double begin, double finish) {
+                voice.samples.resize(static_cast<std::size_t>(begin * 48000) * 2);
+                voice.samples.resize(static_cast<std::size_t>(finish * 48000) * 2, .5f);
+            };
+            say(1, 1.5);
+            say(3, 3.4);
+            say(3.5, 3.9);
+            voice.samples.resize(48000 * 2 * 5);
+            write(file("voice.wav"), voice);
+            CHECK(place.mkdir(QStringLiteral("speech")) && editor.createProject(url("speech")));
+            load({url("voice.wav")});
+            auto* dialog = window->findChild<QObject*>(QStringLiteral("speechDialog"));
+            auto* speech = window->findChild<Speech*>(QStringLiteral("speech"));
+            CHECK(dialog && speech && speech->able() && !speech->ready() && !speech->start() && speech->message().contains(QStringLiteral("model")));
+            CHECK(QMetaObject::invokeMethod(dialog, "open"));
+            wait([&] { return dialog->property("opened").toBool(); });
+            const auto shows = [&](const char* name) {
+                auto* item = named(window->contentItem(), QLatin1String(name));
+                return item && item->isVisible();
+            };
+            CHECK(shows("chooseModel") && !shows("listen"));
+            save("window-speech-model.png");
+            put("wrong", "another file");
+            CHECK(speech->useModel(url("wrong")));
+            wait([&] { return !speech->running(); });
+            CHECK(!speech->ready() && speech->message().contains(QStringLiteral("not the right file")) && QDir(models.filePath(QStringLiteral("speech"))).isEmpty());
+            CHECK(!speech->useModel(QUrl(QStringLiteral("file://server/share/model"))) && speech->useModel(url("nothing.bin")));
+            wait([&] { return !speech->running(); });
+            CHECK(!speech->ready() && speech->message().contains(QStringLiteral("nothing.bin")));
+            put("downloaded", "a model");
+            CHECK(speech->useModel(url("downloaded")));
+            wait([&] { return !speech->running(); });
+            CHECK(speech->ready() && speech->message().isEmpty() && shows("listen") && !shows("chooseModel"));
+            CHECK(QDir(models.filePath(QStringLiteral("speech"))).entryList(QDir::Files) == QStringList{QStringLiteral("model")});
+
+            // The same sound again, as music that gives way to the voice.
+            const std::int64_t aSecond = editor.sequence()->rate.num() / editor.sequence()->rate.den();
+            CHECK(editor.addMedia(QString::fromStdString(editor.sequence()->assets.at(clips(editor, editor.sequence()->tracks.size() - 1)[0].asset).file), 4 * aSecond));
+            wait([&] { return !editor.importing(); });
+            const auto music = clips(editor, editor.sequence()->tracks.size() - 1)[0].id;
+            CHECK(editor.apply(SetUnder{{music}, 12}));
+            const std::size_t tracks = editor.sequence()->tracks.size();
+            CHECK(speech->start() && !speech->start() && speech->running());
+            wait([&] { return !speech->running(); });
+            CHECK(editor.sequence()->tracks.size() == tracks + 1 && speech->message().contains(QStringLiteral("2 subtitle")));
+            const auto cues = clips(editor, tracks);
+            CHECK(cues.size() == 2 && std::abs(cues[0].frames.start - aSecond) <= 1 && std::abs(cues[0].frames.end - 2 * aSecond) <= 1);
+            CHECK(std::abs(cues[1].frames.start - 3 * aSecond) <= 1 && cues[1].text.content.find(' ') != std::string::npos && cues[1].text.box);
+            wait([&] { return !dialog->property("visible").toBool(); }); // the window closes by itself
+            CHECK(timeline->playhead() == cues[0].frames.start);
+            CHECK(editor.undo() && clips(editor, tracks).empty());
+            // Only a part, with times in the whole edit.
+            CHECK(speech->start(2 * aSecond, 5 * aSecond));
+            wait([&] { return !speech->running(); });
+            CHECK(clips(editor, tracks + 1).size() == 1 && std::abs(clips(editor, tracks + 1)[0].frames.start - 3 * aSecond) <= 1);
+            CHECK(!speech->start(aSecond * 100) && !speech->running());
+            // An edit meanwhile, a stop, and nobody who speaks.
+            listener.hang = static_cast<int>(listener.parts.size());
+            const auto now = editor.sequence();
+            CHECK(QMetaObject::invokeMethod(dialog, "open") && speech->start());
+            wait([&] { return dialog->property("opened").toBool() && shows("speechProgress"); });
+            save("window-speech.png");
+            CHECK(QMetaObject::invokeMethod(dialog, "close"));
+            wait([&] { return !dialog->property("visible").toBool(); });
+            CHECK(!speech->running() && speech->message().isEmpty() && editor.sequence() == now);
+            listener.hang = -1;
+            CHECK(speech->start() && editor.setMarker(1, QStringLiteral("x")));
+            wait([&] { return !speech->running(); });
+            CHECK(speech->message().contains(QStringLiteral("changed")) && editor.sequence()->tracks.size() == tracks + 2);
+            CHECK(speech->start(0, aSecond / 2));
+            wait([&] { return !speech->running(); });
+            CHECK(speech->message().contains(QStringLiteral("No voice")) && editor.sequence()->tracks.size() == tracks + 2);
+        }
         put("a.SRT", "1\r\n00:00:01,001 --> 00:00:02,002\r\n\xc3\xa9t\xc3\xa9\r\n\r\n2\r\n00:00:02,002 --> 00:00:02,503\r\n<i>two</i>\r\nlines\r\n");
         CHECK(place.mkdir(QStringLiteral("subtitles")) && editor.createProject(url("subtitles")));
         load({url("a.SRT"), url("picture.mkv")});

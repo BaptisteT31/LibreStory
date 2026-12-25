@@ -34,6 +34,7 @@ endif()
 if(LIBRESTORY_MEDIA)
     add_subdirectory(engine)
     add_subdirectory(workers/media)
+    add_subdirectory(workers/speech)
 endif()
 
 add_subdirectory(apps/headless)

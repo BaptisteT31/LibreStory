@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
+add_library(librestory_exchange STATIC exchange.cpp)
+target_link_libraries(librestory_exchange PUBLIC librestory_core)
 add_library(librestory_media_client STATIC client.cpp)
-target_link_libraries(librestory_media_client PUBLIC librestory_media)
+target_link_libraries(librestory_media_client PUBLIC librestory_media PRIVATE librestory_exchange)
 add_library(librestory_media_server STATIC serve.cpp)
 target_link_libraries(librestory_media_server PUBLIC librestory_media librestory_platform)
 # Next to the editor, which starts it.

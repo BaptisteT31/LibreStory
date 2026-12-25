@@ -106,3 +106,4 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Clips show their names and small pictures of what they contain, and so does the list of media.
 - HDR recordings, such as those of a phone or of a game in HDR, no longer look pale. They get the colors of a usual screen, in the preview and in exported files.
 - The values of a clip are on tabs, with sliders. What was changed is orange and has a button that brings the usual value back.
+- LibreStory writes subtitles from speech, on this computer and without a GPU. It needs a free model that is downloaded once.

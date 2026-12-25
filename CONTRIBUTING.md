@@ -83,7 +83,7 @@ To keep a copy that starts with a double click, without any of these tools on `P
 python -B scripts/package.py
 ```
 
-This makes `build/package/LibreStory`, about 100 MB with Qt, FFmpeg and their license texts. The script then starts the program for five seconds with a small picture, and refuses the folder if a library comes from elsewhere. You can move the folder as a whole. It has not been tried on another computer yet. Do not pass it on: the [conditions for a release](docs/LICENSE_ANALYSIS.md#distribution-controls) are not met yet.
+This makes `build/package/LibreStory`, about 100 MB with Qt, FFmpeg and their license texts. The script then starts the program for five seconds with a small picture, and refuses the folder if a library comes from elsewhere. You can move the folder as a whole. With the speech model in `build/vendor/speech/models`, it also contains that and takes about 750 MB. It has not been tried on another computer yet. Do not pass it on: the [conditions for a release](docs/LICENSE_ANALYSIS.md#distribution-controls) are not met yet.
 
 The window test runs without a display or a GPU. It sends events to its own window only.
 
@@ -102,6 +102,16 @@ This downloads FFmpeg 9.1 and NASM 2.16.03 from their official sites and checks 
 ```
 
 `media.reader` and `media.audio` make their own files. `media.codecs` also needs an `ffmpeg` program with x264 and x265 on `PATH` to make files in other formats, and is skipped without it. The product never uses that program.
+
+## Build the speech process
+
+This is optional. Without it, the editor cannot write subtitles from speech. It takes about two minutes:
+
+```sh
+scripts/build_speech.sh --download
+```
+
+This gets the source of whisper.cpp 1.9.6 from GitHub, checks its commit and builds the part that runs Parakeet models. Then run CMake again. The model itself is a file of 669 MB: the window **Subtitles from speech** has the link and checks its SHA-256. `speech.words` also hears a real voice if that file is in `build/vendor/speech/models`.
 
 ## Try the headless runner
 

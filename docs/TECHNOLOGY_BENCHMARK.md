@@ -77,12 +77,22 @@ These are observable editing behaviors. The private implementation of each produ
 
 | Tool | Proposed use | Gate before adoption |
 |---|---|---|
-| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | Local speech timing and editable captions | Word error and cue timing on consented multilingual clips. Translation needs a separately assessed language path. |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | Local speech timing and editable captions. In use with a Parakeet model, see below | Word error and cue timing on consented multilingual clips. Translation needs a separately assessed language path. |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | Shared inference interface | Operator support, provider fallback, model load time, peak VRAM and redistribution. |
 | [OpenCV](https://github.com/opencv/opencv) | Scene detection, tracking and stabilization baseline | False cuts on fades, drift and CPU cost before neural alternatives. |
 | [SAM](https://github.com/facebookresearch/segment-anything) | Prompted masks | Temporal consistency and manual correction, no assumption of video tracking. |
 | [Demucs](https://github.com/facebookresearch/demucs) and [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) | Stems and speech denoising | Evaluate maintenance, bleed, latency, artifacts, checkpoints and channel support separately. |
 | [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) and [RIFE](https://github.com/hzwer/ECCV2022-RIFE) | Upscaling and frame interpolation | Test text distortion, motion boundaries, cuts, flicker, tile seams and VRAM. |
 | [CLIP](https://github.com/openai/CLIP) | Local semantic search | Measure recall, index size and deletion. Keep embeddings private. |
+
+Subtitles from speech use Parakeet TDT 0.6B v3 and not Whisper. Both ran in whisper.cpp 1.9.6 on 8 threads of a Core Ultra 9 185H, without a GPU. The test was a French text of 264 words, said by the voice of Windows:
+
+| Sound | Parakeet v3, 8 bits | Whisper large-v3-turbo, 5 bits, with Silero |
+|---|---:|---:|
+| Normal voice, 102 s | 0.4 % wrong in 11 s | 10.6 % wrong in 54 s |
+| Fast voice, 66 s | 0.0 % wrong in 9 s | 2.7 % wrong in 56 s |
+| Fast voice with a little noise, 66 s | 0.4 % wrong in 10 s | 10.2 % wrong in 51 s |
+
+Whisper left out whole sentences. Noise as loud as the voice raised the errors of Parakeet to 5.3 %. It wrote nothing for silence or tones. The start of a word is 0.03 s late in the median and within 0.31 s for each of 250 words. A computer voice is easier than a person, so this compares the models and does not promise these errors. Real voices in several languages still have to be tried.
 
 Start with deterministic silence detection. AI jobs return timestamped suggestions for review. A text request may propose a typed edit plan, never arbitrary shell execution. Download models only on demand with provenance and hashes. The editor must start, edit and export without them.

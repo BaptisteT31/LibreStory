@@ -223,6 +223,7 @@ ApplicationWindow {
             Button { text: qsTr("Cancel"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
         }
     }
+    SpeechDialog { id: speechDialog; editor: window.editor; timeline: timeline }
     // The named markers, to paste under a video.
     Dialog {
         id: chapters
@@ -450,6 +451,7 @@ ApplicationWindow {
         Entry { text: placing.values.reversed ? qsTr("Play forwards") : qsTr("Play backwards"); enabled: actions.file && timeline.levels.held === undefined; onTriggered: timeline.setReversed(!placing.values.reversed) }
         MenuSeparator {}
         Entry { text: qsTr("Add a text"); keys: qsTr("T"); enabled: !window.editor.readOnly; onTriggered: timeline.type() }
+        Entry { objectName: "subtitlesFromSpeech"; text: qsTr("Subtitles from speech…"); enabled: !window.editor.readOnly; onTriggered: speechDialog.open() }
         Entry { text: qsTr("Add a blur"); keys: qsTr("B"); enabled: !window.editor.readOnly; onTriggered: timeline.addCover() }
         Entry { text: qsTr("Add or remove a marker"); keys: qsTr("M"); enabled: !window.editor.readOnly; onTriggered: timeline.toggleMarker() }
         Entry { objectName: "showScope"; text: scope.asked ? qsTr("Hide the histogram") : qsTr("Show the histogram"); keys: qsTr("V"); onTriggered: scope.asked = !scope.asked }

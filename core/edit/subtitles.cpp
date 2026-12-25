@@ -2,6 +2,7 @@
 #include "core/edit/subtitles.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <optional>
 
@@ -97,6 +98,67 @@ std::string plain(std::string_view text) {
     return result;
 }
 
+// Letters and not bytes, in UTF-8.
+std::size_t letters(std::string_view text) {
+    return static_cast<std::size_t>(std::ranges::count_if(text, [](char c) { return (static_cast<unsigned char>(c) & 0xc0) != 0x80; }));
+}
+
+std::size_t letters(std::span<const Word> words) {
+    std::size_t sum = words.empty() ? 0 : words.size() - 1;
+    for (const Word& word : words) sum += letters(word.text);
+    return sum;
+}
+
+bool endsWith(const Word& word, std::initializer_list<std::string_view> marks) {
+    return std::ranges::any_of(marks, [&](std::string_view mark) { return word.text.ends_with(mark); });
+}
+bool endsSentence(const Word& word) { return endsWith(word, {".", "!", "?", "\u2026", "\u3002"}); }
+bool endsPart(const Word& word) { return endsSentence(word) || endsWith(word, {",", ";", ":"}); }
+
+constexpr std::int64_t pause = 700, longest = 6000;
+
+std::string joined(std::span<const Word> words) {
+    std::string text;
+    for (const Word& word : words) (text.empty() ? text : text += ' ') += word.text;
+    return text;
+}
+
+// How many words the first line has. None if two lines are not enough.
+std::optional<std::size_t> firstLine(std::span<const Word> words, std::size_t most) {
+    if (letters(words) <= most || words.size() == 1) return words.size();
+    std::optional<std::size_t> best;
+    double least = 0;
+    for (std::size_t i = 1; i < words.size(); ++i) {
+        const auto above = letters(words.first(i)), below = letters(words.subspan(i));
+        if (above > most || below > most) continue;
+        const double cost = (above > below ? static_cast<double>(above - below) : static_cast<double>(below - above)) / static_cast<double>(most) -
+                            (endsPart(words[i - 1]) ? .45 : 0);
+        if (!best || cost < least) best = i, least = cost;
+    }
+    return best;
+}
+
+void addPhrases(std::span<const Word> words, std::size_t most, std::vector<Cue>& cues) {
+    const auto line = firstLine(words, most);
+    if (line && (words.size() == 1 || words.back().end - words.front().start <= longest)) {
+        std::string text = joined(words.first(*line));
+        if (*line < words.size()) text += '\n' + joined(words.subspan(*line));
+        cues.push_back({words.front().start, words.back().end, std::move(text)});
+        return;
+    }
+    // In the middle, but rather behind a comma or where the voice waits.
+    const auto all = static_cast<double>(letters(words));
+    std::size_t best = 1;
+    double least = 0;
+    for (std::size_t i = 1; i < words.size(); ++i) {
+        const double cost = std::abs(static_cast<double>(letters(words.first(i))) / all - .5) - (endsPart(words[i - 1]) ? .25 : 0) -
+                            .15 * static_cast<double>(std::clamp<std::int64_t>(words[i].start - words[i - 1].end, 0, 300)) / 300;
+        if (i == 1 || cost < least) best = i, least = cost;
+    }
+    addPhrases(words.first(best), most, cues);
+    addPhrases(words.subspan(best), most, cues);
+}
+
 std::string stamp(std::int64_t time) {
     char text[40];
     std::snprintf(text, sizeof text, "%02lld:%02d:%02d,%03d", static_cast<long long>(time / hour), static_cast<int>(time / 60'000 % 60),
@@ -135,6 +197,35 @@ std::vector<Cue> readSubtitles(std::string_view file) {
     }
     std::ranges::stable_sort(cues, {}, &Cue::start);
     return cues;
+}
+
+std::vector<Cue> phrases(std::span<const Word> words, std::size_t most) {
+    std::vector<Cue> cues;
+    for (std::size_t first = 0, end = 0; first < words.size(); first = end) {
+        // A sentence, or a few short ones that fit in one line.
+        for (end = first + 1; end < words.size(); ++end) {
+            const std::int64_t wait = words[end].start - words[end - 1].end;
+            if (wait >= pause) break;
+            if (!endsSentence(words[end - 1])) continue;
+            std::size_t next = end + 1;
+            while (next < words.size() && !endsSentence(words[next - 1])) ++next;
+            if (wait >= pause / 2 || letters(words.subspan(first, next - first)) > most) break;
+        }
+        addPhrases(words.subspan(first, end - first), most, cues);
+    }
+    // Long enough to be read, 15 letters a second, but never into the next one.
+    for (std::size_t i = 0; i < cues.size(); ++i) {
+        const auto needed = std::max<std::int64_t>(1000, static_cast<std::int64_t>(letters(cues[i].text)) * 1000 / 15);
+        const std::int64_t wanted = std::max(cues[i].end + 200, cues[i].start + std::min(needed, longest));
+        cues[i].end = std::max(cues[i].end, i + 1 < cues.size() ? std::min(wanted, cues[i + 1].start) : wanted);
+    }
+    return cues;
+}
+
+std::size_t lettersInLine(const Sequence& sequence) {
+    // A letter is about half as wide as the text is high, which is 11/200 of the canvas.
+    const double fit = .9 * sequence.width / (.5 * .055 * sequence.height);
+    return static_cast<std::size_t>(std::clamp(fit, 12., 42.));
 }
 
 std::string writeSubtitles(std::span<const Cue> cues) {

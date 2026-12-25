@@ -540,14 +540,37 @@ bool Editor::insertSubtitles(const std::filesystem::path& file, const std::strin
     QString words = decoder(bytes);
     if (decoder.hasError()) words = windows1252(bytes);
 
+    int skipped = 0;
+    const auto count = insertCues(readSubtitles(words.toStdString()), skipped);
+    if (!count) return say(tr("%1: %2").arg(name, message_), false);
+    if (!*count) return say(tr("%1 has no subtitles").arg(name), false);
+    if (saved())
+        say(skipped ? tr("%n subtitle(s) imported from %1. The ones that were too long were left out", nullptr, *count).arg(name)
+                    : tr("%n subtitle(s) imported from %1", nullptr, *count).arg(name), true);
+    return true;
+}
+
+std::optional<int> Editor::addCues(std::span<const Cue> cues) {
+    if (!session_) return std::nullopt;
+    if (readOnly()) {
+        say(tr("This project is read-only"), false);
+        return std::nullopt;
+    }
+    int skipped = 0;
+    const auto count = insertCues(cues, skipped);
+    if (count && *count && saved()) say(tr("%n subtitle(s) added", nullptr, *count), true);
+    return count;
+}
+
+std::optional<int> Editor::insertCues(std::span<const Cue> cues, int& skipped) {
     // On a copy, so that a refusal leaves no empty track behind.
     Session next = *session_;
     const Rational rate = next.snapshot()->rate;
     const TrackId track = next.addTrack(TrackKind::Video);
     const AssetId asset = ownAsset(next);
     std::vector<InsertClip> inserts;
-    int skipped = 0;
-    for (Caption& caption : captions(readSubtitles(words.toStdString()), rate)) {
+    skipped = 0;
+    for (Caption& caption : captions(cues, rate)) {
         if (caption.text.size() > 10'000) {
             ++skipped;
             continue;
@@ -557,17 +580,17 @@ bool Editor::insertSubtitles(const std::filesystem::path& file, const std::strin
         clip.placement.y = Rational(19, 50); // near the lower edge
         inserts.push_back({track, std::move(clip)});
     }
-    if (inserts.empty()) return say(tr("%1 has no subtitles").arg(name), false);
+    if (inserts.empty()) return 0;
     const std::int64_t first = inserts.front().clip.frames.start;
     const auto change = next.apply(next.revision(), inserts);
-    if (!change) return say(tr("%1: %2").arg(name, explain(change.error())), false);
+    if (!change) {
+        say(explain(change.error()), false);
+        return std::nullopt;
+    }
     session_ = std::move(next);
-    if (!finish(change)) return false;
-    if (saved())
-        say(skipped ? tr("%n subtitle(s) imported from %1. The ones that were too long were left out", nullptr, static_cast<int>(inserts.size())).arg(name)
-                    : tr("%n subtitle(s) imported from %1", nullptr, static_cast<int>(inserts.size())).arg(name), true);
+    if (!finish(change)) return std::nullopt;
     Q_EMIT imported(first);
-    return true;
+    return static_cast<int>(inserts.size());
 }
 
 bool Editor::exportSubtitles(const QUrl& url) {
