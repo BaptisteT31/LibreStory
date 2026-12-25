@@ -52,6 +52,8 @@ public:
     qint64 shownFrame() const { return shownFrame_; }
     // True when the newest request is on screen.
     bool settled() const { return wanted_ == published_; }
+    // What is on screen, on the whole canvas. Null without a picture.
+    const QImage& image() const { return image_; }
     // How many finished pictures wait for their frame.
     std::size_t prepared();
 

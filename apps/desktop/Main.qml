@@ -383,6 +383,7 @@ ApplicationWindow {
                 [qsTr("T"), qsTr("Add a text at the playhead")],
                 [qsTr("B"), qsTr("Add a blur at the playhead")],
                 [qsTr("M"), qsTr("Add or remove a marker at the playhead")],
+                [qsTr("V"), qsTr("Show or hide the histogram on the picture")],
                 [qsTr("I, O"), qsTr("Mark the first or the last frame to export. Escape removes the marks")],
                 [qsTr("+, -"), qsTr("Zoom in or out on the timeline")],
                 [qsTr("Shift and the wheel"), qsTr("Show other tracks, if they do not all fit")],
@@ -453,6 +454,7 @@ ApplicationWindow {
         Entry { text: qsTr("Add a text"); keys: qsTr("T"); enabled: !window.editor.readOnly; onTriggered: timeline.type() }
         Entry { text: qsTr("Add a blur"); keys: qsTr("B"); enabled: !window.editor.readOnly; onTriggered: timeline.addCover() }
         Entry { text: qsTr("Add or remove a marker"); keys: qsTr("M"); enabled: !window.editor.readOnly; onTriggered: timeline.toggleMarker() }
+        Entry { objectName: "showScope"; text: scope.asked ? qsTr("Hide the histogram") : qsTr("Show the histogram"); keys: qsTr("V"); onTriggered: scope.asked = !scope.asked }
         Entry { objectName: "showChapters"; text: qsTr("Chapters for YouTube…"); onTriggered: chapters.open() }
         MenuSeparator {}
         Entry { text: qsTr("Keyboard shortcuts"); keys: qsTr("F1"); onTriggered: keys.open() }
@@ -761,6 +763,38 @@ ApplicationWindow {
             wrapMode: Text.Wrap
             text: preview.message
             color: "#aebacd"
+        }
+        // How bright the picture is, on top of it. V shows and hides it.
+        Rectangle {
+            id: scope
+            objectName: "scope"
+            property bool asked: false
+            anchors { right: meter.left; bottom: parent.bottom; margins: 6 }
+            width: Math.min(270, meter.x - 12)
+            height: Math.min(110, parent.height / 2)
+            visible: asked && window.editor.open
+            color: "#d014181e"
+            radius: 3
+            HoverHandler { id: overScope }
+            ToolTip.visible: overScope.hovered
+            ToolTip.delay: 600
+            ToolTip.text: qsTr("Dark values are at the left and bright ones at the right. Details are lost where the picture is all black or all white")
+            Histogram {
+                id: histogram
+                objectName: "histogram"
+                source: preview
+                anchors { left: parent.left; right: parent.right; top: parent.top; bottom: ends.top; margins: 6; bottomMargin: 2 }
+                Accessible.role: Accessible.Graphic
+                Accessible.name: qsTr("Histogram")
+                Accessible.description: ends.words
+            }
+            RowLayout {
+                id: ends
+                readonly property string words: blacks.text + ", " + whites.text
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 6; rightMargin: 6; bottomMargin: 2 }
+                Label { id: blacks; objectName: "blacks"; text: qsTr("Black %1 %").arg(Math.round(histogram.black)); font.pixelSize: 11; color: "#aebacd"; Layout.fillWidth: true }
+                Label { id: whites; objectName: "whites"; text: qsTr("White %1 %").arg(Math.round(histogram.white)); font.pixelSize: 11; color: histogram.white >= 1 ? "#ffb363" : "#aebacd" }
+            }
         }
         // Left and right from -48 dB to full scale. The lamp above them is on when
         // loud sound had to be lowered.
@@ -1491,6 +1525,7 @@ ApplicationWindow {
                     else if (event.key === Qt.Key_F && !(event.modifiers & Qt.ControlModifier)) slideSelected(far);
                     else if (event.key === Qt.Key_X && !(event.modifiers & Qt.ControlModifier)) slipSelected(-far);
                     else if (event.key === Qt.Key_C && !(event.modifiers & Qt.ControlModifier)) slipSelected(far);
+                    else if (event.key === Qt.Key_V && plain) scope.asked = !scope.asked;
                     else if (event.key === Qt.Key_T && plain && edit) type();
                     else if (event.key === Qt.Key_B && plain && edit) addCover();
                     else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && placing.enabled)

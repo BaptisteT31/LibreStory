@@ -16,6 +16,7 @@
 #include <source_location>
 
 #include "apps/desktop/exporter.hpp"
+#include "apps/desktop/histogram.hpp"
 #include "apps/desktop/player.hpp"
 #include "apps/desktop/preview.hpp"
 #include "apps/desktop/renderer.hpp"
@@ -221,6 +222,7 @@ int main(int argc, char** argv) {
     qmlRegisterType<Preview>("LibreStory", 1, 0, "Preview");
     qmlRegisterType<Player>("LibreStory", 1, 0, "Player");
     qmlRegisterType<Exporter>("LibreStory", 1, 0, "Exporter");
+    qmlRegisterType<Histogram>("LibreStory", 1, 0, "Histogram");
     qmlRegisterUncreatableType<Editor>("LibreStory", 1, 0, "Editor", QString());
     QTemporaryDir first, second, fourth, fifth; // outlive the editor, which locks its project
     const QTemporaryDir own; // not the settings of the person who runs this
@@ -1348,6 +1350,56 @@ int main(int argc, char** argv) {
                     const QImage grabbed = window->grabWindow();
                     return grabbed.pixelColor((preview->mapRectToScene(preview->canvas()).center() * grabbed.devicePixelRatio()).toPoint());
                 };
+                { // The histogram, shown with its key.
+                    QImage known(100, 10, QImage::Format_RGB32);
+                    known.fill(qRgb(2, 0, 1));
+                    for (int y = 0; y < 10; ++y)
+                        for (int x = 0; x < 40; ++x) known.setPixel(x, y, x < 10 ? qRgb(255, 253, 254) : x < 20 ? qRgb(3, 2, 0) : qRgb(10, 20, 252));
+                    const Distribution counted = distribution(known);
+                    CHECK(counted.black == 60 && counted.white == 10 && counted.counts[0][2] == 600 && counted.counts[1][20] == 200 && counted.counts[2][252] == 200 && counted.counts[2][254] == 100);
+                    CHECK(distribution(QImage()).black == 0);
+                    QImage large(3840, 2160, QImage::Format_RGB32); // a third of it is white
+                    large.fill(Qt::white);
+                    for (int y = 0; y < 1440; ++y) std::fill_n(reinterpret_cast<QRgb*>(large.scanLine(y)), 3840, qRgb(0, 0, 0));
+                    const auto begun = std::chrono::steady_clock::now();
+                    const Distribution third = distribution(large);
+                    std::fprintf(stderr, "histogram of a 4K picture: %.2f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count());
+                    CHECK(std::abs(third.white - 100 / 3.) < .5 && std::abs(third.black - 200 / 3.) < .5);
+
+                    auto* scope = window->findChild<QQuickItem*>(QStringLiteral("scope"));
+                    auto* drawing = window->findChild<Histogram*>(QStringLiteral("histogram"));
+                    CHECK(scope && drawing && !scope->isVisible());
+                    timeline->forceActiveFocus();
+                    QTest::keyClick(window, Qt::Key_V);
+                    CHECK(scope->isVisible());
+                    const auto center = [&] { // of what is drawn, from 0 at the left to 1
+                        wait([&] { return preview->settled(); });
+                        const QImage entire = save("window-histogram.png");
+                        const QRectF area = drawing->mapRectToScene(drawing->boundingRect());
+                        const QImage drawn = entire.copy(QRectF(area.topLeft() * entire.devicePixelRatio(), area.size() * entire.devicePixelRatio()).toRect());
+                        double sum = 0, weight = 0;
+                        for (int y = 0; y < drawn.height(); ++y)
+                            for (int x = 0; x < drawn.width(); ++x)
+                                if (qGreen(drawn.pixel(x, y)) > 100) {
+                                    sum += x;
+                                    ++weight;
+                                }
+                        CHECK(weight > 0);
+                        return sum / weight / drawn.width();
+                    };
+                    const double dark = center();
+                    CHECK(drawing->black() == distribution(preview->image()).black && drawing->white() == distribution(preview->image()).white);
+                    timeline->setGrade(QStringLiteral("brightness"), 50);
+                    const double light = center();
+                    std::fprintf(stderr, "histogram: middle at %.2f, brighter at %.2f\n", dark, light);
+                    CHECK(light > dark + .02);
+                    timeline->setGrade(QStringLiteral("brightness"), 100);
+                    CHECK(editor.undo() && editor.undo());
+                    timeline->forceActiveFocus();
+                    QTest::keyClick(window, Qt::Key_V);
+                    CHECK(!scope->isVisible());
+                    wait([&] { return preview->settled(); });
+                }
                 const QColor plain = middle();
                 timeline->setGrade(QStringLiteral("brightness"), 50);
                 timeline->setGrade(QStringLiteral("warmth"), 100);

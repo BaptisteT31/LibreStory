@@ -99,3 +99,4 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - The named markers as a list of chapters, ready to paste into a YouTube description.
 - Copy, cut and paste clips with all their settings. A copy never replaces another clip.
 - Paste only the settings of a clip on others, such as its colors, place or volume.
+- A histogram on the picture, with the share of it that is all black or all white.
