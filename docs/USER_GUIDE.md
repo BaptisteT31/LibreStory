@@ -36,7 +36,7 @@ Each clip shows its name, and a video clip also shows small pictures of what it 
 | Move a cut and leave the rest in place | Drag the cut with `Alt`, or press `E` to bring it to the playhead |
 | Move a clip between its neighbors without leaving a gap | Press `D` or `F` |
 | Show another part of the file in the same place | Drag the clip with `Alt`, or press `X` or `C` |
-| Hold a picture | Select the clip and press `H` at that moment. Then set **Stands still (s)** |
+| Hold a picture | Select the clip and press `H` at that moment. Then set **Stands still** |
 | Close a gap | Click the gap and press `Delete` |
 | Edit picture and sound apart | Right-click the clip and choose **Unlink** |
 | Link them again | Select both and choose **Link** |
@@ -47,16 +47,18 @@ A right click opens a menu with what is possible at that place.
 
 ## Improve the sound
 
-Click a sound clip. Its values are at the right.
+Click a sound clip. Its values are at the right, on the tabs **Sound** and **Time**. A picture with a linked sound has both on its tabs.
+
+Drag a slider, or type a number in the box beside it. A value that you changed is orange, and **↺** brings the usual one back. Hold the pointer on a name to read what it does.
 
 - **Loudness:** choose where the video will be shown and click **Set**. All parts of the same recording on the track get the same volume. The value is known once the file was read, which can take a moment for a long one.
-- **Rumble:** set **Low cut (Hz)** to 80 to remove hum from fans and knocks on the desk. Use less for a very deep voice.
-- **Fan or hiss:** set **Less noise (dB)** to 12. It lowers what is always there and keeps the voice. Do not use it on music, because a long tone counts as noise.
+- **Rumble:** set **Low cut** to 80 to remove hum from fans and knocks on the desk. Use less for a very deep voice.
+- **Fan or hiss:** set **Less noise** to 12. It lowers what is always there and keeps the voice. Do not use it on music, because a long tone counts as noise.
 - **Sound of a voice:** **Bass**, **Clarity** and **Treble** raise or lower a part of it. Raise the clarity by 3 for a dull voice.
-- **Quiet and loud words:** set **Even level (%)** to 50, for a voice that moves away from the microphone. Do this before the loudness.
+- **Quiet and loud words:** set **Even level** to 50, for a voice that moves away from the microphone. Do this before the loudness.
 - **Speed:** a faster or slower voice keeps its pitch. Uncheck **Keep the pitch** to hear it change.
-- **Volume over time:** check it on a sound, then set **At playhead (%)** at each moment that needs another volume. It changes evenly from one point to the next. The points stay with the file when you cut the clip. Drag a point on the clip to another moment.
-- **Music under a voice:** click the music and set **Lower under (dB)** to 12. It then goes down whenever another sound is heard, and comes back in longer pauses.
+- **Volume over time:** check it on a sound, then set **At playhead** at each moment that needs another volume. It changes evenly from one point to the next. The points stay with the file when you cut the clip. Drag a point on the clip to another moment.
+- **Music under a voice:** click the music and set **Lower under** to 12. It then goes down whenever another sound is heard, and comes back in longer pauses.
 - **Silences:** click **Cut silences…**. The parts that would go are red on the timeline. Change the level until only the pauses are red, then click **Cut them**. Sounds start and stop softly at the cuts, so they do not click.
 - **Fades:** drag the two white handles at the top of the selected clip.
 
@@ -66,20 +68,20 @@ If a recording has several sounds, such as a game and a microphone, the first on
 
 ## Work on the picture
 
-Click a picture clip, then drag the picture or one of its corners in the preview.
+Click a picture clip, then drag the picture or one of its corners in the preview. Its values are on the tabs **Picture**, **Color** and **Time**.
 
 - **Vertical video:** choose **Vertical 9:16** at the bottom right, for Shorts, TikTok or Reels. Then select a clip and click **Fill**. The other shapes work the same way. A change of shape is not undone with `Ctrl+Z`: choose the old shape again.
 - **Same place for the recording:** once one part of a recording is where you want it, such as your camera in a corner, this button puts all its other parts on the track there.
 - **Colors:** **Brightness**, **Contrast**, **Saturation** and **Warmth** change every part of the recording on the track. **Dark parts** and **Light parts** change only the shadows or the sky: raise the dark parts to see more of a dark game.
 - **Histogram:** press `V` to see how bright the picture is. Dark values are at the left. If everything is squeezed together, raise the contrast. If "White" gets orange, bright parts lose their details.
-- **Green screen:** put your camera on a track above the game and set **No green (%)** to 50. Raise it if some green stays, and lower it if parts of you disappear. **No blue (%)** does the same for a blue screen.
+- **Green screen:** put your camera on a track above the game and set **No green** to 50. Raise it if some green stays, and lower it if parts of you disappear. **No blue** does the same for a blue screen.
 - **Fire, smoke or a texture on top:** put it on a track above and choose **Screen** or **Add** under **Blend** to hide its black. **Multiply** hides white, for a drawing on paper, and **Overlay** adds contrast. The lowest track has only black below it, so Multiply makes it black.
-- **Text:** `T` adds five seconds of text at the playhead. Write at the right. Choose the font there too, and set **Outline (%)** to about 10 so that the words can be read on any picture. A font belongs to your computer: a project that is opened on another one without it shows another font.
+- **Text:** `T` adds five seconds of text at the playhead. Write at the right. Choose the font there too, and set **Outline** to about 10 so that the words can be read on any picture. A font belongs to your computer: a project that is opened on another one without it shows another font.
 - **Pictures:** import a PNG or JPEG file, such as a logo or a screenshot. It lasts 5 seconds, and you can drag its edges as far as you like. A small one keeps its size, and a transparent one shows what is below it. A picture does not set the size of the edit, so import your video first.
 - **Subtitles:** import an `.srt` file like any other file. To write one, export and choose **SRT, only the texts**.
 - **Hide something:** `B` adds a blurred area. Choose **Plain black** for passwords and names, because a weak blur can sometimes be read.
 - **Follow something that moves:** check **Move over time**, go to another moment and drag the area there. It moves from one place to the next. **Start and stop gently** makes the movement softer.
-- **Crossfade:** put two clips next to each other and set **Crossfade (s)** on the second one. The first one needs more material after its cut in its file, and no fade out.
+- **Crossfade:** put two clips next to each other and set **Crossfade** on the second one. The first one needs more material after its cut in its file, and no fade out.
 
 ## Export
 

@@ -23,9 +23,6 @@ ApplicationWindow {
     required property Editor editor
     readonly property Timeline tracks: timeline // where a property hides the id
 
-    // Space plays, so it must not press the button that was clicked last.
-    component Tool: Button { leftPadding: 7; rightPadding: 7; implicitWidth: contentItem.implicitWidth + 14; focusPolicy: Qt.NoFocus }
-
     // The edge between two panels. Dragging it or, with the focus, the arrow keys
     // change their size, and a double click brings the usual one back. It lies on the
     // panel, because the picture has handles up to its own edge.
@@ -73,7 +70,7 @@ ApplicationWindow {
         id: panels
         category: "panels"
         property real media: 200
-        property real fields: 240
+        property real fields: 290
         property real tracks: 0 // as high as the tracks need
     }
 
@@ -418,27 +415,6 @@ ApplicationWindow {
         }
         implicitHeight: visible ? 26 : 0
         background: Rectangle { color: entry.highlighted ? "#3a434e" : "transparent" }
-    }
-    // One color of the selected text.
-    component Shade: RowLayout {
-        id: shade
-        property string field
-        property string label
-        property string hint
-        visible: placing.text
-        Layout.columnSpan: 2
-        Layout.leftMargin: 8
-        Label { text: shade.label; opacity: shade.enabled ? 1 : .5; Layout.preferredWidth: 92 }
-        Button {
-            Layout.preferredWidth: 122
-            Layout.preferredHeight: 28
-            opacity: enabled ? 1 : .5
-            focusPolicy: Qt.TabFocus
-            Accessible.name: shade.hint
-            background: Rectangle { color: timeline.text[shade.field] ?? "white"; border { color: parent.visualFocus ? "#65c7ff" : "#aebacd"; width: parent.visualFocus ? 2 : 1 } }
-            onClicked: { picker.selectedColor = timeline.text[shade.field]; picker.open(); }
-            ColorDialog { id: picker; title: shade.hint; onAccepted: timeline.setText(shade.field, selectedColor) }
-        }
     }
     // What the right button offers on the timeline. The click moves the playhead first.
     Menu {
@@ -897,460 +873,17 @@ ApplicationWindow {
         }
     }
 
-    // Values of the selected clip. Always there, so that a
-    // selection does not resize the preview.
-    ScrollView {
+    // Always there, so that a selection does not resize the preview.
+    ClipPanel {
         id: placing
+        editor: window.editor
+        timeline: window.tracks
+        preview: preview
         anchors { right: parent.right; top: parent.top; bottom: editing.top }
         readonly property real most: Math.min(480, window.width - 320 - (media.visible ? 120 : 0))
         width: Math.max(240, Math.min(most, panels.fields))
         visible: window.editor.open
-        readonly property var values: Object.assign({}, timeline.placement, timeline.levels, timeline.cover, timeline.grade)
-        readonly property bool text: timeline.text.clip !== undefined
-        readonly property bool cover: values.width !== undefined
-        readonly property bool file: !text && !cover // shows or plays one
-        enabled: values.fadeIn !== undefined && !window.editor.readOnly
-        contentWidth: availableWidth
-        Keys.onEscapePressed: timeline.forceActiveFocus()
-        GridLayout {
-            columns: 2
-            columnSpacing: 8
-            rowSpacing: 2
-            width: placing.availableWidth
-            Label {
-                Layout.columnSpan: 2
-                Layout.margins: 8
-                text: timeline.selection.several ? qsTr("%1 clips. Values of the last one").arg(timeline.selection.count) : placing.enabled ? (placing.text ? qsTr("Selected text") : placing.cover ? qsTr("Selected blur") : placing.values.volume === undefined ? qsTr("Selected picture") : qsTr("Selected sound")) : qsTr("Select a clip")
-                color: "#aebacd"
-            }
-            TextArea {
-                id: content
-                objectName: "content"
-                property var clip // the one that the words belong to
-                function keep() {
-                    pause.stop();
-                    timeline.write(clip ?? 0, text);
-                }
-                function show() {
-                    if (pause.running && clip === timeline.text.clip) return; // still typing
-                    if (pause.running) keep();
-                    clip = timeline.text.clip;
-                    const stored = timeline.text.content ?? "";
-                    if (text !== stored && (text !== "" || !activeFocus)) text = stored;
-                    pause.stop();
-                }
-                Layout.columnSpan: 2
-                Layout.fillWidth: true
-                Layout.leftMargin: 8
-                Layout.rightMargin: 16
-                visible: placing.text
-                wrapMode: TextArea.Wrap
-                textFormat: TextArea.PlainText
-                selectByMouse: true
-                Accessible.name: qsTr("Words of the text")
-                background: Rectangle { color: "#20262e"; border { color: content.activeFocus ? "#65c7ff" : "#4a5665"; width: 1 } }
-                // A pause in the typing is one edit.
-                onTextChanged: if (activeFocus) pause.restart()
-                onActiveFocusChanged: if (!activeFocus) { keep(); show(); }
-                Keys.onEscapePressed: timeline.forceActiveFocus()
-                Timer { id: pause; interval: 300; onTriggered: content.keep() }
-                Connections {
-                    target: timeline
-                    function onSelectionChanged() { content.show(); }
-                }
-            }
-            RowLayout {
-                visible: placing.text
-                Layout.columnSpan: 2
-                Layout.leftMargin: 8
-                Label { text: qsTr("Letters (%)"); Layout.preferredWidth: 92 }
-                SpinBox {
-                    id: letters
-                    objectName: "letters"
-                    Layout.preferredWidth: 122
-                    Layout.preferredHeight: 28
-                    editable: true
-                    from: 1
-                    to: 1000
-                    stepSize: 5
-                    value: Math.round((timeline.text.size ?? 8) * 10)
-                    textFromValue: (value, locale) => Number(value / 10).toLocaleString(locale, "f", 1)
-                    valueFromText: (text, locale) => Math.round(Number.fromLocaleString(locale, text) * 10)
-                    validator: DoubleValidator { decimals: 1; notation: DoubleValidator.StandardNotation }
-                    onValueModified: timeline.setText("size", value / 10)
-                    Accessible.name: qsTr("Size of the letters, in percent of the height")
-                    Connections {
-                        target: letters.contentItem
-                        function onAccepted() { timeline.forceActiveFocus(); }
-                    }
-                }
-            }
-            RowLayout {
-                visible: placing.text
-                Layout.columnSpan: 2
-                Layout.leftMargin: 8
-                Label { text: qsTr("Font"); Layout.preferredWidth: 92 }
-                ComboBox {
-                    id: families
-                    objectName: "font"
-                    readonly property string stored: timeline.text.font ?? ""
-                    Layout.preferredWidth: 122
-                    Layout.preferredHeight: 28
-                    model: Qt.fontFamilies()
-                    currentIndex: model.indexOf(stored)
-                    displayText: currentIndex < 0 && stored !== "" ? qsTr("%1 (missing)").arg(stored) : stored
-                    Accessible.name: qsTr("Font of the letters")
-                    popup.width: 260
-                    delegate: ItemDelegate {
-                        required property string modelData
-                        required property int index
-                        width: ListView.view.width
-                        height: 30
-                        text: modelData
-                        font { family: modelData; pixelSize: 15 }
-                        highlighted: families.highlightedIndex === index
-                    }
-                    onActivated: index => { timeline.setText("font", model[index]); currentIndex = Qt.binding(() => model.indexOf(stored)); }
-                }
-            }
-            CheckBox {
-                objectName: "bold"
-                visible: placing.text
-                Layout.columnSpan: 2
-                Layout.leftMargin: 4
-                text: qsTr("Bold")
-                checked: timeline.text.bold ?? false
-                focusPolicy: Qt.TabFocus
-                nextCheckState: () => checkState
-                onClicked: timeline.setText("bold", !timeline.text.bold)
-            }
-            Shade { field: "color"; label: qsTr("Color"); hint: qsTr("Color of the letters") }
-            RowLayout {
-                visible: placing.text
-                Layout.columnSpan: 2
-                Layout.leftMargin: 8
-                Label { text: qsTr("Outline (%)"); Layout.preferredWidth: 92 }
-                SpinBox {
-                    id: edge
-                    objectName: "letterEdge"
-                    Layout.preferredWidth: 122
-                    Layout.preferredHeight: 28
-                    editable: true
-                    from: 0
-                    to: 50
-                    value: Math.round(timeline.text.outline ?? 0)
-                    onValueModified: timeline.setText("outline", value)
-                    Accessible.name: qsTr("Width of the outline, in percent of the letters")
-                    Connections {
-                        target: edge.contentItem
-                        function onAccepted() { timeline.forceActiveFocus(); }
-                    }
-                }
-            }
-            Shade { field: "outlineColor"; label: qsTr("Outline color"); hint: qsTr("Color of the outline"); enabled: (timeline.text.outline ?? 0) > 0 }
-            CheckBox {
-                objectName: "darkBox"
-                visible: placing.text
-                Layout.columnSpan: 2
-                Layout.leftMargin: 4
-                text: qsTr("Dark background")
-                checked: timeline.text.box ?? false
-                focusPolicy: Qt.TabFocus
-                nextCheckState: () => checkState
-                onClicked: timeline.setText("box", !timeline.text.box)
-            }
-            Tool {
-                objectName: "styleTrack"
-                visible: placing.text
-                Layout.columnSpan: 2
-                Layout.leftMargin: 8
-                text: qsTr("Same look for the track")
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Give every text on this track the font, size, colors, background and place of this one")
-                onClicked: timeline.styleTrack()
-            }
-            Repeater {
-                model: [
-                    { field: "volume", label: qsTr("Volume (%)"), from: 0, to: 1000 },
-                    { field: "here", label: qsTr("At playhead (%)"), from: 0, to: 1000, hint: qsTr("The volume of this moment, on top of the volume of the clip. It changes evenly from one point to the next") },
-                    { field: "balance", label: qsTr("Balance (%)"), from: -100, to: 100, hint: qsTr("-100 is the left side only, 100 the right side only") },
-                    { field: "lowCut", label: qsTr("Low cut (Hz)"), from: 0, to: 500, step: 100, hint: qsTr("Removes rumble below this frequency from every part of this recording on the track. 80 suits most voices, 0 is off") },
-                    { field: "denoise", label: qsTr("Less noise (dB)"), from: 0, to: 40, step: 30, hint: qsTr("For voices. Lowers a fan or hiss that is always there, in every part of this recording on the track. Start with 12, 0 is off") },
-                    { field: "bass", label: qsTr("Bass (dB)"), from: -12, to: 12, hint: qsTr("Below 200 Hz, in every part of this recording on the track. Lower it for a voice too close to the microphone, 0 changes nothing") },
-                    { field: "clarity", label: qsTr("Clarity (dB)"), from: -12, to: 12, hint: qsTr("From 1000 to 5000 Hz, in every part of this recording on the track. Raise it by 3 for a dull voice, 0 changes nothing") },
-                    { field: "treble", label: qsTr("Treble (dB)"), from: -12, to: 12, hint: qsTr("Above 5000 Hz, in every part of this recording on the track. Lower it for a sharp s, 0 changes nothing") },
-                    { field: "even", label: qsTr("Even level (%)"), from: 0, to: 100, step: 100, hint: qsTr("Raises quiet words and lowers loud ones, in every part of this recording on the track. Start with 50, 0 is off") },
-                    { field: "under", label: qsTr("Lower under (dB)"), from: 0, to: 40, step: 30, hint: qsTr("For music. It plays this much lower while a sound without this is heard, and comes back in longer pauses. 12 suits most music, 0 is off") },
-                    { field: "speed", label: qsTr("Speed (%)"), from: 10, to: 1000 },
-                    { field: "held", label: qsTr("Stands still (s)"), from: 0.1, to: 3600, hint: qsTr("How long this picture is shown. What follows on the track moves") },
-                    { field: "fadeIn", label: qsTr("Fade in (s)"), from: 0, to: 3600, step: 1 },
-                    { field: "fadeOut", label: qsTr("Fade out (s)"), from: 0, to: 3600, step: 1 },
-                    { field: "crossfade", label: qsTr("Crossfade (s)"), from: 0, to: 3600, step: 1 },
-                    { field: "blur", label: qsTr("Strength (%)"), from: 0.1, to: 50 },
-                    { field: "width", label: qsTr("Width (%)"), from: 0.1, to: 200 },
-                    { field: "height", label: qsTr("Height (%)"), from: 0.1, to: 200 },
-                    { field: "x", label: qsTr("Horizontal (%)"), from: -10000, to: 10000 },
-                    { field: "y", label: qsTr("Vertical (%)"), from: -10000, to: 10000 },
-                    { field: "scale", label: qsTr("Scale (%)"), from: 0.1, to: 10000 },
-                    { field: "opacity", label: qsTr("Opacity (%)"), from: 0, to: 100 },
-                    { field: "brightness", label: qsTr("Brightness (%)"), from: -100, to: 100, step: 50, hint: qsTr("Lighter or darker, without losing black and white, in every part of this recording on the track. 0 changes nothing") },
-                    { field: "shadows", label: qsTr("Dark parts (%)"), from: -100, to: 100, step: 50, hint: qsTr("Lighter or darker shadows, in every part of this recording on the track. Raise it to see more of a dark game, 0 changes nothing") },
-                    { field: "highlights", label: qsTr("Light parts (%)"), from: -100, to: 100, step: 50, hint: qsTr("Lighter or darker sky and lamps, in every part of this recording on the track. 0 changes nothing") },
-                    { field: "contrast", label: qsTr("Contrast (%)"), from: -100, to: 100, step: 50, hint: qsTr("More or less difference between dark and light, in every part of this recording on the track. 0 changes nothing") },
-                    { field: "saturation", label: qsTr("Saturation (%)"), from: -100, to: 100, step: 50, hint: qsTr("Stronger or weaker colors, -100 is gray, in every part of this recording on the track. 0 changes nothing") },
-                    { field: "warmth", label: qsTr("Warmth (%)"), from: -100, to: 100, step: 50, hint: qsTr("More orange or more blue, in every part of this recording on the track. 0 changes nothing") },
-                    { field: "noGreen", label: qsTr("No green (%)"), from: 0, to: 100, step: 50, hint: qsTr("Makes a green screen transparent, in every part of this recording on the track. Start with 50. Green clothes go too, 0 is off") },
-                    { field: "noBlue", label: qsTr("No blue (%)"), from: 0, to: 100, step: 50, hint: qsTr("Makes a blue screen transparent, in every part of this recording on the track. Start with 50. Blue clothes go too, 0 is off") },
-                    { field: "left", label: qsTr("Crop left (%)"), from: 0, to: 99.9 },
-                    { field: "right", label: qsTr("Crop right (%)"), from: 0, to: 99.9 },
-                    { field: "top", label: qsTr("Crop top (%)"), from: 0, to: 99.9 },
-                    { field: "bottom", label: qsTr("Crop bottom (%)"), from: 0, to: 99.9 }
-                ]
-                RowLayout {
-                    id: line
-                    required property var modelData
-                    Layout.columnSpan: 2
-                    Layout.leftMargin: 8
-                    // Only what the selected clip has.
-                    visible: (placing.file || modelData.field !== "speed") && placing.values[modelData.field] !== undefined && !(modelData.field === "blur" && placing.values.blur === 0)
-                             || (placing.values.fadeIn === undefined && !["volume", "here", "balance", "lowCut", "denoise", "bass", "clarity", "treble", "even", "under", "held", "blur", "width", "height"].includes(modelData.field))
-                    Label { text: line.modelData.label; Layout.preferredWidth: 92; opacity: placing.enabled ? 1 : 0.4 }
-                    SpinBox {
-                        id: box
-                        objectName: line.modelData.field
-                        Layout.preferredWidth: 122
-                        Layout.preferredHeight: 28
-                        editable: true
-                        ToolTip.visible: hovered && line.modelData.hint !== undefined
-                        ToolTip.text: line.modelData.hint ?? ""
-                        // Tenths, because a SpinBox only holds integers.
-                        from: Math.round(line.modelData.from * 10)
-                        to: Math.round(line.modelData.to * 10)
-                        stepSize: line.modelData.step ?? 10
-                        value: Math.round((placing.values[line.modelData.field] ?? 0) * 10)
-                        textFromValue: (value, locale) => Number(value / 10).toLocaleString(locale, "f", 1)
-                        valueFromText: (text, locale) => Math.round(Number.fromLocaleString(locale, text) * 10)
-                        validator: DoubleValidator { decimals: 1; notation: DoubleValidator.StandardNotation }
-                        onValueModified: line.modelData.field in timeline.levels ? timeline.setLevel(line.modelData.field, value / 10)
-                                         : line.modelData.field in timeline.grade ? timeline.setGrade(line.modelData.field, value / 10)
-                                         : line.modelData.field in timeline.cover ? timeline.setCover(line.modelData.field, value / 10)
-                                                                                : timeline.place(line.modelData.field, value / 10)
-                        Accessible.name: line.modelData.label
-                        // Enter ends the typing, so that Ctrl+Z and Space work on the edit again.
-                        Connections {
-                            target: box.contentItem
-                            function onAccepted() { timeline.forceActiveFocus(); }
-                        }
-                    }
-                }
-            }
-            RowLayout {
-                visible: timeline.blend >= 0
-                Layout.columnSpan: 2
-                Layout.leftMargin: 8
-                Label { text: qsTr("Blend"); Layout.preferredWidth: 92; opacity: placing.enabled ? 1 : 0.4 }
-                ComboBox {
-                    id: blend
-                    objectName: "blend"
-                    Layout.preferredWidth: 122
-                    Layout.preferredHeight: 28
-                    enabled: placing.enabled
-                    // In the order of Blend.
-                    model: [qsTr("Normal"), qsTr("Screen"), qsTr("Add"), qsTr("Multiply"), qsTr("Overlay")]
-                    currentIndex: timeline.blend
-                    ToolTip.visible: hovered && !popup.visible
-                    ToolTip.text: qsTr("How this picture meets the tracks below. Screen and Add hide its black, for fire, smoke and light. Multiply hides its white, for a drawing on paper. Overlay adds contrast, for a texture")
-                    Accessible.name: qsTr("How this picture meets the tracks below")
-                    // A choice ends the binding above.
-                    onActivated: index => { timeline.blend = index; currentIndex = Qt.binding(() => timeline.blend); timeline.forceActiveFocus(); }
-                }
-            }
-            Label {
-                objectName: "loudness"
-                visible: placing.values.volume !== undefined
-                Layout.columnSpan: 2
-                Layout.leftMargin: 8
-                Layout.topMargin: 4
-                text: placing.values.loudness === undefined ? qsTr("Loudness: not known") : qsTr("Loudness: %1 LUFS").arg(Number(placing.values.loudness).toLocaleString(Qt.locale(), "f", 1))
-            }
-            RowLayout {
-                visible: placing.values.volume !== undefined
-                Layout.columnSpan: 2
-                Layout.leftMargin: 8
-                ComboBox {
-                    id: target
-                    objectName: "target"
-                    Layout.preferredWidth: 160
-                    Layout.preferredHeight: 28
-                    textRole: "text"
-                    valueRole: "value"
-                    model: [{ text: qsTr("Online video, -14"), value: -14 }, { text: qsTr("Podcast, -16"), value: -16 }, { text: qsTr("Television, -23"), value: -23 }]
-                    Accessible.name: qsTr("Wanted loudness")
-                }
-                Tool {
-                    objectName: "setLoudness"
-                    text: qsTr("Set")
-                    enabled: placing.enabled && placing.values.loudness !== undefined
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Give every part of this recording on the track the volume that reaches this loudness")
-                    onClicked: timeline.setLoudness(target.currentValue)
-                }
-            }
-            CheckBox {
-                objectName: "solid"
-                visible: placing.cover
-                Layout.columnSpan: 2
-                Layout.leftMargin: 4
-                text: qsTr("Plain black")
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("The safe choice for passwords and names. A weak blur can sometimes be read")
-                checked: placing.values.blur === 0
-                focusPolicy: Qt.TabFocus
-                nextCheckState: () => checkState
-                onClicked: timeline.setCover("blur", placing.values.blur === 0 ? 5 : 0)
-            }
-            CheckBox {
-                objectName: "keepPitch"
-                Layout.columnSpan: 2
-                Layout.leftMargin: 4
-                text: qsTr("Keep the pitch")
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("A faster voice does not sound higher, and a slower one not deeper")
-                visible: placing.values.keepPitch !== undefined
-                enabled: placing.enabled
-                checked: placing.values.keepPitch ?? false
-                focusPolicy: Qt.TabFocus
-                nextCheckState: () => checkState // stays as stored until the edit is done
-                onClicked: timeline.setKeepPitch(!checked)
-            }
-            CheckBox {
-                objectName: "reversed"
-                Layout.columnSpan: 2
-                Layout.leftMargin: 4
-                text: qsTr("Play backwards")
-                visible: placing.file && placing.values.held === undefined
-                enabled: placing.enabled
-                checked: placing.values.reversed ?? false
-                focusPolicy: Qt.TabFocus
-                nextCheckState: () => checkState // stays as stored until the edit is done
-                onClicked: timeline.setReversed(!placing.values.reversed)
-            }
-            CheckBox {
-                objectName: "varying"
-                visible: timeline.line.points !== undefined
-                enabled: placing.enabled && (timeline.line.inside ?? false)
-                Layout.columnSpan: 2
-                Layout.leftMargin: 4
-                text: qsTr("Volume over time")
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Adds a volume at the playhead. Each change of it then belongs to one moment")
-                checked: (timeline.line.points ?? 0) > 0
-                focusPolicy: Qt.TabFocus
-                nextCheckState: () => checkState // stays as stored until the edit is done
-                onClicked: timeline.setVarying(!checked)
-            }
-            CheckBox {
-                objectName: "moving"
-                visible: timeline.path.points !== undefined
-                enabled: placing.enabled && (timeline.path.inside ?? false)
-                Layout.columnSpan: 2
-                Layout.leftMargin: 4
-                text: qsTr("Move over time")
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Each change of place or size then belongs to the playhead, and the clip moves from one to the next")
-                checked: (timeline.path.points ?? 0) > 0
-                focusPolicy: Qt.TabFocus
-                nextCheckState: () => checkState // stays as stored until the edit is done
-                onClicked: timeline.setMoving(!checked)
-            }
-            RowLayout {
-                visible: (timeline.path.points ?? timeline.line.points ?? 0) > 0
-                Layout.columnSpan: 2
-                Layout.leftMargin: 8
-                Tool {
-                    objectName: "pointBefore"
-                    text: "‹"
-                    Accessible.name: qsTr("Previous point")
-                    ToolTip.visible: hovered
-                    ToolTip.text: Accessible.name
-                    onClicked: timeline.goToPoint(-1)
-                }
-                Tool {
-                    objectName: "pointAfter"
-                    text: "›"
-                    Accessible.name: qsTr("Next point")
-                    ToolTip.visible: hovered
-                    ToolTip.text: Accessible.name
-                    onClicked: timeline.goToPoint(1)
-                }
-                Tool {
-                    objectName: "removePoint"
-                    text: qsTr("Remove point")
-                    enabled: placing.enabled && (timeline.path.here ?? timeline.line.here ?? false)
-                    onClicked: timeline.removePoint()
-                }
-            }
-            CheckBox {
-                objectName: "smooth"
-                visible: (timeline.path.points ?? 0) > 0
-                enabled: placing.enabled
-                Layout.columnSpan: 2
-                Layout.leftMargin: 4
-                text: qsTr("Start and stop gently")
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Slows down before each point and speeds up after it")
-                checked: timeline.path.smooth ?? false
-                focusPolicy: Qt.TabFocus
-                nextCheckState: () => checkState // stays as stored until the edit is done
-                onClicked: timeline.setSmooth(!checked)
-            }
-            RowLayout {
-                Layout.columnSpan: 2
-                Layout.leftMargin: 8
-                visible: placing.file && placing.values.x !== undefined
-                enabled: preview.fitted.width > 0 // the playhead is on the clip
-                Tool {
-                    objectName: "fit"
-                    text: qsTr("Fit")
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Show all of the picture that is left after its crop")
-                    onClicked: preview.fit(false)
-                }
-                Tool {
-                    objectName: "fill"
-                    text: qsTr("Fill")
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Enlarge the picture until it covers the whole canvas")
-                    onClicked: preview.fit(true)
-                }
-            }
-            Tool {
-                objectName: "placeParts"
-                Layout.columnSpan: 2
-                Layout.leftMargin: 8
-                visible: placing.file && placing.values.x !== undefined
-                text: qsTr("Same place for the recording")
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Give every part of this recording on the track the place, size, crop, opacity and movement of this one")
-                onClicked: timeline.placeParts()
-            }
-            Tool {
-                objectName: "silences"
-                Layout.columnSpan: 2
-                Layout.leftMargin: 8
-                text: qsTr("Cut silences…")
-                visible: placing.file
-                enabled: placing.enabled
-                onClicked: silences.open()
-            }
-            Tool {
-                Layout.columnSpan: 2
-                Layout.margins: 8
-                text: qsTr("Reset")
-                enabled: placing.enabled
-                onClicked: timeline.resetSelected()
-            }
-        }
+        onSilencesAsked: silences.open()
     }
 
     RowLayout {
@@ -1596,7 +1129,7 @@ ApplicationWindow {
                     onPositionChanged: if (pressed) timeline.scroll = position * all
                     Binding { down.position: timeline.scroll / Math.max(1, down.all); when: !down.pressed }
                 }
-                function type() { addText(); content.forceActiveFocus(); content.selectAll(); }
+                function type() { addText(); placing.type(); }
                 function offer(x, y) {
                     forceActiveFocus();
                     actions.popup(timeline, x, y);
@@ -1643,8 +1176,7 @@ ApplicationWindow {
                     else if (event.key === Qt.Key_V && plain) scope.asked = !scope.asked;
                     else if (event.key === Qt.Key_T && plain && edit) type();
                     else if (event.key === Qt.Key_B && plain && edit) addCover();
-                    else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && placing.enabled)
-                        (placing.text ? content : placing.nextItemInFocusChain()).forceActiveFocus(Qt.TabFocusReason);
+                    else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && placing.enabled) placing.enter();
                     else if (event.key === Qt.Key_S && event.modifiers === Qt.NoModifier) splitAtPlayhead();
                     else if (event.key === Qt.Key_H && plain) freezeAtPlayhead();
                     else if (event.key === Qt.Key_Delete) removeSelected(event.modifiers & Qt.ShiftModifier);
@@ -1680,7 +1212,7 @@ ApplicationWindow {
         Accessible.name: qsTr("Width of the values")
         onBegun: was = placing.width
         onMoved: by => panels.fields = Math.max(240, Math.min(placing.most, was - by))
-        onRestored: panels.fields = 240
+        onRestored: panels.fields = 290
     }
     Grip {
         property real was
