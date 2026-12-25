@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 23 · Not stable yet.** Schema 1 to 22 projects still open. The first edit or save writes them as schema 23. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 24 · Not stable yet.** Schema 1 to 23 projects still open. The first edit or save writes them as schema 24. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -56,8 +56,12 @@ A picture clip that shows words instead of a file has a `text`, which schema 1 t
 | `size` | Of the letters, as a share of the canvas height |
 | `color` | Red, green and blue as one integer, `red * 65536 + green * 256 + blue` |
 | `box` | Whether there is a dark area behind the words |
+| `font` | Name of the font family, up to 200 bytes. Empty means Segoe UI. A computer without this font shows another one |
+| `bold` | Whether the letters are bold |
+| `outline` | How far the outline goes around the letters, as a share of `size`, from 0 to 1/2 |
+| `outlineColor` | Like `color` |
 
-The font is Segoe UI. The lines break inside a margin of 5 percent on each side.
+Schema 7 to 23 did not have the last four. They are then empty, `false`, 0 and 0. The lines break inside a margin of 5 percent on each side.
 
 A picture clip that hides what lies below it has a `cover`, which schema 1 to 8 did not have. It has no `text`, and its `placement` keeps a `scale` of 1 and no crop:
 

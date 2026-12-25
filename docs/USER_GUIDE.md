@@ -72,7 +72,7 @@ Click a picture clip, then drag the picture or one of its corners in the preview
 - **Histogram:** press `V` to see how bright the picture is. Dark values are at the left. If everything is squeezed together, raise the contrast. If "White" gets orange, bright parts lose their details.
 - **Green screen:** put your camera on a track above the game and set **No green (%)** to 50. Raise it if some green stays, and lower it if parts of you disappear. **No blue (%)** does the same for a blue screen.
 - **Fire, smoke or a texture on top:** put it on a track above and choose **Screen** or **Add** under **Blend** to hide its black. **Multiply** hides white, for a drawing on paper, and **Overlay** adds contrast. The lowest track has only black below it, so Multiply makes it black.
-- **Text:** `T` adds five seconds of text at the playhead. Write at the right.
+- **Text:** `T` adds five seconds of text at the playhead. Write at the right. Choose the font there too, and set **Outline (%)** to about 10 so that the words can be read on any picture. A font belongs to your computer: a project that is opened on another one without it shows another font.
 - **Pictures:** import a PNG or JPEG file, such as a logo or a screenshot. It lasts 5 seconds, and you can drag its edges as far as you like. A small one keeps its size, and a transparent one shows what is below it. A picture does not set the size of the edit, so import your video first.
 - **Subtitles:** import an `.srt` file like any other file. To write one, export and choose **SRT, only the texts**.
 - **Hide something:** `B` adds a blurred area. Choose **Plain black** for passwords and names, because a weak blur can sometimes be read.

@@ -3,7 +3,11 @@
 
 #include <QFont>
 #include <QImage>
+#include <QGlyphRun>
 #include <QPainter>
+#include <QPainterPath>
+#include <QRawFont>
+#include <QTextLayout>
 #include <algorithm>
 #include <cmath>
 #include <future>
@@ -195,7 +199,8 @@ Renderer::Shared Renderer::write(const Target& target) {
         painter.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
         const double zoom = page.height() / 1000.;
         painter.scale(zoom, zoom);
-        QFont font(QStringLiteral("Segoe UI"));
+        QFont font(text.font.empty() ? QStringLiteral("Segoe UI") : QString::fromStdString(text.font));
+        font.setBold(text.bold);
         font.setPixelSize(std::max(1, static_cast<int>(std::lround(1000. * static_cast<double>(text.size.num()) / static_cast<double>(text.size.den())))));
         font.setHintingPreference(QFont::PreferNoHinting);
         font.setStyleStrategy(QFont::NoSubpixelAntialias);
@@ -210,6 +215,33 @@ Renderer::Shared Renderer::write(const Target& target) {
             painter.setPen(Qt::NoPen);
             painter.setBrush(QColor(0, 0, 0, 176));
             painter.drawRoundedRect(words.adjusted(-border, -border / 2, border, border / 2), border / 2, border / 2);
+        }
+        if (text.outline > Rational{0}) {
+            // The same lines as drawText makes, which cannot give the shape of the letters.
+            QTextLayout lines(QString(content).replace(QLatin1Char('\n'), QChar::LineSeparator), font, &page);
+            QTextOption option(Qt::AlignHCenter);
+            option.setWrapMode(QTextOption::WordWrap);
+            lines.setTextOption(option);
+            const double leading = QFontMetricsF(font, &page).leading();
+            double height = -leading;
+            lines.beginLayout();
+            for (QTextLine line = lines.createLine(); line.isValid(); line = lines.createLine()) {
+                line.setLineWidth(room.width());
+                height = std::ceil(height + leading);
+                line.setPosition({0, height});
+                height += line.ascent() + line.descent(); // height() is rounded up
+            }
+            lines.endLayout();
+            const QPointF corner(room.left(), (room.height() - height) / 2);
+            QPainterPath letters;
+            for (const QGlyphRun& run : lines.glyphRuns()) {
+                const auto glyphs = run.glyphIndexes();
+                const auto places = run.positions();
+                for (qsizetype i = 0; i < glyphs.size(); ++i) letters.addPath(run.rawFont().pathForGlyph(glyphs[i]).translated(corner + places[i]));
+            }
+            // Half of the line is under the letters.
+            const double wide = 2. * font.pixelSize() * static_cast<double>(text.outline.num()) / static_cast<double>(text.outline.den());
+            painter.strokePath(letters, QPen(QColor::fromRgb(text.outlineColor), wide, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         }
         painter.setPen(QColor::fromRgb(text.color));
         painter.drawText(room, layout, content);

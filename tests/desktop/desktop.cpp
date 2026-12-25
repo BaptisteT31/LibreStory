@@ -212,6 +212,68 @@ void stillPictures(const std::shared_ptr<FullDisk>& files) {
     CHECK(on(945, 540) == 0xff0000 && on(975, 540) == 0 && on(900, 540) == 0);
 }
 
+// Font, bold and outline of the selected text, in the panel and in the picture.
+void looksOfLetters(Editor& editor, Timeline& timeline, QQuickWindow& window, QPoint text) {
+    const auto before = digest(*editor.sequence());
+    QTest::mouseClick(&window, Qt::LeftButton, {}, text);
+    const QSize canvas(1280, 720);
+    const auto draw = [&](const Text& words) {
+        Renderer renderer;
+        Renderer::Target target;
+        target.text = words;
+        target.box = canvas;
+        const auto image = renderer.write(target);
+        CHECK(image);
+        return image->pixels;
+    };
+    const auto count = [](const auto& pixels, auto test) { return std::ranges::count_if(pixels, test); };
+    const auto inked = [](std::uint32_t pixel) { return pixel >> 24 > 128; };
+    const Text plain{"Il fait beau et chaud au bord de la mer\nHHH", Rational(3, 20), 0xffffff};
+    Text bold = plain, other = plain, edged = plain;
+    bold.bold = true;
+    other.font = "Consolas";
+    edged.outline = Rational(1, 10);
+    edged.outlineColor = 0xff0000;
+    const auto usual = draw(plain), thick = draw(bold), drawn = draw(edged);
+    CHECK(count(thick, inked) > count(usual, inked) * 11 / 10 && draw(other) != usual);
+    // The letters stay as they were, and red goes 11 pixels around them on every side.
+    const auto at = [&](const auto& pixels, int x, int y) {
+        return x < 0 || y < 0 || x >= canvas.width() || y >= canvas.height() ? 0u : pixels[static_cast<std::size_t>(y) * 1280 + static_cast<std::size_t>(x)];
+    };
+    int left = 1280, right = 0, top = 720, bottom = 0, outerLeft = 1280, outerRight = 0, outerTop = 720, outerBottom = 0;
+    for (int y = 0; y < 720; ++y)
+        for (int x = 0; x < 1280; ++x) {
+            if (at(usual, x, y) >> 24 == 255) CHECK(at(drawn, x, y) == 0xffffffff);
+            if (inked(at(usual, x, y))) left = std::min(left, x), right = std::max(right, x), top = std::min(top, y), bottom = std::max(bottom, y);
+            if (inked(at(drawn, x, y))) outerLeft = std::min(outerLeft, x), outerRight = std::max(outerRight, x), outerTop = std::min(outerTop, y), outerBottom = std::max(outerBottom, y);
+        }
+    std::printf("outline of 10.8 pixels: %d left, %d right, %d above, %d below\n", left - outerLeft, outerRight - right, top - outerTop, outerBottom - bottom);
+    for (const int wide : {left - outerLeft, outerRight - right, top - outerTop, outerBottom - bottom}) CHECK(wide >= 10 && wide <= 12);
+    CHECK(count(drawn, [](std::uint32_t pixel) { return pixel == 0xffff0000; }) > 10'000);
+
+    const auto item = [&](const char* name) {
+        auto* found = named(window.contentItem(), QString::fromUtf8(name));
+        CHECK(found && found->isVisible());
+        return found;
+    };
+    CHECK(item("font")->property("displayText") == QStringLiteral("Segoe UI"));
+    CHECK(QMetaObject::invokeMethod(item("bold"), "click"));
+    timeline.setText(QStringLiteral("outline"), 12);
+    timeline.setText(QStringLiteral("outlineColor"), QStringLiteral("#102030"));
+    timeline.setText(QStringLiteral("font"), QStringLiteral("Not A Font"));
+    CHECK(item("font")->property("displayText") == QStringLiteral("Not A Font (missing)"));
+    timeline.setText(QStringLiteral("font"), QStringLiteral("Arial"));
+    CHECK(item("font")->property("displayText") == QStringLiteral("Arial") && item("bold")->property("checked").toBool() && item("letterEdge")->property("value") == 12);
+    const Text now = editor.sequence()->tracks[1]->clips[0].text;
+    CHECK(now.font == "Arial" && now.bold && now.outline == Rational(3, 25) && now.outlineColor == 0x102030);
+    QTest::qWait(300);
+    CHECK(window.grabWindow().save(QCoreApplication::applicationDirPath() + QStringLiteral("/window-letters.png")));
+    timeline.setText(QStringLiteral("font"), QStringLiteral("Segoe UI"));
+    CHECK(editor.sequence()->tracks[1]->clips[0].text.font.empty());
+    for (int i = 0; i < 6; ++i) CHECK(editor.undo());
+    CHECK(digest(*editor.sequence()) == before);
+}
+
 // The list of the last projects, in a window without one and in one with a project.
 void findsRecentProjects(const std::shared_ptr<Files>& files) {
     const QTemporaryDir folder;
@@ -1668,6 +1730,7 @@ int main(int argc, char** argv) {
         CHECK(lines.size() == 2 && lines[0].frames == (Range{30, 60}) && lines[1].frames == (Range{60, 75}) && lines[0].text.content == "\xc3\xa9t\xc3\xa9" && lines[1].text.content == "two\nlines");
         goTo(40);
         save("window-subtitles.png");
+        looksOfLetters(editor, *timeline, *window, at(40, 1));
         // One look for all of them, in one edit.
         const auto subtitles = digest(*editor.sequence());
         QTest::mouseClick(window, Qt::LeftButton, {}, at(40, 1));

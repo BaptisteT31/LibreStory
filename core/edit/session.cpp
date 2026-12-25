@@ -654,7 +654,8 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
     if (kind == TrackKind::Audio && clip.placement != Placement{}) throw Rejected{Error::InvalidArgument};
     validate(clip.placement);
     if (clip.text.content.empty() ? clip.text != Text{} : kind != TrackKind::Video) throw Rejected{Error::InvalidArgument};
-    if (clip.text.content.size() > 10'000 || clip.text.color > 0xffffff || clip.text.size <= Rational{0} || clip.text.size > Rational{1})
+    if (clip.text.content.size() > 10'000 || clip.text.color > 0xffffff || clip.text.size <= Rational{0} || clip.text.size > Rational{1} ||
+        clip.text.font.size() > 200 || clip.text.outline < Rational{0} || clip.text.outline > Rational(1, 2) || clip.text.outlineColor > 0xffffff)
         throw Rejected{Error::InvalidArgument};
     if (const Cover& cover = clip.cover; cover != Cover{}) {
         const Rational none{0};
@@ -1078,6 +1079,11 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(clip.text.size);
             hash.add(std::uint64_t{clip.text.color});
             hash.add(std::uint64_t{clip.text.box});
+            hash.add(std::uint64_t{clip.text.font.size()});
+            for (const char c : clip.text.font) hash.add(std::uint64_t{static_cast<unsigned char>(c)});
+            hash.add(std::uint64_t{clip.text.bold});
+            hash.add(clip.text.outline);
+            hash.add(std::uint64_t{clip.text.outlineColor});
             for (const Rational& value : {clip.cover.width, clip.cover.height, clip.cover.blur}) hash.add(value);
             hash.add(std::uint64_t{clip.smooth});
             for (const Rational& value : {clip.grade.brightness, clip.grade.contrast, clip.grade.saturation, clip.grade.warmth, clip.grade.noGreen, clip.grade.noBlue, clip.grade.shadows, clip.grade.highlights}) hash.add(value);

@@ -195,7 +195,9 @@ std::string text(const Levels& levels) {
 std::string text(const Text& words) {
     if (words == Text{}) return {};
     return ",\"text\":{\"content\":" + quoted(words.content) + ",\"size\":" + text(words.size) +
-           ",\"color\":" + std::to_string(words.color) + ",\"box\":" + (words.box ? "true" : "false") + "}";
+           ",\"color\":" + std::to_string(words.color) + ",\"box\":" + (words.box ? "true" : "false") +
+           ",\"font\":" + quoted(words.font) + ",\"bold\":" + (words.bold ? "true" : "false") + ",\"outline\":" + text(words.outline) +
+           ",\"outlineColor\":" + std::to_string(words.outlineColor) + "}";
 }
 
 std::string text(const Cover& cover) {
@@ -269,9 +271,18 @@ Levels levels(const Json& json) {
 Text words(const Json& json) {
     if (!json.has("text")) return {};
     const Json& found = json["text"];
-    const auto color = found["color"].as<std::int64_t>();
-    if (!std::in_range<std::uint32_t>(color)) throw Malformed();
-    return {found["content"].as<std::string>(), found["size"].rational(), static_cast<std::uint32_t>(color), found["box"].as<bool>()};
+    const auto color = [&](std::string_view field) {
+        const auto value = found[field].as<std::int64_t>();
+        if (!std::in_range<std::uint32_t>(value)) throw Malformed();
+        return static_cast<std::uint32_t>(value);
+    };
+    Text words{found["content"].as<std::string>(), found["size"].rational(), color("color"), found["box"].as<bool>()};
+    if (!found.has("font")) return words;
+    words.font = found["font"].as<std::string>();
+    words.bold = found["bold"].as<bool>();
+    words.outline = found["outline"].rational();
+    words.outlineColor = color("outlineColor");
+    return words;
 }
 
 Cover cover(const Json& json) {

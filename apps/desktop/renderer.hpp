@@ -72,6 +72,9 @@ public:
     // Closes all files.
     void clear();
 
+    // The words of a target on a canvas of their own.
+    Shared write(const Target&);
+
 private:
     struct Source {
         std::filesystem::path file;
@@ -96,7 +99,6 @@ private:
     std::pair<Shared, QString> read(Lane&, const Target&, std::size_t sources, std::stop_token);
     std::pair<Shared, QString> decode(Lane&, const Target&, std::size_t sources, std::stop_token);
     std::size_t sourcesPerLane() const;
-    Shared write(const Target&);
 
     std::map<std::pair<TrackId, bool>, Lane> lanes_;
     struct Known {

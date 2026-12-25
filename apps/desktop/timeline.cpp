@@ -867,7 +867,11 @@ QVariantMap Timeline::text() const {
             {QStringLiteral("content"), QString::fromStdString(text.content)},
             {QStringLiteral("size"), 100. * static_cast<double>(text.size.num()) / static_cast<double>(text.size.den())},
             {QStringLiteral("color"), QColor::fromRgb(text.color).name()},
-            {QStringLiteral("box"), text.box}};
+            {QStringLiteral("box"), text.box},
+            {QStringLiteral("font"), text.font.empty() ? QStringLiteral("Segoe UI") : QString::fromStdString(text.font)},
+            {QStringLiteral("bold"), text.bold},
+            {QStringLiteral("outline"), 100. * static_cast<double>(text.outline.num()) / static_cast<double>(text.outline.den())},
+            {QStringLiteral("outlineColor"), QColor::fromRgb(text.outlineColor).name()}};
 }
 
 QVariantMap Timeline::findSilences(double level, double shortest, double margin) {
@@ -1040,6 +1044,10 @@ void Timeline::setText(const QString& field, const QVariant& value) {
     if (field == QStringLiteral("size")) text.size = Rational(std::llround(std::clamp(value.toDouble(), .1, 100.) * 10), 1000);
     else if (field == QStringLiteral("color")) text.color = QColor(value.toString()).rgb() & 0xffffff;
     else if (field == QStringLiteral("box")) text.box = value.toBool();
+    else if (field == QStringLiteral("font")) text.font = value == QStringLiteral("Segoe UI") ? std::string() : value.toString().toStdString();
+    else if (field == QStringLiteral("bold")) text.bold = value.toBool();
+    else if (field == QStringLiteral("outline")) text.outline = Rational(std::llround(std::clamp(value.toDouble(), 0., 50.)), 100);
+    else if (field == QStringLiteral("outlineColor")) text.outlineColor = QColor(value.toString()).rgb() & 0xffffff;
     if (text == current->clip.text || !editor_->apply(WriteText{selected_, text})) Q_EMIT selectionChanged(); // shows what is stored
 }
 

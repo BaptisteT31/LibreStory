@@ -418,6 +418,27 @@ ApplicationWindow {
         implicitHeight: visible ? 26 : 0
         background: Rectangle { color: entry.highlighted ? "#3a434e" : "transparent" }
     }
+    // One color of the selected text.
+    component Shade: RowLayout {
+        id: shade
+        property string field
+        property string label
+        property string hint
+        visible: placing.text
+        Layout.columnSpan: 2
+        Layout.leftMargin: 8
+        Label { text: shade.label; opacity: shade.enabled ? 1 : .5; Layout.preferredWidth: 92 }
+        Button {
+            Layout.preferredWidth: 122
+            Layout.preferredHeight: 28
+            opacity: enabled ? 1 : .5
+            focusPolicy: Qt.TabFocus
+            Accessible.name: shade.hint
+            background: Rectangle { color: timeline.text[shade.field] ?? "white"; border { color: parent.visualFocus ? "#65c7ff" : "#aebacd"; width: parent.visualFocus ? 2 : 1 } }
+            onClicked: { picker.selectedColor = timeline.text[shade.field]; picker.open(); }
+            ColorDialog { id: picker; title: shade.hint; onAccepted: timeline.setText(shade.field, selectedColor) }
+        }
+    }
     // What the right button offers on the timeline. The click moves the playhead first.
     Menu {
         id: actions
@@ -949,17 +970,65 @@ ApplicationWindow {
                 visible: placing.text
                 Layout.columnSpan: 2
                 Layout.leftMargin: 8
-                Label { text: qsTr("Color"); Layout.preferredWidth: 92 }
-                Button {
+                Label { text: qsTr("Font"); Layout.preferredWidth: 92 }
+                ComboBox {
+                    id: families
+                    objectName: "font"
+                    readonly property string stored: timeline.text.font ?? ""
                     Layout.preferredWidth: 122
                     Layout.preferredHeight: 28
-                    focusPolicy: Qt.TabFocus
-                    Accessible.name: qsTr("Color of the letters")
-                    background: Rectangle { color: timeline.text.color ?? "white"; border { color: parent.visualFocus ? "#65c7ff" : "#aebacd"; width: parent.visualFocus ? 2 : 1 } }
-                    onClicked: { letterColor.selectedColor = timeline.text.color; letterColor.open(); }
-                    ColorDialog { id: letterColor; title: qsTr("Color of the letters"); onAccepted: timeline.setText("color", selectedColor) }
+                    model: Qt.fontFamilies()
+                    currentIndex: model.indexOf(stored)
+                    displayText: currentIndex < 0 && stored !== "" ? qsTr("%1 (missing)").arg(stored) : stored
+                    Accessible.name: qsTr("Font of the letters")
+                    popup.width: 260
+                    delegate: ItemDelegate {
+                        required property string modelData
+                        required property int index
+                        width: ListView.view.width
+                        height: 30
+                        text: modelData
+                        font { family: modelData; pixelSize: 15 }
+                        highlighted: families.highlightedIndex === index
+                    }
+                    onActivated: index => { timeline.setText("font", model[index]); currentIndex = Qt.binding(() => model.indexOf(stored)); }
                 }
             }
+            CheckBox {
+                objectName: "bold"
+                visible: placing.text
+                Layout.columnSpan: 2
+                Layout.leftMargin: 4
+                text: qsTr("Bold")
+                checked: timeline.text.bold ?? false
+                focusPolicy: Qt.TabFocus
+                nextCheckState: () => checkState
+                onClicked: timeline.setText("bold", !timeline.text.bold)
+            }
+            Shade { field: "color"; label: qsTr("Color"); hint: qsTr("Color of the letters") }
+            RowLayout {
+                visible: placing.text
+                Layout.columnSpan: 2
+                Layout.leftMargin: 8
+                Label { text: qsTr("Outline (%)"); Layout.preferredWidth: 92 }
+                SpinBox {
+                    id: edge
+                    objectName: "letterEdge"
+                    Layout.preferredWidth: 122
+                    Layout.preferredHeight: 28
+                    editable: true
+                    from: 0
+                    to: 50
+                    value: Math.round(timeline.text.outline ?? 0)
+                    onValueModified: timeline.setText("outline", value)
+                    Accessible.name: qsTr("Width of the outline, in percent of the letters")
+                    Connections {
+                        target: edge.contentItem
+                        function onAccepted() { timeline.forceActiveFocus(); }
+                    }
+                }
+            }
+            Shade { field: "outlineColor"; label: qsTr("Outline color"); hint: qsTr("Color of the outline"); enabled: (timeline.text.outline ?? 0) > 0 }
             CheckBox {
                 objectName: "darkBox"
                 visible: placing.text
@@ -978,7 +1047,7 @@ ApplicationWindow {
                 Layout.leftMargin: 8
                 text: qsTr("Same look for the track")
                 ToolTip.visible: hovered
-                ToolTip.text: qsTr("Give every text on this track the size, color, background and place of this one")
+                ToolTip.text: qsTr("Give every text on this track the font, size, colors, background and place of this one")
                 onClicked: timeline.styleTrack()
             }
             Repeater {
