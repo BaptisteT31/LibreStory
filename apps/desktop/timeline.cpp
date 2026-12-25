@@ -58,6 +58,7 @@ void Timeline::refresh() {
         project_ = editor_->project();
         markIn_ = markOut_ = -1;
         gapTrack_ = {};
+        copies_.clear(); // they name files of the project before
         scroll_ = 0;
         waveforms_.clear();
     }
@@ -927,6 +928,39 @@ void Timeline::select(ClipId clip) {
     gapTrack_ = {};
     Q_EMIT selectionChanged();
     update();
+}
+
+void Timeline::copySelected() {
+    if (!chosen()) return;
+    copies_.clear();
+    for (const auto& track : editor_->sequence()->tracks)
+        for (const Clip& clip : track->clips)
+            if (follows(clip)) copies_.emplace_back(track->id, clip);
+    Q_EMIT selectionChanged();
+}
+
+void Timeline::cutSelected() {
+    if (!chosen()) return;
+    copySelected();
+    removeSelected();
+}
+
+void Timeline::paste() {
+    if (!editor_ || copies_.empty()) return;
+    const auto made = editor_->paste(copies_, playhead_);
+    if (made.empty()) return;
+    select(made.front());
+    std::int64_t end = playhead_;
+    for (const auto& track : editor_->sequence()->tracks)
+        for (const Clip& clip : track->clips)
+            if (std::ranges::find(made, clip.id) != made.end()) {
+                end = std::max(end, clip.frames.end);
+                if (clip.id != selected_) others_.insert(clip.id.value);
+            }
+    refreshOthers();
+    Q_EMIT selectionChanged();
+    goTo(end); // so that the next copy follows this one
+    revealSelected();
 }
 
 void Timeline::addText() {

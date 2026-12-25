@@ -88,6 +88,10 @@ public:
     std::optional<ClipId> addText(std::int64_t frame, const QString& content);
     // Five seconds of a blurred rectangle in the middle, above everything else.
     std::optional<ClipId> addCover(std::int64_t frame);
+    // Adds copies of clips, the first of which starts at a frame. Those of a track stay
+    // together, on their own track if there is room and otherwise on another one, so
+    // nothing is replaced. Pictures keep their order. Returns the new clips.
+    std::vector<ClipId> paste(const std::vector<std::pair<TrackId, Clip>>&, std::int64_t frame);
     // Adds, renames or, without a name, removes. Cannot be undone.
     bool setMarker(std::int64_t frame, const std::optional<QString>& name);
     QStringList shapes() const;
