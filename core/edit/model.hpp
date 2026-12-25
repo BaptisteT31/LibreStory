@@ -108,6 +108,7 @@ struct Grade {
     Rational brightness, contrast, saturation, warmth;
     // From 0 to 1, how much of a green or blue screen behind the picture becomes transparent.
     Rational noGreen = {}, noBlue = {};
+    Rational shadows = {}, highlights = {}; // from -1 to 1, the dark and the light parts alone
     friend bool operator==(const Grade&, const Grade&) = default;
 };
 

@@ -700,16 +700,22 @@ void colorsBelongToPictures() {
     Fixture f;
     const ClipId first = f.pair({0, 50}, Rational{0}), second = f.pair({50, 90}, Rational{0});
     const auto before = f.session.snapshot();
-    const Grade grade{Rational(1, 2), Rational{-1}, Rational{1}, Rational(-1, 3), Rational(1, 2), Rational{1}};
+    const Grade grade{Rational(1, 2), Rational{-1}, Rational{1}, Rational(-1, 3), Rational(1, 2), Rational{1}, Rational(1, 5), Rational(-1, 5)};
     CHECK(f.apply(SetGrade{{first, second}, grade}) && f.clips(0)[0].grade == grade && f.clips(0)[1].grade == grade && digest(*f.session.snapshot()) != digest(*before));
     CHECK(f.apply(SplitClip{first, 20}) && f.clips(0)[1].grade == grade && f.session.undo(f.session.revision()));
     CHECK(!f.apply(SetGrade{{first}, grade}) && !f.apply(SetGrade{{f.clips(1)[0].id}, grade})); // already so, and a sound
-    for (const auto field : {&Grade::brightness, &Grade::contrast, &Grade::saturation, &Grade::warmth})
+    for (const auto field : {&Grade::brightness, &Grade::contrast, &Grade::saturation, &Grade::warmth, &Grade::shadows, &Grade::highlights})
         for (const std::int64_t value : {-2, 2}) {
             Grade bad;
             bad.*field = Rational{value};
             CHECK(!f.apply(SetGrade{{first}, bad}));
         }
+    for (const auto field : {&Grade::brightness, &Grade::contrast, &Grade::saturation, &Grade::warmth, &Grade::noGreen, &Grade::noBlue, &Grade::shadows, &Grade::highlights}) {
+        const auto old = digest(*f.session.snapshot());
+        Grade other = grade;
+        other.*field = Rational(1, 7);
+        CHECK(f.apply(SetGrade{{first}, other}) && digest(*f.session.snapshot()) != old && f.session.undo(f.session.revision()));
+    }
     for (const auto field : {&Grade::noGreen, &Grade::noBlue})
         for (const Rational& value : {Rational(-1, 100), Rational(101, 100)}) {
             Grade bad;

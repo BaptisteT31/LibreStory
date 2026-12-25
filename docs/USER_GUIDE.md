@@ -64,7 +64,7 @@ If a recording has several sounds, such as a game and a microphone, the first on
 
 Click a picture clip, then drag the picture or one of its corners in the preview.
 
-- **Colors:** **Brightness**, **Contrast**, **Saturation** and **Warmth** change every part of the recording on the track.
+- **Colors:** **Brightness**, **Contrast**, **Saturation** and **Warmth** change every part of the recording on the track. **Dark parts** and **Light parts** change only the shadows or the sky: raise the dark parts to see more of a dark game.
 - **Green screen:** put your camera on a track above the game and set **No green (%)** to 50. Raise it if some green stays, and lower it if parts of you disappear. **No blue (%)** does the same for a blue screen.
 - **Fire, smoke or a texture on top:** put it on a track above and choose **Screen** or **Add** under **Blend** to hide its black. **Multiply** hides white, for a drawing on paper, and **Overlay** adds contrast. The lowest track has only black below it, so Multiply makes it black.
 - **Text:** `T` adds five seconds of text at the playhead. Write at the right.

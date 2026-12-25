@@ -642,9 +642,9 @@ std::int64_t Timeline::shownCrossfade(std::size_t track, const Clip& clip) const
 
 namespace {
 
-constexpr std::array<std::pair<const char*, Rational Grade::*>, 6> shades{{
+constexpr std::array<std::pair<const char*, Rational Grade::*>, 8> shades{{
     {"brightness", &Grade::brightness}, {"contrast", &Grade::contrast}, {"saturation", &Grade::saturation}, {"warmth", &Grade::warmth},
-    {"noGreen", &Grade::noGreen}, {"noBlue", &Grade::noBlue}}};
+    {"noGreen", &Grade::noGreen}, {"noBlue", &Grade::noBlue}, {"shadows", &Grade::shadows}, {"highlights", &Grade::highlights}}};
 
 } // namespace
 

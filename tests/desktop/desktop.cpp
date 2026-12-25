@@ -1208,6 +1208,9 @@ int main(int argc, char** argv) {
                 const QColor warm = middle();
                 CHECK(warm.green() > plain.green() + 5 && warm.red() > warm.green() + 5 && warm.blue() < warm.green() - 5);
                 save("window-grade.png");
+                timeline->setGrade(QStringLiteral("highlights"), -100);
+                CHECK(clips(editor, 0)[1].grade.highlights == Rational{-1} && named(window->contentItem(), QStringLiteral("highlights"))->property("value") == -1000);
+                CHECK(middle().red() < warm.red() && editor.undo() && middle() == warm);
                 timeline->setGrade(QStringLiteral("brightness"), 101);
                 CHECK(clips(editor, 0)[0].grade.brightness == Rational(1, 2));
                 CHECK(exporter->start(url("graded.mkv"), 0, 1, 0, 2));

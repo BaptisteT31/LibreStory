@@ -217,7 +217,8 @@ std::string text(const Grade& grade) {
     if (grade == Grade{}) return {};
     return ",\"grade\":{\"brightness\":" + text(grade.brightness) + ",\"contrast\":" + text(grade.contrast) +
            ",\"saturation\":" + text(grade.saturation) + ",\"warmth\":" + text(grade.warmth) +
-           ",\"noGreen\":" + text(grade.noGreen) + ",\"noBlue\":" + text(grade.noBlue) + "}";
+           ",\"noGreen\":" + text(grade.noGreen) + ",\"noBlue\":" + text(grade.noBlue) +
+           ",\"shadows\":" + text(grade.shadows) + ",\"highlights\":" + text(grade.highlights) + "}";
 }
 
 constexpr std::array<std::string_view, 5> blends{"normal", "screen", "add", "multiply", "overlay"}; // in the order of Blend
@@ -295,7 +296,8 @@ Grade grade(const Json& json) {
     if (!json.has("grade")) return {};
     const Json& found = json["grade"];
     return {found["brightness"].rational(), found["contrast"].rational(), found["saturation"].rational(), found["warmth"].rational(),
-            found.has("noGreen") ? found["noGreen"].rational() : Rational{0}, found.has("noBlue") ? found["noBlue"].rational() : Rational{0}};
+            found.has("noGreen") ? found["noGreen"].rational() : Rational{0}, found.has("noBlue") ? found["noBlue"].rational() : Rational{0},
+            found.has("shadows") ? found["shadows"].rational() : Rational{0}, found.has("highlights") ? found["highlights"].rational() : Rational{0}};
 }
 
 Blend blend(const Json& json) {

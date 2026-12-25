@@ -12,7 +12,10 @@ namespace librestory {
 // is e above its red and its blue is transparent from e = h on, opaque up to e = h / 4, and
 // even in between, where h = .42 - .4 n. Its green is lowered by e, so that no green light
 // stays at the edges. noBlue is the same for blue. Then warmth multiplies red by 1 + w / 4 and
-// blue by 1 - w / 4. Brightness is the power 2^-b, so black and white stay. Contrast
+// blue by 1 - w / 4. Brightness is the power 2^-b, so black and white stay. Shadows
+// then add p v (1 - v)^3, mostly around v = 1/4, with p = 2 s above 0 and p = s below.
+// Highlights add q v^3 (1 - v), mostly around v = 3/4, with q = 2 h below 0 and q = h above.
+// Black and white stay again, and of two grays the lighter one never becomes the darker. Contrast
 // scales the distance from the middle by 1 + c, and saturation that from the gray of
 // the same luminance (BT.709 weights) by 1 + s.
 Image graded(const Image&, const Grade&);

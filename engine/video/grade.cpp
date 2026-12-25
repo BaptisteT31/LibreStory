@@ -12,11 +12,13 @@ namespace librestory {
 Image graded(const Image& picture, const Grade& grade) {
     const auto real = [](const Rational& value) { return static_cast<double>(value.num()) / static_cast<double>(value.den()); };
     const double power = std::exp2(-real(grade.brightness)), slope = 1 + real(grade.contrast), warmth = real(grade.warmth) / 4;
+    const double dark = real(grade.shadows) * (grade.shadows > Rational{0} ? 2 : 1), light = real(grade.highlights) * (grade.highlights < Rational{0} ? 2 : 1);
     constexpr int one = 1 << 14; // white, much finer than the steps of a picture
     const auto table = [&](double factor) {
         std::array<int, 256> values{};
         for (std::size_t i = 0; i < values.size(); ++i) {
-            const double value = std::pow(std::min(1., static_cast<double>(i) / 255 * factor), power);
+            double value = std::pow(std::min(1., static_cast<double>(i) / 255 * factor), power);
+            value += value * (1 - value) * (dark * (1 - value) * (1 - value) + light * value * value);
             values[i] = static_cast<int>(std::lround(std::clamp(.5 + (value - .5) * slope, 0., 1.) * one));
         }
         return values;
