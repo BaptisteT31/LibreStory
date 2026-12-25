@@ -23,6 +23,7 @@ int main(int argc, char** argv) {
     qmlRegisterType<Player>("LibreStory", 1, 0, "Player");
     qmlRegisterType<Exporter>("LibreStory", 1, 0, "Exporter");
     qmlRegisterType<Histogram>("LibreStory", 1, 0, "Histogram");
+    qmlRegisterType<Thumbnail>("LibreStory", 1, 0, "Thumbnail");
     qmlRegisterUncreatableType<Editor>("LibreStory", 1, 0, "Editor", QStringLiteral("Created by the application"));
 
     const PlaybackPriority priority; // this thread moves the picture

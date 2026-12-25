@@ -405,6 +405,7 @@ int main(int argc, char** argv) {
     qmlRegisterType<Player>("LibreStory", 1, 0, "Player");
     qmlRegisterType<Exporter>("LibreStory", 1, 0, "Exporter");
     qmlRegisterType<Histogram>("LibreStory", 1, 0, "Histogram");
+    qmlRegisterType<Thumbnail>("LibreStory", 1, 0, "Thumbnail");
     qmlRegisterUncreatableType<Editor>("LibreStory", 1, 0, "Editor", QString());
     QTemporaryDir first, second, fourth, fifth; // outlive the editor, which locks its project
     const QTemporaryDir own; // not the settings of the person who runs this
@@ -1683,6 +1684,13 @@ int main(int argc, char** argv) {
             wait([&] { return list->isVisible(); });
             const auto names = [&] { QStringList all; for (const auto& entry : editor.media()) all.push_back(entry.toMap()[QStringLiteral("name")].toString()); return all; };
             CHECK(names() == QStringList({"picture.mkv", "noise.wav", "both.mkv"}));
+            // Those with a picture show it.
+            const auto shows = [&](int index) {
+                auto* adds = named(window->contentItem(), QStringLiteral("put%1").arg(index));
+                auto* small = adds ? adds->parentItem()->findChild<Thumbnail*>() : nullptr;
+                return small && small->filled();
+            };
+            wait([&] { return shows(0) && shows(2) && !shows(1); });
             const auto assets = editor.sequence()->assets.size();
             const auto imported = digest(*editor.sequence());
             CHECK(assets == 4 && editor.sequence()->tracks.size() == 2 && clips(editor, 0).size() == 2);
@@ -1921,11 +1929,28 @@ int main(int argc, char** argv) {
         };
         const auto shade = [&](std::int64_t frame, std::size_t track) {
             const QImage shown = window->grabWindow();
-            return shown.pixelColor((at(frame, track) - QPoint(0, 8)) * shown.devicePixelRatio());
+            return shown.pixelColor((at(frame, track) + QPoint(0, 15)) * shown.devicePixelRatio()); // the strip below the pictures
         };
         CHECK(goTo(12) == 52);
+        // Both clips show their own part of the file, and the list of media shows it too.
+        const auto pictured = [&](std::int64_t frame, std::size_t track) {
+            const QImage shown = window->grabWindow();
+            return shown.pixelColor((at(frame, track) + QPoint(0, 5)) * shown.devicePixelRatio()) != shade(frame, track);
+        };
+        wait([&] { return timeline->thumbnails().settled() && pictured(30, 0) && pictured(30, 1); });
+        for (const int number : {0, 10, 50, 77}) {
+            const Thumbnails::Key key{file("picture.mkv"), 0, static_cast<std::int64_t>((number + .5) * 1001 / 30000 * Thumbnails::perSecond)};
+            timeline->thumbnails().want(&key, {key});
+            wait([&] { return timeline->thumbnails().settled(); });
+            const QImage small = timeline->thumbnails().nearest(key);
+            int value = 0;
+            for (int bit = 0; bit < 8; ++bit)
+                if (small.pixelColor((48 + bit * 32) * small.width() / fixtureWidth, 48 * small.height() / fixtureHeight).lightness() > 125) value |= 1 << bit;
+            CHECK(small.height() == Thumbnails::height && value == number);
+            timeline->thumbnails().want(&key, {});
+        }
         press("muted0");
-        CHECK(onScreen() == 12 && shade(20, 1) == QColor(0x3a, 0x40, 0x48) && shade(20, 0) == QColor(0x30, 0x59, 0x81));
+        CHECK(onScreen() == 12 && shade(20, 1) == QColor(0x3a, 0x40, 0x48) && !pictured(30, 1) && pictured(30, 0) && shade(20, 0) == QColor(0x30, 0x59, 0x81));
         save("window-tracks.png");
         press("solo1");
         press("muted0");
@@ -2722,7 +2747,7 @@ int main(int argc, char** argv) {
         CHECK(editor.openProject(url("spoken")));
         timeline->goTo(299);
         wait([&] { return timeline->waveforms().settled(); });
-        const auto drawn = [&](std::int64_t frame, int above = 3) {
+        const auto drawn = [&](std::int64_t frame, int above = -3) { // the name is above
             const QImage shown = window->grabWindow();
             return shown.pixelColor((at(frame, 0) - QPoint(0, above)) * shown.devicePixelRatio()) == QColor(0x4f, 0xb3, 0xa6);
         };

@@ -4,6 +4,7 @@
 #include <set>
 
 #include "apps/desktop/editor.hpp"
+#include "apps/desktop/thumbnails.hpp"
 #include "apps/desktop/waveforms.hpp"
 
 namespace librestory {
@@ -54,6 +55,8 @@ class Timeline : public QQuickItem {
     // or `linked` and can be separated.
     Q_PROPERTY(QVariantMap selection READ selection NOTIFY selectionChanged)
     Q_PROPERTY(bool gapSelected READ gapSelected NOTIFY selectionChanged)
+    // No new thumbnails are read meanwhile.
+    Q_PROPERTY(bool playing READ playing WRITE setPlaying NOTIFY playingChanged)
 
 public:
     explicit Timeline(QQuickItem* parent = nullptr);
@@ -77,6 +80,11 @@ public:
     // Where the drag holds on to something, or -1.
     qint64 snapped() const { return snapped_.value_or(-1); }
     const Waveforms& waveforms() const { return waveforms_; }
+    Thumbnails& thumbnails() { return thumbnails_; }
+    // The moment that stands for a whole file of the project, if it is there.
+    std::optional<Thumbnails::Key> thumbnailOf(const QString& file) const;
+    bool playing() const { return playing_; }
+    void setPlaying(bool);
     bool gapSelected() const { return chosenGap().has_value(); }
     QVariantMap placement() const;
     QVariantMap levels() const;
@@ -215,6 +223,7 @@ Q_SIGNALS:
     void scrollChanged();
     void tracksChanged();
     void selectionChanged();
+    void playingChanged();
 
 protected:
     void mousePressEvent(QMouseEvent*) override;
@@ -339,6 +348,16 @@ private:
     std::optional<std::size_t> dragTrack_; // where the selected clip would go, if not its own track
     std::map<AssetId, std::shared_ptr<const Waveforms::Shape>> shapes_;
     Waveforms waveforms_;
+    // What a clip shows: its file or its words. Empty if there is nothing to say.
+    QString label(const Sequence&, const Clip&) const;
+    struct Tile {
+        QRectF rect, source;
+        QImage image;
+    };
+    // The pictures along a clip, inside a frame. Adds what is still to be read.
+    void film(const Sequence&, const Clip&, const QRectF& frame, qreal shift, std::vector<Tile>&, std::vector<Thumbnails::Key>& wanted) const;
+    bool playing_ = false;
+    Thumbnails thumbnails_;
 };
 
 } // namespace librestory

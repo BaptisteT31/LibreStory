@@ -21,6 +21,8 @@ LibreStory never changes your recordings. It does not copy them into the project
 
 Video tracks are above, sound tracks below. A video track covers the ones under it. The picture and the sound of a recording are linked: they are cut, moved and deleted together.
 
+Each clip shows its name, and a video clip also shows small pictures of what it contains. A speed other than normal is written behind the name, and ◀ means that the clip plays backwards.
+
 | To do this | Do that |
 |---|---|
 | Go to an exact time | Press `G` or click the time, and type `1:15.5`, `+2` for two seconds later or `120f` for a frame |

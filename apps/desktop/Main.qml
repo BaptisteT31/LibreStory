@@ -21,6 +21,7 @@ ApplicationWindow {
     }
 
     required property Editor editor
+    readonly property Timeline tracks: timeline // where a property hides the id
 
     // Space plays, so it must not press the button that was clicked last.
     component Tool: Button { leftPadding: 7; rightPadding: 7; implicitWidth: contentItem.implicitWidth + 14; focusPolicy: Qt.NoFocus }
@@ -639,13 +640,31 @@ ApplicationWindow {
                 required property var modelData
                 required property int index
                 width: ListView.view.width
-                height: 28
+                height: 44
+                topPadding: 0
+                bottomPadding: 0
                 leftPadding: 8
-                rightPadding: 32
+                rightPadding: 34
                 highlighted: ListView.isCurrentItem && ListView.view.activeFocus
                 focusPolicy: Qt.NoFocus // Space plays
                 text: modelData.missing ? qsTr("%1 (missing)").arg(modelData.name) : modelData.name
-                contentItem: Label { text: medium.text; elide: Text.ElideMiddle; verticalAlignment: Text.AlignVCenter; color: medium.modelData.missing ? "#ffb363" : "#f1f4f7" }
+                contentItem: RowLayout {
+                    spacing: 8
+                    Rectangle {
+                        Layout.preferredWidth: 58
+                        Layout.preferredHeight: 33
+                        color: "#20262e"
+                        Label {
+                            anchors.centerIn: parent
+                            text: "♪"
+                            font.pixelSize: 16
+                            color: "#4fb3a5"
+                            visible: /\.(wav|mp3|m4a|aac|flac|ogg|opus)$/i.test(medium.modelData.name)
+                        }
+                        Thumbnail { anchors.fill: parent; timeline: window.tracks; file: medium.modelData.file }
+                    }
+                    Label { Layout.fillWidth: true; text: medium.text; elide: Text.ElideMiddle; color: medium.modelData.missing ? "#ffb363" : "#f1f4f7" }
+                }
                 background: Rectangle { color: medium.hovered || medium.highlighted ? "#2a323c" : "transparent" }
                 ToolTip.visible: hovered
                 ToolTip.delay: 600
@@ -1561,6 +1580,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 editor: window.editor
+                playing: player.playing
                 focus: true
                 Accessible.role: Accessible.Pane
                 Accessible.name: qsTr("Timeline")
