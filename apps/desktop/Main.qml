@@ -938,6 +938,27 @@ ApplicationWindow {
                     }
                 }
             }
+            RowLayout {
+                visible: timeline.blend >= 0
+                Layout.columnSpan: 2
+                Layout.leftMargin: 8
+                Label { text: qsTr("Blend"); Layout.preferredWidth: 92; opacity: placing.enabled ? 1 : 0.4 }
+                ComboBox {
+                    id: blend
+                    objectName: "blend"
+                    Layout.preferredWidth: 122
+                    Layout.preferredHeight: 28
+                    enabled: placing.enabled
+                    // In the order of Blend.
+                    model: [qsTr("Normal"), qsTr("Screen"), qsTr("Add"), qsTr("Multiply"), qsTr("Overlay")]
+                    currentIndex: timeline.blend
+                    ToolTip.visible: hovered && !popup.visible
+                    ToolTip.text: qsTr("How this picture meets the tracks below. Screen and Add hide its black, for fire, smoke and light. Multiply hides its white, for a drawing on paper. Overlay adds contrast, for a texture")
+                    Accessible.name: qsTr("How this picture meets the tracks below")
+                    // A choice ends the binding above.
+                    onActivated: index => { timeline.blend = index; currentIndex = Qt.binding(() => timeline.blend); timeline.forceActiveFocus(); }
+                }
+            }
             Label {
                 objectName: "loudness"
                 visible: placing.values.volume !== undefined

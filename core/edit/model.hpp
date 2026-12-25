@@ -111,6 +111,10 @@ struct Grade {
     friend bool operator==(const Grade&, const Grade&) = default;
 };
 
+// How a picture meets what lies below it. The names are those of other editors, and
+// blended() in compose.cpp defines them. What is below everything is black.
+enum class Blend { Normal, Screen, Add, Multiply, Overlay };
+
 // One point of a movement. It belongs to a moment of the source, so it stays with what
 // the picture shows when the clip is cut, trimmed, reversed or played faster.
 struct Pose {
@@ -138,6 +142,7 @@ struct Clip {
     // Starts and stops gently at every point instead of changing evenly. Only with a path.
     bool smooth = false;
     Grade grade = {}; // pictures from a file only
+    Blend blend = Blend::Normal; // pictures and texts, not covers
     friend bool operator==(const Clip&, const Clip&) = default;
 };
 

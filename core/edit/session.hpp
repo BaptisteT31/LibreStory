@@ -83,8 +83,10 @@ struct CoverClip { ClipId clip; Placement placement; Cover cover; std::vector<Po
 struct SmoothClip { ClipId clip; bool smooth = true; };
 // Of pictures that come from a file.
 struct SetGrade { std::vector<ClipId> clips; Grade grade; };
+// Of pictures and texts.
+struct SetBlend { std::vector<ClipId> clips; Blend blend; };
 using Command = std::variant<std::vector<InsertClip>, RemoveClip, CutParts, CloseGap, MoveClip, LinkClips, SplitClip,
-                             TrimHead, TrimTail, RollTail, SlideClip, SlipClip, SpeedClip, FreezeFrame, HoldClip, PlaceClip, SetVolume, SetLowCut, SetDenoise, SetTone, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip, SetGrade>;
+                             TrimHead, TrimTail, RollTail, SlideClip, SlipClip, SpeedClip, FreezeFrame, HoldClip, PlaceClip, SetVolume, SetLowCut, SetDenoise, SetTone, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip, SetGrade, SetBlend>;
 
 // The frame after the last one of all clips.
 std::int64_t lengthOf(const Sequence&);

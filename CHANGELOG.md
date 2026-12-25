@@ -89,3 +89,4 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Phase 1 experiments and results.
 - PNG and JPEG pictures as clips of any length, with their transparency and the direction that a camera stores.
 - A picture can stand still for a while. What follows moves.
+- Blend a picture or a text with the tracks below: screen, add, multiply and overlay. Project format 22.

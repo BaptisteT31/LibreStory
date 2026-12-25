@@ -66,6 +66,7 @@ Click a picture clip, then drag the picture or one of its corners in the preview
 
 - **Colors:** **Brightness**, **Contrast**, **Saturation** and **Warmth** change every part of the recording on the track.
 - **Green screen:** put your camera on a track above the game and set **No green (%)** to 50. Raise it if some green stays, and lower it if parts of you disappear. **No blue (%)** does the same for a blue screen.
+- **Fire, smoke or a texture on top:** put it on a track above and choose **Screen** or **Add** under **Blend** to hide its black. **Multiply** hides white, for a drawing on paper, and **Overlay** adds contrast. The lowest track has only black below it, so Multiply makes it black.
 - **Text:** `T` adds five seconds of text at the playhead. Write at the right.
 - **Pictures:** import a PNG or JPEG file, such as a logo or a screenshot. It lasts 5 seconds, and you can drag its edges as far as you like. A small one keeps its size, and a transparent one shows what is below it. A picture does not set the size of the edit, so import your video first.
 - **Subtitles:** import an `.srt` file like any other file. To write one, export and choose **SRT, only the texts**.

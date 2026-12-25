@@ -101,17 +101,40 @@ std::uint32_t mixed(const Curve& curve, std::uint32_t below, std::uint32_t above
     return result;
 }
 
+// On coded values from 0 to 1, with a below and b above:
+//   Screen    1 - (1 - a)(1 - b), so black changes nothing
+//   Add       a + b, up to 1
+//   Multiply  a * b, so white changes nothing
+//   Overlay   Multiply where it is dark below and Screen where it is light, twice as strong
+template <Blend blend>
+std::uint32_t blended(std::uint32_t below, std::uint32_t above) {
+    if constexpr (blend == Blend::Normal) return above;
+    const auto part = [](std::uint32_t product) { return (product + 127) / 255; };
+    std::uint32_t result = above & 0xff000000;
+    for (int shift = 0; shift < 24; shift += 8) {
+        const std::uint32_t a = below >> shift & 255, b = above >> shift & 255;
+        std::uint32_t code = 0;
+        if constexpr (blend == Blend::Screen) code = 255 - part((255 - a) * (255 - b));
+        else if constexpr (blend == Blend::Add) code = std::min(255u, a + b);
+        else if constexpr (blend == Blend::Multiply) code = part(a * b);
+        else code = a < 128 ? part(2 * a * b) : 255 - part(2 * (255 - a) * (255 - b));
+        result |= code << shift;
+    }
+    return result;
+}
+
 // A drawing with everything that all of its rows share.
 struct Ready {
     const Image* picture;
     int first = 0, top = 0; // canvas pixel of the first column and row
     bool exact = false;
     std::uint32_t opacity, share;
+    Blend blend;
     std::vector<Tap> columns, rows;
 
     Ready(const Drawing& drawing, int width, int height)
         : picture(drawing.picture), opacity(static_cast<std::uint32_t>(real(drawing.placement.opacity) * 65536 + 0.5)),
-          share(static_cast<std::uint32_t>(real(drawing.share) * 65536 + 0.5)) {
+          share(static_cast<std::uint32_t>(real(drawing.share) * 65536 + 0.5)), blend(drawing.blend) {
         const auto [x, y] = area(drawing, width, height);
         if (opacity == 0 || x.first >= x.last || y.first >= y.last) return;
         first = x.first;
@@ -123,6 +146,17 @@ struct Ready {
 
     // Draws over one row of the canvas.
     void draw(const Curve& curve, int y, std::uint32_t* row) const {
+        switch (blend) {
+        case Blend::Normal: return draw<Blend::Normal>(curve, y, row);
+        case Blend::Screen: return draw<Blend::Screen>(curve, y, row);
+        case Blend::Add: return draw<Blend::Add>(curve, y, row);
+        case Blend::Multiply: return draw<Blend::Multiply>(curve, y, row);
+        case Blend::Overlay: return draw<Blend::Overlay>(curve, y, row);
+        }
+    }
+
+    template <Blend how>
+    void draw(const Curve& curve, int y, std::uint32_t* row) const {
         if (y < top || y - top >= static_cast<int>(rows.size())) return;
         const auto stride = static_cast<std::size_t>(picture->width);
         const Tap& r = rows[static_cast<std::size_t>(y - top)];
@@ -131,7 +165,8 @@ struct Ready {
         std::uint32_t* out = row + first;
         for (std::size_t i = 0; i < columns.size(); ++i) {
             const Tap& c = columns[i];
-            const std::uint32_t pixel = exact ? a[c.a] : between(between(a[c.a], a[c.b], c.share), between(b[c.a], b[c.b], c.share), r.share);
+            std::uint32_t pixel = exact ? a[c.a] : between(between(a[c.a], a[c.b], c.share), between(b[c.a], b[c.b], c.share), r.share);
+            pixel = blended<how>(out[i], pixel);
             if (picture->transparent) {
                 const std::uint32_t part = (opacity * (pixel >> 24) + 127) / 255;
                 if (part) out[i] = mixed(curve, out[i], pixel, part);
@@ -235,7 +270,7 @@ void hide(const Curve& curve, Image& canvas, const Drawing& drawing) {
 } // namespace
 
 bool covers(const Drawing& drawing, int width, int height) {
-    if (drawing.cover) return false;
+    if (drawing.cover || drawing.blend != Blend::Normal) return false;
     const auto [x, y] = area(drawing, width, height);
     return !drawing.picture->transparent && drawing.placement.opacity == Rational{1} && x.first == 0 && y.first == 0 && x.last == width && y.last == height;
 }

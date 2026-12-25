@@ -1252,6 +1252,27 @@ int main(int argc, char** argv) {
                     auto keyed = std::move(VideoReader::open(file("through.mkv"), 0)).value();
                     const auto out = toImage(*keyed.read(0), keyed.info(), 160, 320);
                     CHECK(out && std::abs(static_cast<int>(out->pixels[160 * 160 + 80] >> 16 & 255) - warm.red()) < 8 && std::abs(static_cast<int>(out->pixels[160 * 160 + 80] & 255) - warm.blue()) < 8);
+                    // Without the key, the same picture brightens what is below it.
+                    timeline->setGrade(QStringLiteral("noBlue"), 0);
+                    CHECK(middle() == hidden);
+                    auto* blend = named(window->contentItem(), QStringLiteral("blend"));
+                    CHECK(blend && blend->isVisible() && blend->property("currentIndex") == 0 && timeline->blend() == 0);
+                    const auto screened = [](int a, int b) { return 255 - (255 - a) * (255 - b) / 255; };
+                    timeline->setBlend(static_cast<int>(Blend::Screen));
+                    CHECK(clips(editor, 1)[0].blend == Blend::Screen && clips(editor, 0)[0].blend == Blend::Normal && blend->property("currentIndex") == 1);
+                    const QColor lighter = middle();
+                    save("window-blend.png");
+                    CHECK(std::abs(lighter.red() - screened(warm.red(), hidden.red())) < 6 && std::abs(lighter.green() - screened(warm.green(), hidden.green())) < 6 && std::abs(lighter.blue() - screened(warm.blue(), hidden.blue())) < 6);
+                    CHECK(exporter->start(url("blended.mkv"), 0, 1, 0, 2));
+                    wait([&] { return !exporter->running(); });
+                    auto blended = std::move(VideoReader::open(file("blended.mkv"), 0)).value();
+                    const auto lit = toImage(*blended.read(0), blended.info(), 160, 320);
+                    CHECK(lit && std::abs(static_cast<int>(lit->pixels[160 * 160 + 80] >> 16 & 255) - lighter.red()) < 8 && std::abs(static_cast<int>(lit->pixels[160 * 160 + 80] & 255) - lighter.blue()) < 8);
+                    timeline->setBlend(7);
+                    CHECK(clips(editor, 1)[0].blend == Blend::Screen && blend->property("currentIndex") == 1);
+                    timeline->setBlend(static_cast<int>(Blend::Multiply));
+                    const QColor product = middle();
+                    CHECK(std::abs(product.red() - warm.red() * hidden.red() / 255) < 6 && std::abs(product.blue() - warm.blue() * hidden.blue() / 255) < 6);
                     CHECK(editor.openProject(url("upright")));
                     timeline->goTo(0);
                     QTest::mouseClick(window, Qt::LeftButton, {}, at(5, 0));

@@ -716,9 +716,21 @@ void colorsBelongToPictures() {
             bad.*field = value;
             CHECK(!f.apply(SetGrade{{first}, bad}));
         }
+    // A blend also fits a text, but not a sound or a cover.
+    const auto plain = f.session.snapshot();
+    CHECK(f.apply(SetBlend{{first, second}, Blend::Screen}) && f.clips(0)[1].blend == Blend::Screen && digest(*f.session.snapshot()) != digest(*plain));
+    CHECK(f.apply(SplitClip{first, 20}) && f.clips(0)[1].blend == Blend::Screen && f.session.undo(f.session.revision()));
+    CHECK(!f.apply(SetBlend{{first}, Blend::Screen}) && !f.apply(SetBlend{{f.clips(1)[0].id}, Blend::Screen}));
+    CHECK(!f.apply(SetBlend{{first}, static_cast<Blend>(5)}) && !f.apply(SetBlend{{first}, static_cast<Blend>(-1)}));
+    CHECK(f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *plain));
+    Clip hiding{{}, {}, f.asset, {100, 120}, Rational{0}, Rational{1}, false};
+    hiding.cover = {Rational(1, 3), Rational(1, 3), Rational{0}};
+    const auto hidden = f.apply(std::vector<InsertClip>{{f.video, hiding}});
+    CHECK(hidden && !f.apply(SetBlend{{hidden->clips[0].after->id}, Blend::Add}) && f.session.undo(f.session.revision()));
     Clip words{{}, {}, f.asset, {100, 120}, Rational{0}, Rational{1}, false};
     words.text.content = "words";
     const auto added = f.apply(std::vector<InsertClip>{{f.video, words}});
+    CHECK(added && f.apply(SetBlend{{added->clips[0].after->id}, Blend::Add}) && f.session.undo(f.session.revision()));
     CHECK(added && !f.apply(SetGrade{{added->clips[0].after->id}, grade}) && f.session.undo(f.session.revision()));
     CHECK(f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *before));
 }
