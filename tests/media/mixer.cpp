@@ -59,7 +59,7 @@ bool near(float got, double want, double soft) { return std::abs(static_cast<dou
 } // namespace
 
 int main() {
-    const fs::path folder = fs::temp_directory_path() / "librestory-mixer-test";
+    const fs::path folder = fs::temp_directory_path() / ("librestory-mixer-" + std::to_string(std::hash<std::string>{}(fs::current_path().string()))); // another build can run at the same time
     fs::remove_all(folder);
     fs::create_directories(folder);
     const fs::path file = folder / "noise.wav", sine = folder / "sine.wav";

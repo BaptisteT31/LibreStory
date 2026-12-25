@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <array>
 #include <memory>
 
 #include "engine/media/ffmpeg.hpp"
@@ -22,6 +23,11 @@ struct ColorPlace {
     bool operator==(const ColorPlace&) const = default;
 };
 ColorPlace colorPlaceOf(const AVFrame&);
+// Rows for red, green and blue from 0 to 255, by which Y, U, V and 1 are multiplied. The
+// values are parts of 255, or with more bits parts of 65535, where ten bits are the
+// upper ones.
+using Rows = std::array<std::array<float, 4>, 3>;
+Rows rowsFor(const AVFrame&, bool deep);
 
 // Converts pictures that the GPU decoded, on the same GPU, so that only pixels of
 // the wanted size travel to the memory of the CPU. ImageConverter is the reference:
