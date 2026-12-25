@@ -876,6 +876,23 @@ int main(int argc, char** argv) {
             QTest::keyClick(window, Qt::Key_Return);
             CHECK(!title->isVisible() && markers().at(100) == "m s" && markers().size() == 2 && timeline->hasActiveFocus() && !player->playing());
             save("window-markers.png");
+            { // A marker with a name is a chapter, but not after the end of the edit. "Copy" is not
+              // clicked, because it would change the clipboard of whoever runs this.
+                auto* dialog = window->findChild<QObject*>(QStringLiteral("chapters"));
+                auto* written = window->findChild<QObject*>(QStringLiteral("chapterText"));
+                auto* hint = window->findChild<QObject*>(QStringLiteral("chapterHint"));
+                CHECK(dialog && written && hint);
+                timeline->nameMarker(20, QStringLiteral("m <b>"));
+                CHECK(QMetaObject::invokeMethod(dialog, "open"));
+                QTest::qWait(300);
+                CHECK(written->property("text").toString() == QStringLiteral("0:00 m <b>\n"));
+                CHECK(hint->property("text").toString().contains(QStringLiteral("at least three")));
+                save("window-chapters.png");
+                CHECK(QMetaObject::invokeMethod(dialog, "close"));
+                timeline->nameMarker(20, {});
+                QTest::qWait(300);
+                timeline->forceActiveFocus();
+            }
             QTest::mousePress(window, Qt::LeftButton, {}, at(30, 0));
             QTest::mouseMove(window, at(50, 0));
             timeline->goTo(0); // only the marker holds
@@ -1948,6 +1965,10 @@ int main(int argc, char** argv) {
             QTest::qWait(300);
             save("window-export.png");
             CHECK(options->property("first") == 12 && options->property("end") == 48 && exporter->canvasSide() == 176);
+            auto* kind = window->findChild<QObject*>(QStringLiteral("format"));
+            CHECK(kind && kind->setProperty("currentIndex", 4) && options->property("first") == static_cast<int>(timeline->playhead())); // a picture
+            save("window-export-picture.png");
+            CHECK(kind->setProperty("currentIndex", 0) && options->property("first") == 12);
             CHECK(QMetaObject::invokeMethod(options, "close"));
             QTest::qWait(300);
             CHECK(exporter->estimate(0, 1, 12, 48) > 2 * exporter->estimate(0, .2, 12, 48) && exporter->estimate(0, 1, 60, -1) == 0);
@@ -1978,6 +1999,39 @@ int main(int argc, char** argv) {
                 finish();
                 files->full = false;
                 CHECK(!exporter->succeeded() && QFileInfo(place.filePath(QStringLiteral("part.wav"))).size() == 44 + 6 * many && !partial("part.wav"));
+            }
+            { // One picture is the one of the film, without loss.
+                auto lossless = std::move(VideoReader::open(file("out.mkv"), 0)).value();
+                for (const int frame : {5, 17, 49}) {
+                    CHECK(exporter->start(url("shot.png"), 0, 1, frame, -1, -14));
+                    finish();
+                    CHECK(exporter->succeeded() && exporter->message().endsWith(QStringLiteral("shot.png")) && !partial("shot.png"));
+                    const QImage shot(place.filePath(QStringLiteral("shot.png")));
+                    CHECK(shot.size() == QSize(fixtureWidth, fixtureHeight) && !shot.hasAlphaChannel());
+                    int value = 0;
+                    for (int bit = 0; bit < 16; ++bit) if (qGreen(shot.pixel(48 + bit % 8 * 32, 48 + bit / 8 * 64)) > 125) value |= 1 << bit;
+                    CHECK(value == expected(frame));
+                    const auto same = toImage(*lossless.read(static_cast<std::size_t>(frame)), lossless.info(), fixtureWidth, fixtureHeight);
+                    int most = 0;
+                    for (int y = 0; y < fixtureHeight; ++y)
+                        for (int x = 0; x < fixtureWidth; ++x) {
+                            const QRgb one = shot.pixel(x, y), other = same->pixels[static_cast<std::size_t>(y * fixtureWidth + x)];
+                            most = std::max({most, std::abs(qRed(one) - qRed(other)), std::abs(qGreen(one) - qGreen(other)), std::abs(qBlue(one) - qBlue(other))});
+                        }
+                    std::fprintf(stderr, "picture %d: off by at most %d from the film\n", frame, most);
+                }
+                CHECK(exporter->start(url("half.png"), 88, 1, 17));
+                finish();
+                CHECK(exporter->succeeded() && QImage(place.filePath(QStringLiteral("half.png"))).size() == QSize(160, 88));
+                CHECK(exporter->start(url("early.png"), 0, 1, 2)); // nothing is there yet
+                finish();
+                CHECK(!exporter->succeeded() && exporter->message().contains(QStringLiteral("no picture at this place")) && !QFile::exists(place.filePath(QStringLiteral("early.png"))));
+                CHECK(!exporter->start(url("late.png"), 0, 1, 60) && exporter->message().contains(QStringLiteral("no picture at this place")));
+                files->full = true;
+                CHECK(exporter->start(url("half.png")));
+                finish();
+                files->full = false;
+                CHECK(!exporter->succeeded() && QImage(place.filePath(QStringLiteral("half.png"))).width() == 160 && !partial("half.png"));
             }
             for (const auto& [share, spent, words] : {std::tuple{.5, 2., "50 %"}, {.005, 100., "0 %"}, {.25, 10., "25 %, about 30 s left"}, {.5, 52., "50 %, about 55 s left"},
                                                          {.5, 60., "50 %, about 1 min left"}, {.1, 60., "10 %, about 9 min left"}, {.01, 60., "1 %, about 1 h 39 min left"}, {1., 60., "100 %"}})

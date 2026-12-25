@@ -137,6 +137,9 @@ public:
     Q_INVOKABLE void nameMarker(qint64 frame, const QString& name);
     // The next marker or, with a negative direction, the one before the playhead.
     Q_INVOKABLE void goToMarker(int direction);
+    // The `text` of the named markers for a video description, and whether it is
+    // `complete` for YouTube. See Chapters.
+    Q_INVOKABLE QVariantMap chapters() const;
     // Leaves a gap, or closes it by moving back what follows on the same tracks. A
     // selected gap is always closed.
     Q_INVOKABLE void removeSelected(bool close = false);

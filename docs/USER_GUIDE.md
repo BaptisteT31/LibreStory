@@ -84,6 +84,9 @@ Click a picture clip, then drag the picture or one of its corners in the preview
 | MKV | Archives and other editors. Lossless and very large |
 | WAV | Only the sound, with 24 bits, up to 4 GB |
 | SRT | Only the texts, as subtitles |
+| PNG | The picture at the playhead in full quality, for a thumbnail |
+
+**Chapters for YouTube:** press `M` where each chapter begins and double-click the marker to name it. Then right-click the timeline, choose **Chapters for YouTube…** and click **Copy**. Paste the list into the description of the video.
 
 To export a part, press `I` on its first frame and `O` on its last one before you export. The message at the end tells how loud the whole mix is. Under **Loudness**, you can choose how loud the file gets, such as -14 LUFS for online video. The sound is then measured first, which takes a little longer. You can start another export while one is running. It waits for its turn, and holds the edit as it was when you started it. The file gets its name only when it is complete, so a stopped export never looks like a finished one.
 
