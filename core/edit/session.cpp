@@ -328,6 +328,7 @@ struct Builder {
                 // No fade at the cut, so that it stays invisible.
                 Clip head = clip, tail = clip;
                 head.levels.fadeOut = tail.levels.fadeIn = tail.levels.crossfade = 0;
+                tail.crossing = Crossing::Mix;
                 change(member, trimmedTail(sequence, head, command.at - clip.frames.end));
                 tail = trimmedHead(sequence, tail, command.at - clip.frames.start);
                 tail.id = {nextId++};
@@ -652,6 +653,10 @@ struct Builder {
         each(command.clips, [&](Clip& clip) { clip = styled(pictures.contains(clip.id) ? TrackKind::Video : TrackKind::Audio, clip, command.like); });
     }
 
+    void operator()(const SetCrossing& command) {
+        each({command.clip}, [&](Clip& clip) { clip.crossing = command.crossing; });
+    }
+
     void operator()(const SetBlend& command) {
         each(command.clips, [&](Clip& clip) { clip.blend = command.blend; });
     }
@@ -733,6 +738,7 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
         const auto forbidden = [](char c) { return static_cast<unsigned char>(c) < 32 || std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos; };
         if (look.file.empty() || look.file.size() > 255 || look.file.front() == '.' || std::ranges::any_of(look.file, forbidden)) throw Rejected{Error::InvalidArgument};
     }
+    if (clip.crossing != Crossing::Mix && (kind != TrackKind::Video || clip.crossing < Crossing::Mix || clip.crossing > Crossing::PushUp)) throw Rejected{Error::InvalidArgument};
     if (clip.blend != Blend::Normal && (kind != TrackKind::Video || clip.cover || clip.blend < Blend::Normal || clip.blend > Blend::Overlay)) throw Rejected{Error::InvalidArgument};
     if (clip.smooth && clip.path.empty()) throw Rejected{Error::InvalidArgument};
     if (!clip.path.empty()) {
@@ -1194,6 +1200,7 @@ std::uint64_t digest(const Sequence& sequence) {
                 }
             }
             hash.add(static_cast<std::uint64_t>(clip.blend));
+            hash.add(static_cast<std::uint64_t>(clip.crossing));
             hash.add(std::uint64_t{clip.look.file.size()});
             for (const char c : clip.look.file) hash.add(std::uint64_t{static_cast<unsigned char>(c)});
             hash.add(clip.look.strength);

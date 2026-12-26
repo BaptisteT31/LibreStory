@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 27 · Not stable yet.** Schema 1 to 26 projects still open. The first edit or save writes them as schema 27. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 28 · Not stable yet.** Schema 1 to 27 projects still open. The first edit or save writes them as schema 28. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -83,6 +83,8 @@ Between two points every value changes evenly. With `"smooth":true` beside the `
 A picture clip from a file with other colors has a `grade`, which schema 1 to 15 did not have: `brightness`, `contrast`, `saturation` and `warmth`, each from -1 to 1, and `noGreen` and `noBlue` from 0 to 1, which schema 1 to 18 did not have. `shadows` and `highlights`, from -1 to 1, are missing in schema 1 to 22. 0 changes nothing. `curves`, which schema 1 to 25 did not have, holds up to four curves: `all`, `red`, `green` and `blue`. Each is a list of 2 to 16 points `[from, to]`, from 0 to 1 and sorted by `from`. [grade.hpp](../engine/video/grade.hpp) defines what they do.
 
 A picture clip from a file can have a `look`, which schema 1 to 24 did not have: `file`, the name of a `.cube` file in the folder `looks` of the project, and `strength`, above 0 and up to 1. It changes the colors after the `grade`. The name has no folder in it. [cube.hpp](../engine/video/cube.hpp) defines what it does.
+
+A picture clip can have a `crossing`, which schema 1 to 27 did not have: `"wipe-right"`, `"wipe-left"`, `"wipe-down"`, `"wipe-up"`, `"push-right"`, `"push-left"`, `"push-down"` or `"push-up"`. It says how its `crossfade` looks. Without it, the two pictures mix.
 
 A picture clip that is not simply on top of what lies below it has a `blend`, which schema 1 to 21 did not have: `"screen"`, `"add"`, `"multiply"` or `"overlay"`. A clip with a `cover` has none. [compose.cpp](../engine/video/compose.cpp) defines what they do.
 

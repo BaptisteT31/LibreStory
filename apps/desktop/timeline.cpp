@@ -874,6 +874,17 @@ void Timeline::wear(const Look& look) {
     if (same || !editor_->apply(SetLook{ids, look})) Q_EMIT selectionChanged(); // shows what is stored
 }
 
+int Timeline::crossing() const {
+    const auto current = chosen();
+    if (!current || !current->clip.levels.crossfade || editor_->sequence()->tracks[current->track]->kind != TrackKind::Video) return -1;
+    return static_cast<int>(current->clip.crossing);
+}
+
+void Timeline::setCrossing(int crossing) {
+    if (this->crossing() < 0) return;
+    if (crossing == this->crossing() || !editor_->apply(SetCrossing{selected_, static_cast<Crossing>(crossing)})) Q_EMIT selectionChanged(); // shows what is stored
+}
+
 int Timeline::blend() const {
     const auto current = chosen();
     if (!current || editor_->sequence()->tracks[current->track]->kind != TrackKind::Video || current->clip.cover) return -1;

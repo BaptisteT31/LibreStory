@@ -49,6 +49,8 @@ class Timeline : public QQuickItem {
     // Name of the file and strength in percent of the look of the selected picture. The
     // name is empty without a look, and the map for other clips.
     Q_PROPERTY(QVariantMap cube READ cube NOTIFY selectionChanged)
+    // The position in Crossing of the selected picture, -1 without a crossfade.
+    Q_PROPERTY(int crossing READ crossing WRITE setCrossing NOTIFY selectionChanged)
     // The position in Blend of the selected picture or text, -1 for other clips.
     Q_PROPERTY(int blend READ blend WRITE setBlend NOTIFY selectionChanged)
     // Width, height and blur of the selected cover in percent of the canvas. The blur
@@ -206,6 +208,8 @@ public:
     Q_INVOKABLE void addCover();
     Q_INVOKABLE void setCover(const QString& field, double percent);
     // One value of grade(), for every part of this recording on the track.
+    int crossing() const;
+    void setCrossing(int);
     int blend() const;
     void setBlend(int);
     // One of the curves, for the same parts. The next steps of a drag after a first one

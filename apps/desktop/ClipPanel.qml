@@ -614,6 +614,27 @@ Item {
                 Field { tab: "time"; field: "fadeIn"; label: qsTr("Fade in"); unit: qsTr("s"); from: 0; to: 3600; high: 5; step: .1 }
                 Field { tab: "time"; field: "fadeOut"; label: qsTr("Fade out"); unit: qsTr("s"); from: 0; to: 3600; high: 5; step: .1 }
                 Field { tab: "time"; field: "crossfade"; label: qsTr("Crossfade"); unit: qsTr("s"); from: 0; to: 3600; high: 5; step: .1; hint: qsTr("Goes over from the clip directly before this one") }
+                Choice {
+                    tab: "time"
+                    label: qsTr("Transition")
+                    offered: panel.timeline.crossing >= 0
+                    ComboBox {
+                        id: crossing
+                        objectName: "crossing"
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 28
+                        // In the order of Crossing.
+                        model: [qsTr("Mix", "both pictures"), qsTr("Uncover to the right"), qsTr("Uncover to the left"), qsTr("Uncover downward"), qsTr("Uncover upward"), qsTr("Push to the right"), qsTr("Push to the left"), qsTr("Push downward"), qsTr("Push upward")]
+                        currentIndex: panel.timeline.crossing
+                        onModelChanged: currentIndex = Qt.binding(() => panel.timeline.crossing) // names in another language
+                        ToolTip.visible: hovered && !popup.visible
+                        ToolTip.delay: 300
+                        ToolTip.text: qsTr("How this picture takes the place of the one before it during the crossfade")
+                        Accessible.name: qsTr("Transition")
+                        // A choice ends the binding above.
+                        onActivated: index => { panel.timeline.crossing = index; currentIndex = Qt.binding(() => panel.timeline.crossing); panel.timeline.forceActiveFocus(); }
+                    }
+                }
 
                 // Sound
                 Field { tab: "sound"; field: "volume"; label: qsTr("Volume"); from: 0; to: 1000; high: 200; usual: 100 }

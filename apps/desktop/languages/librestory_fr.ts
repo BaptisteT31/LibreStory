@@ -570,6 +570,51 @@
         <source>The speed changes evenly from the start to the end of the clip. Cut the clip first to change only a part of it</source>
         <translation>La vitesse change régulièrement du début à la fin du clip. Coupez d&apos;abord le clip pour n&apos;en changer qu&apos;une partie</translation>
     </message>
+    <message>
+        <source>Transition</source>
+        <translation>Transition</translation>
+    </message>
+    <message>
+        <source>Mix</source>
+        <comment>both pictures</comment>
+        <translation>Mélange</translation>
+    </message>
+    <message>
+        <source>Uncover to the right</source>
+        <translation>Dévoiler vers la droite</translation>
+    </message>
+    <message>
+        <source>Uncover to the left</source>
+        <translation>Dévoiler vers la gauche</translation>
+    </message>
+    <message>
+        <source>Uncover downward</source>
+        <translation>Dévoiler vers le bas</translation>
+    </message>
+    <message>
+        <source>Uncover upward</source>
+        <translation>Dévoiler vers le haut</translation>
+    </message>
+    <message>
+        <source>Push to the right</source>
+        <translation>Pousser vers la droite</translation>
+    </message>
+    <message>
+        <source>Push to the left</source>
+        <translation>Pousser vers la gauche</translation>
+    </message>
+    <message>
+        <source>Push downward</source>
+        <translation>Pousser vers le bas</translation>
+    </message>
+    <message>
+        <source>Push upward</source>
+        <translation>Pousser vers le haut</translation>
+    </message>
+    <message>
+        <source>How this picture takes the place of the one before it during the crossfade</source>
+        <translation>Comment cette image remplace la précédente pendant le fondu enchaîné</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>

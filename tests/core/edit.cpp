@@ -984,6 +984,14 @@ void colorsBelongToPictures() {
         for (int i = 0; i < 3; ++i) CHECK(f.session.undo(f.session.revision()));
         CHECK(equal(*f.session.snapshot(), *old));
     }
+    // How a picture follows the one before it. The second part of a cut follows without it.
+    const auto uncut = f.session.snapshot();
+    CHECK(f.apply(SetCrossing{second, Crossing::PushUp}) && f.clips(0)[1].crossing == Crossing::PushUp && f.clips(1)[1].crossing == Crossing::Mix && digest(*f.session.snapshot()) != digest(*uncut));
+    const std::int64_t inside = (f.clips(0)[1].frames.start + f.clips(0)[1].frames.end) / 2;
+    CHECK(f.apply(SplitClip{second, inside}) && f.clips(0)[1].crossing == Crossing::PushUp && f.clips(0)[2].crossing == Crossing::Mix && f.session.undo(f.session.revision()));
+    CHECK(!f.apply(SetCrossing{second, Crossing::PushUp}) && !f.apply(SetCrossing{second, static_cast<Crossing>(9)}) && !f.apply(SetCrossing{second, static_cast<Crossing>(-1)}));
+    CHECK(!f.apply(SetCrossing{f.clips(1)[1].id, Crossing::WipeLeft}) && !f.apply(SetCrossing{{999}, Crossing::WipeLeft}));
+    CHECK(f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *uncut));
     // A blend also fits a text, but not a sound or a cover.
     const auto plain = f.session.snapshot();
     CHECK(f.apply(SetBlend{{first, second}, Blend::Screen}) && f.clips(0)[1].blend == Blend::Screen && digest(*f.session.snapshot()) != digest(*plain));

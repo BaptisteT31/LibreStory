@@ -69,11 +69,11 @@ void Renderer::clear() {
 Renderer::Shared Renderer::draw(const Layers& layers, QSize size) {
     if (layers.pictures.empty()) return nullptr;
     // One picture that fills the canvas needs no copy.
-    const auto& [only, placement, share, clip, cover, blend] = layers.pictures.front();
+    const auto& [only, placement, share, clip, cover, blend, wipe] = layers.pictures.front();
     if (layers.pictures.size() == 1 && !cover && blend == Blend::Normal && !only->transparent && placement == Placement{} && share == Rational{1} && QSize(only->width, only->height) == size) return only;
     std::vector<Drawing> drawings;
     for (auto layer = layers.pictures.rbegin(); layer != layers.pictures.rend(); ++layer)
-        drawings.push_back({layer->image.get(), layer->placement, layer->share, layer->cover, layer->blend});
+        drawings.push_back({layer->image.get(), layer->placement, layer->share, layer->cover, layer->blend, layer->wipe});
     return std::make_shared<const Image>(compose(drawings, size.width(), size.height()));
 }
 
@@ -101,6 +101,20 @@ Renderer::Targets Renderer::targets(const Sequence& sequence, const Plan& plan, 
             target.entering = !layer->leaving;
             const double entered = layer->entered(static_cast<double>(frame) + 0.5);
             target.share = layer->leaving ? 1 - entered : entered;
+            const Clip& comes = layer->leaving ? std::ranges::find_if(layers, [&](const Layer& l) { return l.clip.id == layer->partner; })->clip : layer->clip;
+            if (comes.crossing >= Crossing::PushRight) {
+                // Both move by the same part of the canvas, so that they stay side by side.
+                // Each is a picture of its own then.
+                const bool back = comes.crossing == Crossing::PushLeft || comes.crossing == Crossing::PushUp;
+                const Rational gone = fine(entered), by = layer->leaving ? gone : gone - Rational{1};
+                Rational& moved = comes.crossing <= Crossing::PushLeft ? target.placement.x : target.placement.y;
+                moved = back ? moved - by : moved + by;
+                target.partner = {};
+                target.share = 1;
+                target.entering = false;
+            } else if (comes.crossing != Crossing::Mix) {
+                target.wipe = static_cast<Drawing::Wipe>(comes.crossing);
+            }
         }
         if (target.empty())
             target.problem = asset.file.empty() ? tr("This clip has no media file")
@@ -191,7 +205,7 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
         for (std::size_t i = next; i < end; ++i) {
             if (!there(i)) continue;
             const Target& target = targets[i];
-            Layers::Picture picture{.image = pictures[i - next], .placement = target.placement, .clip = target.clip, .cover = target.cover, .blend = target.blend};
+            Layers::Picture picture{.image = pictures[i - next], .placement = target.placement, .clip = target.clip, .cover = target.cover, .blend = target.blend, .wipe = target.wipe};
             const bool above = paired(i) && there(i + 1), below = i > 0 && paired(i - 1) && there(i - 1);
             if (above) picture.share = fine(target.share);
             else if (!below) fade(picture.placement, target.share); // the other one is missing

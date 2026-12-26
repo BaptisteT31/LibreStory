@@ -453,6 +453,43 @@ int main() {
         }
     }
 
+    // A wipe is one side of its soft edge the first result, and on the other side the second.
+    for (const auto& [width, height] : {std::pair{64, 36}, std::pair{1300, 900}})
+        for (const Drawing::Wipe wipe : {Drawing::Wipe::Right, Drawing::Wipe::Left, Drawing::Wipe::Down, Drawing::Wipe::Up})
+            for (const int percent : {0, 3, 50, 77, 99}) {
+                const Image below = noise(width, height, random), first = noise(width, height, random), second = noise(width / 2, height, random);
+                Placement faint, aside;
+                faint.opacity = Rational(3, 5);
+                aside.x = Rational(1, 9);
+                const Cover box{Rational(1, 2), Rational(1, 2), Rational{0}};
+                for (const bool covered : {false, true}) {
+                    const Drawing one{&first, faint}, other = covered ? Drawing{nullptr, aside, Rational{1}, box} : Drawing{&second, aside};
+                    Drawing entering = other;
+                    entering.share = Rational(percent, 100);
+                    entering.wipe = wipe;
+                    const Image got = compose(std::array{Drawing{&below, {}}, one, entering}, width, height);
+                    const Image from = compose(std::array{Drawing{&below, {}}, one}, width, height), to = compose(std::array{Drawing{&below, {}}, other}, width, height);
+                    int complete = 0;
+                    for (int y = 0; y < height; ++y)
+                        for (int x = 0; x < width; ++x) {
+                            const double across = (x + .5) / width, down = (y + .5) / height;
+                            const double passed = wipe == Drawing::Wipe::Right ? across : wipe == Drawing::Wipe::Left ? 1 - across : wipe == Drawing::Wipe::Down ? down : 1 - down;
+                            const double share = std::clamp((percent / 100. * 1.02 - passed) / .02, 0., 1.);
+                            if (share == 0 || share == 1) {
+                                CHECK(at(got, x, y) == at(share == 1 ? to : from, x, y));
+                                complete += share == 1;
+                                continue;
+                            }
+                            for (int shift = 0; shift < 24; shift += 8) {
+                                const auto code = [&](const Image& image) { return static_cast<double>(at(image, x, y) >> shift & 255); };
+                                const double light = toLight(code(from) / 255) * (1 - share) + toLight(code(to) / 255) * share;
+                                CHECK(std::abs(code(got) - 255 * toCode(light)) < .6);
+                            }
+                        }
+                    CHECK(std::abs(static_cast<double>(complete) / (width * height) - std::max(0., percent * .0102 - .02)) < .03);
+                }
+            }
+
     // The same on a canvas that is large enough for several threads.
     for (int round = 0; round < 5; ++round) {
         const int width = 1500, height = 1001;

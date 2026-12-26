@@ -14,6 +14,7 @@
 #include "apps/desktop/media_service.hpp"
 #include "core/plan/plan.hpp"
 #include "core/runtime/lease_cache.hpp"
+#include "engine/video/compose.hpp"
 #include "engine/video/cube.hpp"
 
 namespace librestory {
@@ -42,6 +43,7 @@ public:
         Cover cover = {};  // the same
         Grade grade = {};  // of a file
         Blend blend = Blend::Normal;
+        Drawing::Wipe wipe = {}; // see Drawing
         std::filesystem::path look = {}; // of a file, empty for none
         double strength = 0;             // of the look
         bool drawn() const { return cover || !text.content.empty(); }
@@ -57,6 +59,7 @@ public:
             ClipId clip = {};
             Cover cover = {}; // instead of the image
             Blend blend = Blend::Normal;
+            Drawing::Wipe wipe = {};
         };
         std::vector<Picture> pictures; // top to bottom
         QString problem;               // why others are missing, or nothing
