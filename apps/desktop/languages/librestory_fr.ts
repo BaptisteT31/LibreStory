@@ -1466,6 +1466,24 @@
         <source>Write subtitles from what is said</source>
         <translation>Écrire en sous-titres ce qui est dit</translation>
     </message>
+    <message>
+        <source>Each point is above its place in the picture. Black is at the bottom and white at the top, where details are lost</source>
+        <translation>Chaque point est à l’aplomb de sa place dans l’image. Le noir est en bas et le blanc en haut, où les détails se perdent</translation>
+    </message>
+    <message>
+        <source>Gray is in the middle, and stronger colors are farther away. Skin of every shade lies near the line</source>
+        <translation>Le gris est au centre, et les couleurs plus vives en sont plus loin. Toutes les teintes de peau sont près de la ligne</translation>
+    </message>
+    <message>
+        <source>Waveform</source>
+        <comment>brightness of the picture from left to right</comment>
+        <translation>Luminosité</translation>
+    </message>
+    <message>
+        <source>Colors</source>
+        <comment>vectorscope</comment>
+        <translation>Couleurs</translation>
+    </message>
 </context>
 <context>
     <name>Renderer</name>

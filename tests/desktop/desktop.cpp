@@ -1586,6 +1586,30 @@ int main(int argc, char** argv) {
                     const Distribution counted = distribution(known);
                     CHECK(counted.black == 60 && counted.white == 10 && counted.counts[0][2] == 600 && counted.counts[1][20] == 200 && counted.counts[2][252] == 200 && counted.counts[2][254] == 100);
                     CHECK(distribution(QImage()).black == 0);
+                    { // The other two views. The left half is black, the right one is a strong red.
+                        QImage halves(512, 64, QImage::Format_RGB32);
+                        halves.fill(qRgb(200, 0, 0));
+                        for (int y = 0; y < 64; ++y) std::fill_n(reinterpret_cast<QRgb*>(halves.scanLine(y)), 256, qRgb(0, 0, 0));
+                        const QImage waves = waveform(halves, {256, 256}), colors = vectorscope(halves, 256);
+                        CHECK(waves.size() == QSize(256, 256) && colors.size() == QSize(256, 256) && waveform(QImage(), {9, 9}).isNull() && vectorscope(QImage(), 9).isNull() && waveform(halves, {}).isNull());
+                        const auto lit = [](const QImage& square) {
+                            std::set<std::pair<int, int>> points;
+                            for (int y = 0; y < 256; ++y)
+                                for (int x = 0; x < 256; ++x)
+                                    if (qAlpha(square.pixel(x, y))) points.emplace(x, y);
+                            return points;
+                        };
+                        std::set<std::pair<int, int>> wavesWanted;
+                        for (int x = 0; x < 256; ++x) wavesWanted.emplace(x, x < 128 ? 255 : 255 - 43); // 200 * .2126
+                        CHECK(lit(waves) == wavesWanted);
+                        const QImage low = waveform(halves, {8, 52}); // 5 values for each row
+                        for (int y = 0; y < 52; ++y)
+                            for (int x = 0; x < 8; ++x) CHECK((qAlpha(low.pixel(x, y)) > 0) == (y == (x < 4 ? 51 : 42)));
+                        const QPointF red = hue(qRgb(200, 0, 0));
+                        CHECK(std::abs(red.x() - (128 - 42.52 / 1.8556)) < .01 && std::abs(red.y() - 28) < .01); // its place in BT.709
+                        CHECK(lit(colors) == (std::set<std::pair<int, int>>{{128, 128}, {static_cast<int>(red.x()), static_cast<int>(red.y())}}));
+                        CHECK(qRed(colors.pixel(static_cast<int>(red.x()), static_cast<int>(red.y()))) > 200 && qGreen(colors.pixel(static_cast<int>(red.x()), static_cast<int>(red.y()))) < 80);
+                    }
                     QImage large(3840, 2160, QImage::Format_RGB32); // a third of it is white
                     large.fill(Qt::white);
                     for (int y = 0; y < 1440; ++y) std::fill_n(reinterpret_cast<QRgb*>(large.scanLine(y)), 3840, qRgb(0, 0, 0));
@@ -1593,6 +1617,9 @@ int main(int argc, char** argv) {
                     const Distribution third = distribution(large);
                     std::fprintf(stderr, "histogram of a 4K picture: %.2f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count());
                     CHECK(std::abs(third.white - 100 / 3.) < .5 && std::abs(third.black - 200 / 3.) < .5);
+                    const auto drawnFrom = std::chrono::steady_clock::now();
+                    CHECK(!waveform(large, {516, 160}).isNull() && !vectorscope(large, 516).isNull());
+                    std::fprintf(stderr, "waveform and vectorscope of it: %.2f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - drawnFrom).count());
 
                     auto* scope = window->findChild<QQuickItem*>(QStringLiteral("scope"));
                     auto* drawing = window->findChild<Histogram*>(QStringLiteral("histogram"));
@@ -1623,6 +1650,18 @@ int main(int argc, char** argv) {
                     CHECK(light > dark + .02);
                     timeline->setGrade(QStringLiteral("brightness"), 100);
                     CHECK(editor.undo() && editor.undo());
+                    for (const int view : {1, 2}) {
+                        auto* choice = window->findChild<QQuickItem*>(view == 1 ? QStringLiteral("view1") : QStringLiteral("view2"));
+                        CHECK(choice && choice->isVisible());
+                        QTest::mouseClick(window, Qt::LeftButton, {}, choice->mapToScene({choice->width() / 2, choice->height() / 2}).toPoint());
+                        QTest::qWait(30);
+                        CHECK(drawing->view() == view && window->findChild<QQuickItem*>(QStringLiteral("blacks"))->isVisible() == (view == 1));
+                        center();
+                        save(view == 1 ? "window-scope-waveform.png" : "window-scope-colors.png");
+                    }
+                    drawing->setView(3);
+                    CHECK(drawing->view() == 2);
+                    drawing->setView(0);
                     timeline->forceActiveFocus();
                     QTest::keyClick(window, Qt::Key_V);
                     CHECK(!scope->isVisible());
