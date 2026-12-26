@@ -174,7 +174,7 @@ std::string text(const Placement& place) {
     if (place == Placement{}) return {};
     return ",\"placement\":{\"x\":" + text(place.x) + ",\"y\":" + text(place.y) + ",\"scale\":" + text(place.scale) +
            ",\"left\":" + text(place.left) + ",\"top\":" + text(place.top) + ",\"right\":" + text(place.right) +
-           ",\"bottom\":" + text(place.bottom) + ",\"opacity\":" + text(place.opacity) + "}";
+           ",\"bottom\":" + text(place.bottom) + ",\"opacity\":" + text(place.opacity) + (place.turn == Rational{0} ? "" : ",\"turn\":" + text(place.turn)) + "}";
 }
 
 std::string text(const Levels& levels) {
@@ -261,7 +261,7 @@ std::string text(const Clip& clip) {
            ",\"asset\":" + std::to_string(clip.asset.value) + ",\"start\":" + std::to_string(clip.frames.start) +
            ",\"end\":" + std::to_string(clip.frames.end) + ",\"in\":" + text(clip.sourceIn) +
            ",\"speed\":" + text(clip.speed) + (clip.ramp == Rational{0} ? "" : ",\"ramp\":" + text(clip.ramp)) + ",\"reversed\":" + (clip.reversed ? "true" : "false") +
-           text(clip.placement) + text(clip.levels) + text(clip.text) + text(clip.cover) + text(clip.path) + (clip.smooth ? ",\"smooth\":true" : "") + text(clip.grade) + text(clip.blend) + text(clip.crossing) + text(clip.look) + "}";
+           text(clip.placement) + text(clip.levels) + text(clip.text) + text(clip.cover) + text(clip.path) + (clip.smooth ? ",\"smooth\":true" : "") + text(clip.grade) + text(clip.blend) + text(clip.crossing) + (clip.mirrored ? ",\"mirrored\":true" : "") + text(clip.look) + "}";
 }
 
 std::string text(const std::optional<Clip>& clip) { return clip ? text(*clip) : "null"; }
@@ -270,7 +270,8 @@ Placement placement(const Json& json) {
     if (!json.has("placement")) return {};
     const Json& place = json["placement"];
     return {place["x"].rational(), place["y"].rational(), place["scale"].rational(), place["left"].rational(),
-            place["top"].rational(), place["right"].rational(), place["bottom"].rational(), place["opacity"].rational()};
+            place["top"].rational(), place["right"].rational(), place["bottom"].rational(), place["opacity"].rational(),
+            place.has("turn") ? place["turn"].rational() : Rational{0}};
 }
 
 Levels levels(const Json& json) {
@@ -389,7 +390,7 @@ Clip clip(const Json& json) {
             blend(json),
             look(json),
             json.has("ramp") ? json["ramp"].rational() : Rational{0},
-            crossing(json)};
+            crossing(json), json.has("mirrored") && json["mirrored"].as<bool>()};
 }
 
 std::optional<Clip> optionalClip(const Json& json) {

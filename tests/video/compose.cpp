@@ -101,6 +101,89 @@ int compareWithDefinition() {
     return compared;
 }
 
+// A turned picture. A quarter moves whole pixels, and other angles follow the definition.
+void turned(std::mt19937& random) {
+    const Image tall = noise(36, 64, random), wide = noise(64, 36, random);
+    Placement quarter;
+    quarter.turn = Rational{90};
+    quarter.scale = Rational(64, 36); // 1:1
+    const Image right = one(tall, quarter, 64, 36);
+    quarter.turn = Rational{-90};
+    const Image left = one(tall, quarter, 64, 36);
+    quarter.turn = Rational{450};
+    CHECK(one(tall, quarter, 64, 36).pixels == right.pixels);
+    Placement half, whole;
+    half.turn = Rational{180};
+    whole.turn = Rational{-720};
+    const Image over = one(wide, half, 64, 36);
+    CHECK(one(wide, whole, 64, 36).pixels == wide.pixels);
+    Drawing swapped{&wide, {}};
+    swapped.mirrored = true;
+    const Image mirror = compose({&swapped, 1}, 64, 36);
+    swapped.placement.turn = Rational{180};
+    const Image both = compose({&swapped, 1}, 64, 36);
+    for (int y = 0; y < 36; ++y)
+        for (int x = 0; x < 64; ++x) {
+            CHECK(at(right, x, y) == at(tall, y, 63 - x) && at(left, x, y) == at(tall, 35 - y, x) && at(over, x, y) == at(wide, 63 - x, 35 - y));
+            CHECK(at(mirror, x, y) == at(wide, 63 - x, y) && at(both, x, y) == at(wide, x, 35 - y));
+        }
+    CHECK(!covers({&wide, half}, 64, 36) && covers({&wide, whole}, 64, 36));
+    // The crop stays where it is on the canvas, and the picture below it changes.
+    swapped.placement = {};
+    swapped.placement.left = Rational(1, 4);
+    const Image cut = compose({&swapped, 1}, 64, 36);
+    CHECK(at(cut, 15, 5) == black && at(cut, 16, 5) == at(wide, 47, 5) && at(cut, 63, 5) == at(wide, 0, 5));
+    for (const int degrees : {17, 45, 133, -71, 200}) {
+        Placement place{Rational(1, 10), Rational(-1, 20), Rational(6, 5), Rational(1, 10), Rational(1, 5), Rational(3, 10), Rational(1, 20)};
+        place.turn = Rational{degrees};
+        const int width = 320, height = 180;
+        const Image ground = plain(width, height, 0xff204060), picture8 = noise(12, 9, random);
+        for (const bool mirrored : {false, true}) {
+            Drawing drawing{&picture8, place};
+            drawing.mirrored = mirrored;
+            const Image got = compose(std::array{Drawing{&ground, {}}, drawing}, width, height);
+            const double angle = degrees * std::acos(-1) / 180, zoom = 1.2 * 20;
+            int inside = 0;
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x) {
+                    const double dx = x + .5 - .6 * width, dy = y + .5 - .45 * height;
+                    const double u = (dx * std::cos(angle) + dy * std::sin(angle)) / zoom, v = (dy * std::cos(angle) - dx * std::sin(angle)) / zoom;
+                    const double edge = std::min({u + 6 - 1.2, 6 - 3.6 - u, v + 4.5 - 1.8, 4.5 - .45 - v}) * zoom;
+                    if (edge < -1) CHECK(at(got, x, y) == 0xff204060);
+                    if (edge < 1) continue;
+                    ++inside;
+                    const double a = std::clamp((mirrored ? -u : u) + 5.5, 0., 11.), b = std::clamp(v + 4., 0., 8.);
+                    const int c = std::min(10, static_cast<int>(a)), r = std::min(7, static_cast<int>(b));
+                    for (int shift = 0; shift < 24; shift += 8) {
+                        const auto code = [&](int i, int j) { return static_cast<double>(at(picture8, i, j) >> shift & 255); };
+                        const double want = (code(c, r) * (1 - a + c) + code(c + 1, r) * (a - c)) * (1 - b + r) + (code(c, r + 1) * (1 - a + c) + code(c + 1, r + 1) * (a - c)) * (b - r);
+                        CHECK(std::abs(static_cast<double>(at(got, x, y) >> shift & 255) - want) < 3);
+                    }
+                }
+            CHECK(inside > 15000);
+        }
+    }
+    // An edge is smooth: some pixels of a white square on black are gray.
+    const Image square = plain(20, 20, white);
+    Placement tilted;
+    tilted.scale = Rational(1, 2);
+    tilted.turn = Rational{30};
+    const Image shown = one(square, tilted, 200, 200);
+    double light = 0;
+    int gray = 0;
+    for (const std::uint32_t pixel : shown.pixels) {
+        light += toLight((pixel & 255) / 255.);
+        gray += pixel != white && pixel != black;
+    }
+    CHECK(std::abs(light - 10000) < 30 && gray > 300); // 100 by 100, as when it is upright
+    // Nothing is drawn with no opacity, and a blend works as before.
+    tilted.opacity = Rational{0};
+    CHECK(one(square, tilted, 200, 200).pixels == plain(200, 200, black).pixels);
+    tilted.opacity = Rational{1};
+    const Image ground = plain(200, 200, 0xff102030);
+    CHECK(at(compose(std::array{Drawing{&ground, {}}, Drawing{&square, tilted, Rational{1}, {}, Blend::Multiply}}, 200, 200), 100, 100) == 0xff102030);
+}
+
 } // namespace
 
 // The values of SciPy 1.17.1, scipy.interpolate.PchipInterpolator, at 0, 1/16, ... 1.
@@ -452,6 +535,8 @@ int main() {
                     }
         }
     }
+
+    turned(random);
 
     // A wipe is one side of its soft edge the first result, and on the other side the second.
     for (const auto& [width, height] : {std::pair{64, 36}, std::pair{1300, 900}})

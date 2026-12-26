@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 28 · Not stable yet.** Schema 1 to 27 projects still open. The first edit or save writes them as schema 28. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 29 · Not stable yet.** Schema 1 to 28 projects still open. The first edit or save writes them as schema 29. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -27,6 +27,7 @@ A picture clip that does not simply fill the canvas also has a `placement`. All 
 | `scale` | 1 fits the whole picture on the canvas |
 | `left`, `top`, `right`, `bottom` | Hidden part on each side, as a share of the picture. The rest stays in place |
 | `opacity` | From 0 to 1 |
+| `turn` | Clockwise around the centre of the whole picture, in degrees from -3600 to 3600. Left out if it is 0. Schema 1 to 28 did not have it |
 
 A clip with another volume or balance, with fades or with a sound effect, has `levels`, which schema 1 to 3 did not have:
 
@@ -83,6 +84,8 @@ Between two points every value changes evenly. With `"smooth":true` beside the `
 A picture clip from a file with other colors has a `grade`, which schema 1 to 15 did not have: `brightness`, `contrast`, `saturation` and `warmth`, each from -1 to 1, and `noGreen` and `noBlue` from 0 to 1, which schema 1 to 18 did not have. `shadows` and `highlights`, from -1 to 1, are missing in schema 1 to 22. 0 changes nothing. `curves`, which schema 1 to 25 did not have, holds up to four curves: `all`, `red`, `green` and `blue`. Each is a list of 2 to 16 points `[from, to]`, from 0 to 1 and sorted by `from`. [grade.hpp](../engine/video/grade.hpp) defines what they do.
 
 A picture clip from a file can have a `look`, which schema 1 to 24 did not have: `file`, the name of a `.cube` file in the folder `looks` of the project, and `strength`, above 0 and up to 1. It changes the colors after the `grade`. The name has no folder in it. [cube.hpp](../engine/video/cube.hpp) defines what it does.
+
+With `"mirrored": true`, left and right of a picture from a file change places. The crop keeps its sides of the canvas. Schema 1 to 28 did not have it.
 
 A picture clip can have a `crossing`, which schema 1 to 27 did not have: `"wipe-right"`, `"wipe-left"`, `"wipe-down"`, `"wipe-up"`, `"push-right"`, `"push-left"`, `"push-down"` or `"push-up"`. It says how its `crossfade` looks. Without it, the two pictures mix.
 

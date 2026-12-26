@@ -49,6 +49,9 @@ class Timeline : public QQuickItem {
     // Name of the file and strength in percent of the look of the selected picture. The
     // name is empty without a look, and the map for other clips.
     Q_PROPERTY(QVariantMap cube READ cube NOTIFY selectionChanged)
+    // 1 if left and right of the selected picture from a file are swapped, else 0. -1 for
+    // other clips.
+    Q_PROPERTY(int mirrored READ mirrored WRITE setMirrored NOTIFY selectionChanged)
     // The position in Crossing of the selected picture, -1 without a crossfade.
     Q_PROPERTY(int crossing READ crossing WRITE setCrossing NOTIFY selectionChanged)
     // The position in Blend of the selected picture or text, -1 for other clips.
@@ -208,6 +211,8 @@ public:
     Q_INVOKABLE void addCover();
     Q_INVOKABLE void setCover(const QString& field, double percent);
     // One value of grade(), for every part of this recording on the track.
+    int mirrored() const;
+    void setMirrored(int);
     int crossing() const;
     void setCrossing(int);
     int blend() const;
@@ -390,6 +395,7 @@ private:
     // The pictures along a clip, inside a frame. Adds what is still to be read.
     void film(const Sequence&, const Clip&, const QRectF& frame, qreal shift, std::vector<Tile>&, std::vector<Thumbnails::Key>& wanted) const;
     std::optional<Clip> partner() const;
+    std::vector<Clip> recording() const;
     std::optional<std::uint64_t> adjusted_; // the revision after the last step of adjust()
     void poster(); // gives the editor a picture for the list of projects
     bool posted_ = false;

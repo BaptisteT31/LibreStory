@@ -74,6 +74,7 @@ If it has several pictures, such as a screen and a camera, the first one fills t
 Click a picture clip, then drag the picture or one of its corners in the preview. Its values are on the tabs **Picture**, **Color** and **Time**.
 
 - **Vertical video:** choose **Vertical 9:16** below the picture, for Shorts, TikTok or Reels. Then select a clip and click **Fill**. The other shapes work the same way. A change of shape is not undone with `Ctrl+Z`: choose the old shape again.
+- **Turn and mirror:** set **Rotation** to straighten a picture, or click **Turn by 90°** for a video that was filmed on its side, then **Fill** or **Fit**. **Mirror** swaps left and right in the whole recording, for a camera that shows you the other way round.
 - **Same place for the recording:** once one part of a recording is where you want it, such as your camera in a corner, this button puts all its other parts on the track there.
 - **Colors:** **Brightness**, **Contrast**, **Saturation** and **Warmth** change every part of the recording on the track. **Dark parts** and **Light parts** change only the shadows or the sky: raise the dark parts to see more of a dark game.
 - **Histogram:** press `V` or the button below the picture to see how bright the picture is. Dark values are at the left. If everything is squeezed together, raise the contrast. If "White" gets orange, bright parts lose their details.

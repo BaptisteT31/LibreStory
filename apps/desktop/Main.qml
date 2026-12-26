@@ -787,6 +787,8 @@ ApplicationWindow {
                 y: middleY - tall / 2 + tall * (place.top ?? 0) / 100
                 width: wide * (1 - ((place.left ?? 0) + (place.right ?? 0)) / 100)
                 height: tall * (1 - ((place.top ?? 0) + (place.bottom ?? 0)) / 100)
+                // Around the middle of the whole picture, also of its hidden part.
+                transform: Rotation { origin { x: outline.middleX - outline.x; y: outline.middleY - outline.y } angle: outline.place.turn ?? 0 }
                 Rectangle { anchors.fill: parent; color: "transparent"; border { color: "#ffb363"; width: 1 } }
                 MouseArea {
                     property point from
@@ -815,9 +817,10 @@ ApplicationWindow {
                     Rectangle {
                         required property int index
                         objectName: "corner" + index
-                        // Inside the preview, also when the picture is larger.
-                        x: Math.max(-outline.x, Math.min(preview.width - outline.x - width, (index % 2 ? outline.width : 0) - width / 2))
-                        y: Math.max(-outline.y, Math.min(preview.height - outline.y - height, (index > 1 ? outline.height : 0) - height / 2))
+                        // Inside the preview, also when the picture is larger. Not if it is turned.
+                        readonly property bool turned: (outline.place.turn ?? 0) % 360 !== 0
+                        x: turned ? (index % 2 ? outline.width : 0) - width / 2 : Math.max(-outline.x, Math.min(preview.width - outline.x - width, (index % 2 ? outline.width : 0) - width / 2))
+                        y: turned ? (index > 1 ? outline.height : 0) - height / 2 : Math.max(-outline.y, Math.min(preview.height - outline.y - height, (index > 1 ? outline.height : 0) - height / 2))
                         width: 10
                         height: 10
                         color: "#ffb363"

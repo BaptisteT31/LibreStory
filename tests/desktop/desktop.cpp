@@ -2519,6 +2519,50 @@ int main(int argc, char** argv) {
         CHECK(clips(editor, 1)[0].frames == (Range{10, 40}));
         timeline->resetSelected();
         CHECK(clips(editor, 1)[0].levels == Levels{} && goTo(10) == 50);
+        { // Turned and mirrored. The blocks are where a turned picture has them, see fixture.hpp.
+            const auto bright = [&](double x, double y) { // from the middle, in pixels of the canvas
+                const QImage grabbed = window->grabWindow();
+                const double zoom = QSizeF(fixtureWidth, fixtureHeight).scaled(preview->size(), Qt::KeepAspectRatio).width() / fixtureWidth;
+                return grabbed.pixelColor(((preview->mapToScene({preview->width() / 2, preview->height() / 2}) + QPointF(x, y) * zoom) * grabbed.devicePixelRatio()).toPoint()).lightness();
+            };
+            goTo(10); // shows 50: the bits 1, 4 and 5
+            const QPointF lit(80 - 160, 48 - 88), dark(112 - 160, 48 - 88);
+            CHECK(bright(lit.x(), lit.y()) > 190 && bright(dark.x(), dark.y()) < 60);
+            tab("image");
+            auto* mirror = named(window->contentItem(), QStringLiteral("mirrored"));
+            CHECK(mirror && mirror->isVisible() && !mirror->property("checked").toBool() && timeline->mirrored() == 0);
+            QMetaObject::invokeMethod(mirror, "clicked");
+            CHECK(clips(editor, 1)[0].mirrored && mirror->property("checked").toBool());
+            onScreen();
+            CHECK(bright(-lit.x(), lit.y()) > 190 && bright(-dark.x(), dark.y()) < 60 && bright(lit.x(), lit.y()) < 60);
+            timeline->setMirrored(0);
+            type("turn", "180");
+            onScreen();
+            CHECK(clips(editor, 1)[0].placement.turn == Rational{180} && bright(-lit.x(), -lit.y()) > 190 && bright(-dark.x(), -dark.y()) < 60);
+            auto* quarter = named(window->contentItem(), QStringLiteral("quarter"));
+            QMetaObject::invokeMethod(quarter, "clicked");
+            onScreen();
+            CHECK(clips(editor, 1)[0].placement.turn == Rational{-90} && bright(lit.y(), -lit.x()) > 190 && bright(dark.y(), -dark.x()) < 60);
+            // It fits on its side, and then fills the canvas.
+            preview->fit(false);
+            CHECK(timeline->placement()[QStringLiteral("scale")].toDouble() > 54.8 && timeline->placement()[QStringLiteral("scale")].toDouble() <= 55);
+            onScreen();
+            save("window-turned.png");
+            timeline->set(QStringLiteral("turn"), 30);
+            preview->fit(true);
+            CHECK(timeline->placement()[QStringLiteral("scale")].toDouble() > 177.4 && timeline->placement()[QStringLiteral("scale")].toDouble() < 178.5); // (320 sin 30 + 176 cos 30) / 176
+            onScreen();
+            for (const int x : {-157, 157})
+                for (const int y : {-85, 85}) CHECK(bright(x, y) > 100 && bright(x, y) < 160); // the gray around the blocks
+            // The outline turns with it, and dragging still follows the mouse.
+            const QPoint hold = outline->mapToScene({outline->width() / 2, outline->height() / 2}).toPoint();
+            QTest::mousePress(window, Qt::LeftButton, {}, hold);
+            for (const int step : {10, 20, 30}) QTest::mouseMove(window, hold + QPoint(step, 0));
+            QTest::mouseRelease(window, Qt::LeftButton, {}, hold + QPoint(30, 0));
+            CHECK(clips(editor, 1)[0].placement.x > Rational{0} && clips(editor, 1)[0].placement.y == Rational{0} && clips(editor, 1)[0].placement.turn == Rational{30});
+            timeline->resetSelected();
+            CHECK(clips(editor, 1)[0].placement == Placement{} && goTo(10) == 50);
+        }
         // A crossfade between two places of one file. Both show at once.
         CHECK(editor.apply(SplitClip{id, 20}));
         const ClipId later = clips(editor, 1)[1].id;

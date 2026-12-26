@@ -615,6 +615,26 @@
         <source>How this picture takes the place of the one before it during the crossfade</source>
         <translation>Cómo esta imagen sustituye a la anterior durante el fundido encadenado</translation>
     </message>
+    <message>
+        <source>Rotation</source>
+        <translation>Rotación</translation>
+    </message>
+    <message>
+        <source>In degrees, clockwise. With movement over time, more than 360 makes several turns</source>
+        <translation>En grados, en el sentido de las agujas del reloj. Con movimiento en el tiempo, más de 360 da varias vueltas</translation>
+    </message>
+    <message>
+        <source>Turn by 90°</source>
+        <translation>Girar 90°</translation>
+    </message>
+    <message>
+        <source>Mirror</source>
+        <translation>Espejo</translation>
+    </message>
+    <message>
+        <source>Left and right change places. This goes for the whole recording on this track</source>
+        <translation>La izquierda y la derecha se intercambian. Vale para toda la grabación en esta pista</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>

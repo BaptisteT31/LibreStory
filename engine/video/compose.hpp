@@ -21,14 +21,15 @@ struct Drawing {
     Cover cover = {};
     Blend blend = Blend::Normal; // of the picture with what is below it
     Wipe wipe = Wipe::None;
+    bool mirrored = false; // left and right of the picture change places, not of its crop
 };
 
 // Draws the pictures over black, bottom to top. This is the reference that a GPU
 // version has to match. Opacity mixes light, not the coded values, so a half
 // transparent white over black looks half as bright. Blend works on the coded values, as
 // in other editors, and opacity then mixes its result with what is below.
-// ponytail: edges between pixels are not smoothed. That matters once a position
-// is animated.
+// ponytail: only the edges of a turned picture are smoothed. The others matter once a
+// position is animated.
 Image compose(std::span<const Drawing>, int width, int height);
 
 // True if nothing below this picture can be seen.

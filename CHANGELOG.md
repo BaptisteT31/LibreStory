@@ -118,3 +118,4 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - The speed of a clip can change evenly from its start to its end.
 - A crossfade can also uncover the next picture from one side, or push the last one away.
 - A file with several pictures, such as a screen and a camera, brings all of them.
+- A picture or text can be turned by any angle, also over time, and a picture can be mirrored.

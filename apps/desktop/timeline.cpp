@@ -700,12 +700,18 @@ QVariantMap Timeline::placement() const {
         const Rational& value = current->placement.*field;
         values.insert(QLatin1String(name), 100. * static_cast<double>(value.num()) / static_cast<double>(value.den()));
     }
+    if (!current->cover) values.insert(QStringLiteral("turn"), real(current->placement.turn)); // in degrees
     return values;
 }
 
 void Timeline::place(const QString& name, double percent) {
     const auto current = look();
     if (!current || !(std::abs(percent) <= 1e6)) return;
+    if (name == QStringLiteral("turn")) {
+        Placement placement = current->placement;
+        placement.turn = Rational(std::llround(std::clamp(percent, -3600., 3600.) * 10), 10);
+        if (placement != current->placement && !current->cover) shape(placement, current->cover);
+    }
     for (const auto& [known, field] : fields)
         if (name == QLatin1String(known)) {
             Placement placement = current->placement;
@@ -891,19 +897,38 @@ int Timeline::blend() const {
     return static_cast<int>(current->clip.blend);
 }
 
+// The selected clip, and for a picture from a file the whole recording on its track.
+std::vector<Clip> Timeline::recording() const {
+    const auto current = chosen();
+    std::vector<Clip> clips{current->clip};
+    if (current->clip.text.content.empty())
+        for (const Clip& clip : editor_->sequence()->tracks[current->track]->clips)
+            if (clip.id != current->clip.id && clip.asset == current->clip.asset && !clip.cover && clip.text.content.empty()) clips.push_back(clip);
+    return clips;
+}
+
 void Timeline::setBlend(int blend) {
     if (this->blend() < 0) return;
-    const auto current = chosen();
     const auto wanted = static_cast<Blend>(blend);
-    std::vector<ClipId> ids{current->clip.id};
-    bool same = current->clip.blend == wanted;
-    if (current->clip.text.content.empty()) // the whole recording, as for its colors
-        for (const Clip& clip : editor_->sequence()->tracks[current->track]->clips) {
-            if (clip.id == current->clip.id || clip.asset != current->clip.asset || clip.cover || !clip.text.content.empty()) continue;
-            ids.push_back(clip.id);
-            same = same && clip.blend == wanted;
-        }
+    std::vector<ClipId> ids;
+    bool same = true;
+    for (const Clip& clip : recording()) {
+        ids.push_back(clip.id);
+        same = same && clip.blend == wanted;
+    }
     if (same || !editor_->apply(SetBlend{ids, wanted})) Q_EMIT selectionChanged(); // shows what is stored
+}
+
+int Timeline::mirrored() const {
+    return blend() < 0 || !chosen()->clip.text.content.empty() ? -1 : chosen()->clip.mirrored;
+}
+
+void Timeline::setMirrored(int mirrored) {
+    if (this->mirrored() < 0) return;
+    std::vector<ClipId> ids;
+    for (const Clip& clip : recording())
+        if (clip.mirrored != (mirrored > 0)) ids.push_back(clip.id);
+    if (ids.empty() || !editor_->apply(MirrorClips{ids, mirrored > 0})) Q_EMIT selectionChanged(); // shows what is stored
 }
 
 std::vector<ClipId> Timeline::takes() const {
