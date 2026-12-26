@@ -52,6 +52,13 @@
             <numerusform>%n subtitles added</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <source>. %n more picture(s) of it are small on tracks above</source>
+        <translation>
+            <numerusform>. %n more picture of it is small on a track above</numerusform>
+            <numerusform>. %n more pictures of it are small on tracks above</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>librestory::Exporter</name>

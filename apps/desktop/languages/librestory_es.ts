@@ -1932,6 +1932,13 @@
         <source>%1 is not a look that can be read. Choose a .cube file</source>
         <translation>%1 no es un look legible. Elige un archivo .cube</translation>
     </message>
+    <message numerus="yes">
+        <source>. %n more picture(s) of it are small on tracks above</source>
+        <translation>
+            <numerusform>. %n imagen más está en pequeño en una pista superior</numerusform>
+            <numerusform>. %n imágenes más están en pequeño en pistas superiores</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>librestory::Exporter</name>

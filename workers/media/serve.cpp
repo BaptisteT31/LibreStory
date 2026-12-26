@@ -65,8 +65,10 @@ public:
                 out.put<std::uint8_t>(extent.has_value());
                 if (extent) out.put(extent->stream).put(extent->start).put(extent->end);
             }
-            out.put(static_cast<std::uint8_t>(media.others.size()));
-            for (const auto& extent : media.others) out.put(extent.stream).put(extent.start).put(extent.end);
+            for (const auto* more : {&media.pictures, &media.others}) {
+                out.put(static_cast<std::uint8_t>(more->size()));
+                for (const auto& extent : *more) out.put(extent.stream).put(extent.start).put(extent.end);
+            }
             out.put(media.frameRate).put(media.width).put(media.height).put<std::uint8_t>(media.still).put(media.skippedStreams);
             break;
         }

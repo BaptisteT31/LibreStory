@@ -67,6 +67,8 @@ The meter beside the picture shows the level of the whole edit.
 
 If a recording has several sounds, such as a game and a microphone, the first one plays. The others are on muted tracks, up to eight sounds in all. Click their speaker to hear them.
 
+If it has several pictures, such as a screen and a camera, the first one fills the canvas. The others are small in the corners, on tracks above, up to four pictures in all. Move or enlarge them, or hide a track with its eye. Deleting one removes the whole recording, unless you **Unlink** the clip first.
+
 ## Work on the picture
 
 Click a picture clip, then drag the picture or one of its corners in the preview. Its values are on the tabs **Picture**, **Color** and **Time**.

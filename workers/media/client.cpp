@@ -71,7 +71,7 @@ Result<std::string> MediaProcess::ask(std::uint32_t kind, const std::string& bod
 Result<MediaSource> MediaProcess::inspect(const std::filesystem::path& file, std::stop_token stop, const ReadLimits& limits) {
     const auto lent = lend(file, stop);
     if (!lent) return lent.error();
-    const auto answer = ask(code(Request::Inspect), describe(file, *lent, limits), file, limits.open * static_cast<int>(2 + mostSounds), stop);
+    const auto answer = ask(code(Request::Inspect), describe(file, *lent, limits), file, limits.open * static_cast<int>(1 + mostPictures + mostSounds), stop);
     if (!answer) return answer.error();
     try {
         Reader in(*answer);
@@ -84,9 +84,13 @@ Result<MediaSource> MediaProcess::inspect(const std::filesystem::path& file, std
         };
         if (in.flag()) source.video = extent();
         if (in.flag()) source.audio = extent();
-        const std::size_t others = in.get<std::uint8_t>();
-        if (others >= mostSounds || (others && !source.audio)) throw Malformed();
-        for (std::size_t i = 0; i < others; ++i) source.others.push_back(extent());
+        const auto more = [&](std::vector<StreamExtent>& all, std::size_t most, bool first) {
+            const std::size_t count = in.get<std::uint8_t>();
+            if (count >= most || (count && !first)) throw Malformed();
+            for (std::size_t i = 0; i < count; ++i) all.push_back(extent());
+        };
+        more(source.pictures, mostPictures, source.video.has_value());
+        more(source.others, mostSounds, source.audio.has_value());
         source.frameRate = in.rational();
         source.width = in.get<std::int32_t>();
         source.height = in.get<std::int32_t>();
