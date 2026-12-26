@@ -859,32 +859,55 @@ ApplicationWindow {
             text: preview.message
             color: "#aebacd"
         }
-        // How bright the picture is, on top of it. V shows and hides it.
+        // How bright the picture is and which colors it has, on top of it. V shows and hides it.
         Rectangle {
             id: scope
             objectName: "scope"
             property bool asked: false
             anchors { right: meter.left; bottom: parent.bottom; margins: 6 }
             width: Math.min(270, meter.x - 12)
-            height: Math.min(110, parent.height / 2)
+            height: histogram.view === 2 ? Math.min(270, parent.height - 12) : Math.min(134, parent.height * .6)
             visible: asked && window.editor.open
             color: "#d014181e"
             radius: 3
             HoverHandler { id: overScope }
-            ToolTip.visible: overScope.hovered
+            ToolTip.visible: overScope.hovered && !views.hovered
             ToolTip.delay: 600
-            ToolTip.text: qsTr("Dark values are at the left and bright ones at the right. Details are lost where the picture is all black or all white")
+            ToolTip.text: histogram.view === 1 ? qsTr("Each point is above its place in the picture. Black is at the bottom and white at the top, where details are lost")
+                : histogram.view === 2 ? qsTr("Gray is in the middle, and stronger colors are farther away. Skin of every shade lies near the line")
+                : qsTr("Dark values are at the left and bright ones at the right. Details are lost where the picture is all black or all white")
+            Row {
+                id: views
+                readonly property bool hovered: first.hovered || second.hovered || third.hovered
+                anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 6; rightMargin: 6 }
+                component View: AbstractButton {
+                    property int view
+                    width: views.width / 3
+                    height: 22
+                    focusPolicy: Qt.TabFocus
+                    checked: histogram.view === view
+                    Accessible.role: Accessible.PageTab
+                    Accessible.name: text
+                    contentItem: Label { text: parent.text; font.pixelSize: 11; elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; color: parent.checked || parent.hovered ? "#f1f4f7" : "#aebacd" }
+                    background: Item { Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: parent.parent.visualFocus ? 2 : 1; color: parent.parent.visualFocus ? "#65c7ff" : parent.parent.checked ? "#ffb363" : "#2f3843" } }
+                    onClicked: histogram.view = view
+                }
+                View { id: first; objectName: "view0"; view: 0; text: qsTr("Histogram") }
+                View { id: second; objectName: "view1"; view: 1; text: qsTr("Waveform", "brightness of the picture from left to right") }
+                View { id: third; objectName: "view2"; view: 2; text: qsTr("Colors", "vectorscope") }
+            }
             Histogram {
                 id: histogram
                 objectName: "histogram"
                 source: preview
-                anchors { left: parent.left; right: parent.right; top: parent.top; bottom: ends.top; margins: 6; bottomMargin: 2 }
+                anchors { left: parent.left; right: parent.right; top: views.bottom; bottom: view === 2 ? parent.bottom : ends.top; margins: 6; bottomMargin: view === 2 ? 6 : 2 }
                 Accessible.role: Accessible.Graphic
-                Accessible.name: qsTr("Histogram")
+                Accessible.name: [first, second, third][view].text
                 Accessible.description: ends.words
             }
             RowLayout {
                 id: ends
+                visible: histogram.view !== 2
                 readonly property string words: blacks.text + ", " + whites.text
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 6; rightMargin: 6; bottomMargin: 2 }
                 Label { id: blacks; objectName: "blacks"; text: qsTr("Black %1 %").arg(Math.round(histogram.black)); font.pixelSize: 11; color: "#aebacd"; Layout.fillWidth: true }
