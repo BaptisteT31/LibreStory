@@ -58,6 +58,7 @@ void Speech::setEditor(Editor* editor) {
 void Speech::begin() {
     ++number_;
     running_ = true;
+    if (!work_) work_.emplace();
     share_ = 0;
     message_.clear();
     Q_EMIT changed();
@@ -65,6 +66,7 @@ void Speech::begin() {
 
 bool Speech::stopped(const QString& message) {
     running_ = false;
+    work_.reset();
     message_ = message;
     Q_EMIT changed();
     return false;

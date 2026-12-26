@@ -10,6 +10,8 @@
 #include <cwchar>
 #include <vector>
 
+#include "platform/windows/activity.hpp"
+
 namespace librestory {
 namespace {
 
@@ -220,10 +222,7 @@ std::unique_ptr<ServiceEnd> ServiceEnd::connect(const std::wstring& line) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     // Windows slows down processes without a window, but the editor waits for this one.
     SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
-    PROCESS_POWER_THROTTLING_STATE speed{};
-    speed.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
-    speed.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
-    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &speed, sizeof speed);
+    keepFullSpeed();
     const auto handle = [](unsigned long long value) { return reinterpret_cast<void*>(static_cast<std::uintptr_t>(value)); };
     void* shared = MapViewOfFile(handle(memory), FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sharedBytes);
     if (!shared) return nullptr;

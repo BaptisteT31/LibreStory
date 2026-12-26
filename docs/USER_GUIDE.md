@@ -100,6 +100,8 @@ Click a picture clip, then drag the picture or one of its corners in the preview
 
 To export a part, press `I` on its first frame and `O` on its last one before you export. The message at the end tells how loud the whole mix is. Under **Loudness**, you can choose how loud the file gets, such as -14 LUFS for online video. The sound is then measured first, which takes a little longer. You can start another export while one is running. It waits for its turn, and holds the edit as it was when you started it. The file gets its name only when it is complete, so a stopped export never looks like a finished one.
 
+You can work in other programs or minimize the window while an export runs. The computer does not go to sleep on its own until it is done, but the screen may turn off. Closing the lid of a laptop still puts it to sleep.
+
 ## Projects and recovery
 
 A project is a folder. Copy the whole folder to back it up, and copy your recordings as well.

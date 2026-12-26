@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <optional>
+
 #include "apps/desktop/editor.hpp"
 #include "core/edit/subtitles.hpp"
 #include "core/runtime/service.hpp"
+#include "platform/windows/activity.hpp"
 
 namespace librestory {
 
@@ -82,6 +85,7 @@ private:
     bool running_ = false;
     double share_ = 0;
     QString message_;
+    std::optional<LongWork> work_; // while it is running
     std::uint64_t number_ = 0;
     std::jthread worker_; // last, so that it stops first
 };

@@ -113,3 +113,4 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - `librestory.exe --settings FOLDER` keeps the settings and the cache in another folder. The trial of a new package uses it, so it no longer fills the list of recent projects.
 - A recording can have a look from a `.cube` file (LUT), with a strength.
 - The histogram has two more tabs: the brightness from left to right (waveform) and the colors of the picture (vectorscope).
+- An export and subtitles from speech are no longer slowed down while the window is hidden, and the computer does not go to sleep on its own during them.
