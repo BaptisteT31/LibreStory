@@ -39,6 +39,9 @@ if(LIBRESTORY_MEDIA)
     add_executable(test_compose video/compose.cpp)
     target_link_libraries(test_compose PRIVATE librestory_media)
     add_test(NAME video.compose COMMAND test_compose)
+    add_executable(test_cube video/cube.cpp)
+    target_link_libraries(test_cube PRIVATE librestory_media)
+    add_test(NAME video.cube COMMAND test_cube)
     add_executable(faulty_worker workers/faulty.cpp)
     target_link_libraries(faulty_worker PRIVATE librestory_media_server ws2_32)
     target_link_options(faulty_worker PRIVATE -static)
@@ -59,7 +62,7 @@ if(LIBRESTORY_MEDIA)
     add_test(NAME media.codecs COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/media/codecs.py $<TARGET_FILE:test_media>
         $<TARGET_FILE:test_audio>)
-    set_tests_properties(video.compose media.loudness media.writer media.reader media.audio media.mixer media.worker media.codecs PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77
+    set_tests_properties(video.compose video.cube media.loudness media.writer media.reader media.audio media.mixer media.worker media.codecs PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${FFMPEG_ROOT}/bin")
 endif()
 

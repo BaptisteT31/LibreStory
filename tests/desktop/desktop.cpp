@@ -209,7 +209,7 @@ void stillPictures(const std::shared_ptr<FullDisk>& files) {
     const auto plan = *Plan::compile(*other.sequence(), {0, 9000}).value();
     Renderer renderer;
     const QSize canvas(1920, 1080);
-    const auto wanted = Renderer::targets(*other.sequence(), plan, 8000, canvas, [&](const Asset& asset) { return other.mediaPath(asset); });
+    const auto wanted = Renderer::targets(*other.sequence(), plan, 8000, canvas, [&](const Asset& asset) { return other.mediaPath(asset); }, other.looks());
     const auto layers = renderer.visible(wanted, canvas, {});
     CHECK(layers.problem.isEmpty() && layers.pictures.size() == 1 && layers.pictures[0].image->transparent);
     const auto drawn = Renderer::draw(layers, canvas);
@@ -1688,6 +1688,56 @@ int main(int argc, char** argv) {
                     // Without the key, the same picture brightens what is below it.
                     timeline->setGrade(QStringLiteral("noBlue"), 0);
                     CHECK(middle() == hidden);
+                    { // A look turns the colors around, in the preview and in a file. The project keeps a copy of it.
+                        const auto put = [&](const char* name, const QByteArray& content) {
+                            std::filesystem::create_directories(file("from"));
+                            QFile cubeFile(file(name));
+                            CHECK(cubeFile.open(QIODevice::WriteOnly) && cubeFile.write(content) == content.size());
+                        };
+                        put("from/Turned.cube", "LUT_1D_SIZE 2\n1 1 1\n0 0 0\n");
+                        put("from/Broken.cube", "LUT_1D_SIZE 2\n1 1 1\n");
+                        const std::size_t steps = editor.canUndo() ? 1 : 0;
+                        const auto near = [](const QColor& a, const QColor& b, int most) { return std::abs(a.red() - b.red()) <= most && std::abs(a.green() - b.green()) <= most && std::abs(a.blue() - b.blue()) <= most; };
+                        const QColor turned(255 - hidden.red(), 255 - hidden.green(), 255 - hidden.blue());
+                        timeline->addLook(url("from/Broken.cube"));
+                        CHECK(steps == 1 && editor.message().contains(QStringLiteral("Broken.cube")) && clips(editor, 1)[0].look == Look{} && !std::filesystem::exists(editor.looks()));
+                        timeline->addLook(url("from/Turned.cube"));
+                        CHECK(clips(editor, 1)[0].look == (Look{"Turned.cube", Rational{1}}) && clips(editor, 0)[0].look == Look{} && timeline->cube()[QStringLiteral("name")] == QStringLiteral("Turned.cube"));
+                        CHECK(near(middle(), turned, 1));
+                        CHECK(exporter->start(url("turned.mkv"), 0, 1, 0, 2));
+                        wait([&] { return !exporter->running(); });
+                        auto worn = std::move(VideoReader::open(file("turned.mkv"), 0)).value();
+                        const auto shown = toImage(*worn.read(0), worn.info(), 160, 320);
+                        CHECK(shown && near(QColor::fromRgb(shown->pixels[160 * 160 + 80]), turned, 8));
+                        tab("color");
+                        auto* chosenLook = named(window->contentItem(), QStringLiteral("chooseLook"));
+                        auto* strength = named(window->contentItem(), QStringLiteral("strength"));
+                        auto* removal = named(window->contentItem(), QStringLiteral("removeLook"));
+                        CHECK(chosenLook && strength && removal && chosenLook->property("text") == QStringLiteral("Turned") && strength->isVisible() && strength->property("value") == 1000 && removal->isVisible());
+                        const QSize small = window->size();
+                        window->resize(780, 760); // shows all of the tab
+                        save("window-look.png");
+                        window->resize(small);
+                        timeline->adjust(QStringLiteral("strength"), 20, true); // one drag of the slider is one edit
+                        timeline->adjust(QStringLiteral("strength"), 50, false);
+                        CHECK(editor.undo() && clips(editor, 1)[0].look.strength == Rational{1} && editor.redo() && strength->property("value") == 500);
+                        CHECK(clips(editor, 1)[0].look.strength == Rational(1, 2) && near(middle(), QColor(127, 127, 127), 2));
+                        // The same file again is the same copy, and another one with its name does not replace it.
+                        timeline->addLook(url("from/Turned.cube"));
+                        put("from/Turned.cube", "LUT_1D_SIZE 2\n0 0 0\n0 0 0\n");
+                        CHECK(clips(editor, 1)[0].look == (Look{"Turned.cube", Rational{1}}));
+                        timeline->addLook(url("from/Turned.cube"));
+                        CHECK(clips(editor, 1)[0].look.file == "Turned 2.cube" && near(middle(), Qt::black, 0) && editor.undo() && near(middle(), turned, 1));
+                        // Without its file, the picture is shown without it, and an export stops.
+                        std::filesystem::rename(editor.looks() / "Turned.cube", file("from/away"));
+                        CHECK(exporter->start(url("away.mkv"), 0, 1, 0, 2));
+                        wait([&] { return !exporter->running(); });
+                        CHECK(exporter->message().contains(QStringLiteral("Turned.cube")) && !QFile::exists(file("away.mkv")));
+                        std::filesystem::rename(file("from/away"), editor.looks() / "Turned.cube");
+                        CHECK(QMetaObject::invokeMethod(removal, "click"));
+                        CHECK(!removal->isVisible() && !strength->isVisible() && chosenLook->property("text") != QStringLiteral("Turned"));
+                        CHECK(clips(editor, 1)[0].look == Look{} && middle() == hidden);
+                    }
                     auto* blend = named(window->contentItem(), QStringLiteral("blend"));
                     tab("image");
                     CHECK(blend && blend->isVisible() && blend->property("currentIndex") == 0 && timeline->blend() == 0);

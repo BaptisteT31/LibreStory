@@ -89,10 +89,12 @@ struct PlaceLike { ClipId like; };
 // Gives clips the settings of the first one of their sort in `like`: a picture from a file,
 // a text, a cover or a sound. Clips of another sort stay as they are. See styled().
 struct StyleClips { std::vector<std::pair<TrackKind, Clip>> like; std::vector<ClipId> clips; };
+// Of pictures that come from a file. An empty look takes it away.
+struct SetLook { std::vector<ClipId> clips; Look look; };
 // Of pictures and texts.
 struct SetBlend { std::vector<ClipId> clips; Blend blend; };
 using Command = std::variant<std::vector<InsertClip>, RemoveClip, CutParts, CloseGap, MoveClip, LinkClips, SplitClip,
-                             TrimHead, TrimTail, RollTail, SlideClip, SlipClip, SpeedClip, FreezeFrame, HoldClip, PlaceClip, SetVolume, SetLowCut, SetDenoise, SetTone, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip, SetGrade, SetBlend, PlaceLike, StyleClips>;
+                             TrimHead, TrimTail, RollTail, SlideClip, SlipClip, SpeedClip, FreezeFrame, HoldClip, PlaceClip, SetVolume, SetLowCut, SetDenoise, SetTone, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip, SetGrade, SetLook, SetBlend, PlaceLike, StyleClips>;
 
 // Both sides even and from 16 to 16384 pixels.
 bool possibleCanvas(std::int32_t width, std::int32_t height);

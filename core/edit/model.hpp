@@ -116,6 +116,13 @@ struct Grade {
     friend bool operator==(const Grade&, const Grade&) = default;
 };
 
+// Colors from a table that another program made, after those of the grade.
+struct Look {
+    std::string file = {}; // UTF-8, the name of a file in the folder "looks" of the project. Empty for none
+    Rational strength = {}; // above 0 and up to 1. 0 only without a file
+    friend bool operator==(const Look&, const Look&) = default;
+};
+
 // How a picture meets what lies below it. The names are those of other editors, and
 // blended() in compose.cpp defines them. What is below everything is black.
 enum class Blend { Normal, Screen, Add, Multiply, Overlay };
@@ -148,6 +155,7 @@ struct Clip {
     bool smooth = false;
     Grade grade = {}; // pictures from a file only
     Blend blend = Blend::Normal; // pictures and texts, not covers
+    Look look = {}; // pictures from a file only
     friend bool operator==(const Clip&, const Clip&) = default;
 };
 

@@ -806,6 +806,37 @@ void Timeline::setGrade(const QString& name, double percent) {
     if (same || !editor_->apply(SetGrade{ids, wanted})) Q_EMIT selectionChanged(); // shows what is stored
 }
 
+QVariantMap Timeline::cube() const {
+    if (grade().isEmpty()) return {}; // no picture from a file
+    const Look look = chosen()->clip.look;
+    return {{QStringLiteral("name"), QString::fromStdString(look.file)}, {QStringLiteral("strength"), 100 * real(look.strength)}};
+}
+
+void Timeline::addLook(const QUrl& file) {
+    if (grade().isEmpty()) return;
+    const auto name = editor_->addLook(file);
+    if (name) wear({*name, Rational{1}});
+}
+
+void Timeline::setLook(double percent) {
+    if (grade().isEmpty() || !(percent >= 0 && percent <= 100)) return;
+    const Look now = chosen()->clip.look;
+    const Rational strength(std::llround(percent * 10), 1000);
+    if (now != Look{}) wear(strength == Rational{0} ? Look{} : Look{now.file, strength});
+}
+
+void Timeline::wear(const Look& look) {
+    const auto current = chosen();
+    std::vector<ClipId> ids;
+    bool same = true;
+    for (const Clip& clip : editor_->sequence()->tracks[current->track]->clips) { // as for the grade
+        if (clip.asset != current->clip.asset || clip.cover || !clip.text.content.empty()) continue;
+        ids.push_back(clip.id);
+        same = same && clip.look == look;
+    }
+    if (same || !editor_->apply(SetLook{ids, look})) Q_EMIT selectionChanged(); // shows what is stored
+}
+
 int Timeline::blend() const {
     const auto current = chosen();
     if (!current || editor_->sequence()->tracks[current->track]->kind != TrackKind::Video || current->clip.cover) return -1;
@@ -990,6 +1021,7 @@ void Timeline::set(const QString& name, double value) {
     if (text().contains(name)) setText(name, value);
     else if (levels().contains(name)) setLevel(name, value);
     else if (grade().contains(name)) setGrade(name, value);
+    else if (name == QStringLiteral("strength")) setLook(value);
     else if (cover().contains(name)) setCover(name, value);
     else place(name, value);
 }

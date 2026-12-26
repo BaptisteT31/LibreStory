@@ -495,6 +495,36 @@
         <source>Removes its place, size, crop, movement, volume and fades</source>
         <translation>Toglie posizione, dimensione, ritaglio, movimento, volume e dissolvenze</translation>
     </message>
+    <message>
+        <source>Choose a look</source>
+        <translation>Scegli un look</translation>
+    </message>
+    <message>
+        <source>Looks</source>
+        <translation>Look</translation>
+    </message>
+    <message>
+        <source>Look</source>
+        <comment>colors from a file</comment>
+        <translation>Look</translation>
+    </message>
+    <message>
+        <source>Choose a .cube file…</source>
+        <translation>Scegli un file .cube…</translation>
+    </message>
+    <message>
+        <source>Gives every part of this recording on the track the colors of a .cube file, also called a LUT. The project keeps a copy of it</source>
+        <translation>Dà a tutte le parti di questa registrazione sulla traccia i colori di un file .cube, detto anche LUT. Il progetto ne conserva una copia</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <comment>the look</comment>
+        <translation>Rimuovi</translation>
+    </message>
+    <message>
+        <source>How much of the look is used. 100 is all of it</source>
+        <translation>Quanto del look viene applicato. 100 lo applica per intero</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
@@ -1467,6 +1497,10 @@
         <source>The media file is on a network path, which is not supported</source>
         <translation>Il file è su un percorso di rete, che non è supportato</translation>
     </message>
+    <message>
+        <source>The look %1 is missing or cannot be read</source>
+        <translation>Il look %1 manca o non è leggibile</translation>
+    </message>
 </context>
 <context>
     <name>SpeechDialog</name>
@@ -1785,6 +1819,10 @@
             <numerusform>%n sottotitolo aggiunto</numerusform>
             <numerusform>%n sottotitoli aggiunti</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>%1 is not a look that can be read. Choose a .cube file</source>
+        <translation>%1 non è un look leggibile. Scegli un file .cube</translation>
     </message>
 </context>
 <context>

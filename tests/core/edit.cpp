@@ -842,6 +842,21 @@ void colorsBelongToPictures() {
             bad.*field = value;
             CHECK(!f.apply(SetGrade{{first}, bad}));
         }
+    { // A look, for the same clips as a grade.
+        const auto old = f.session.snapshot();
+        const Look look{"Warm film.cube", Rational(1, 2)};
+        CHECK(f.apply(SetLook{{first, second}, look}) && f.clips(0)[0].look == look && f.clips(0)[0].grade == grade && digest(*f.session.snapshot()) != digest(*old));
+        const auto half = digest(*f.session.snapshot());
+        CHECK(f.apply(SplitClip{first, 20}) && f.clips(0)[1].look == look && f.session.undo(f.session.revision()));
+        CHECK(!f.apply(SetLook{{first}, look}) && !f.apply(SetLook{{f.clips(1)[0].id}, look}));
+        for (const Look& bad : {Look{"", Rational{1}}, Look{"a.cube", {}}, Look{"a.cube", Rational(-1, 2)}, Look{"a.cube", Rational(101, 100)}, Look{"../a.cube", Rational{1}}, Look{"b\\a.cube", Rational{1}},
+                                Look{"C:a.cube", Rational{1}}, Look{"..", Rational{1}}, Look{"a\n.cube", Rational{1}}, Look{std::string(256, 'a'), Rational{1}}})
+            CHECK(!f.apply(SetLook{{first}, bad}));
+        CHECK(f.apply(SetLook{{first, second}, {look.file, Rational{1}}}) && digest(*f.session.snapshot()) != half);
+        CHECK(f.apply(SetLook{{first, second}, {}}) && equal(*f.session.snapshot(), *old));
+        for (int i = 0; i < 3; ++i) CHECK(f.session.undo(f.session.revision()));
+        CHECK(equal(*f.session.snapshot(), *old));
+    }
     // A blend also fits a text, but not a sound or a cover.
     const auto plain = f.session.snapshot();
     CHECK(f.apply(SetBlend{{first, second}, Blend::Screen}) && f.clips(0)[1].blend == Blend::Screen && digest(*f.session.snapshot()) != digest(*plain));

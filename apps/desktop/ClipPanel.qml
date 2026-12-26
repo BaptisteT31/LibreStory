@@ -17,7 +17,8 @@ Item {
     signal silencesAsked
 
     readonly property var lists: [target] // see speak in Main.qml
-    readonly property var values: Object.assign({}, timeline.placement, timeline.levels, timeline.cover, timeline.grade)
+    readonly property var values: Object.assign({}, timeline.placement, timeline.levels, timeline.cover, timeline.grade, look !== "" ? { strength: timeline.cube.strength } : {})
+    readonly property string look: timeline.cube.name ?? "" // the file of it
     readonly property bool some: values.fadeIn !== undefined // a clip is selected
     readonly property bool text: timeline.text.clip !== undefined
     readonly property bool cover: values.width !== undefined
@@ -277,6 +278,14 @@ Item {
         }
     }
 
+    FileDialog {
+        id: lookFile
+        objectName: "lookFile"
+        title: qsTr("Choose a look")
+        nameFilters: [qsTr("Looks") + " (*.cube)"]
+        onAccepted: panel.timeline.addLook(selectedFile)
+    }
+
     Label {
         anchors.centerIn: parent
         width: parent.width - 40
@@ -495,6 +504,29 @@ Item {
                 Field { tab: "color"; field: "contrast"; label: qsTr("Contrast"); from: -100; to: 100; step: 5; hint: qsTr("More or less difference between dark and light, in every part of this recording on the track. 0 changes nothing") }
                 Field { tab: "color"; field: "saturation"; label: qsTr("Saturation"); from: -100; to: 100; step: 5; hint: qsTr("Stronger or weaker colors, -100 is gray, in every part of this recording on the track. 0 changes nothing") }
                 Field { tab: "color"; field: "warmth"; label: qsTr("Warmth"); from: -100; to: 100; step: 5; hint: qsTr("More orange or more blue, in every part of this recording on the track. 0 changes nothing") }
+                Heading { tab: "color"; text: qsTr("Look", "colors from a file") }
+                RowLayout {
+                    visible: panel.tab === "color"
+                    spacing: 6
+                    Action {
+                        tab: "color"
+                        objectName: "chooseLook"
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 100
+                        text: panel.look !== "" ? panel.look.replace(/\.cube$/i, "") : qsTr("Choose a .cube file…")
+                        hint: qsTr("Gives every part of this recording on the track the colors of a .cube file, also called a LUT. The project keeps a copy of it")
+                        clip: true
+                        onClicked: lookFile.open()
+                    }
+                    Action {
+                        tab: "color"
+                        objectName: "removeLook"
+                        offered: panel.look !== ""
+                        text: qsTr("Remove", "the look")
+                        onClicked: panel.timeline.setLook(0)
+                    }
+                }
+                Field { tab: "color"; field: "strength"; label: qsTr("Strength"); from: 1; to: 100; step: 5; usual: 100; hint: qsTr("How much of the look is used. 100 is all of it") }
                 Heading { tab: "color"; text: qsTr("Green or blue screen") }
                 Field { tab: "color"; field: "noGreen"; label: qsTr("No green"); from: 0; to: 100; step: 5; hint: qsTr("Makes a green screen transparent, in every part of this recording on the track. Start with 50. Green clothes go too, 0 is off") }
                 Field { tab: "color"; field: "noBlue"; label: qsTr("No blue"); from: 0; to: 100; step: 5; hint: qsTr("Makes a blue screen transparent, in every part of this recording on the track. Start with 50. Blue clothes go too, 0 is off") }

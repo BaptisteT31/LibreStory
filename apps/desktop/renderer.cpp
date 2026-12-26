@@ -10,6 +10,7 @@
 #include <QTextLayout>
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <future>
 #include <utility>
 
@@ -41,6 +42,19 @@ void fade(Placement& placement, double share) {
     if (share < 1) placement.opacity = fine(static_cast<double>(placement.opacity.num()) / static_cast<double>(placement.opacity.den()) * share);
 }
 
+std::optional<Cube> cubeOf(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    std::string content(std::size_t{1} << 20, 0);
+    std::size_t size = 0;
+    while (in.read(content.data() + size, static_cast<std::streamsize>(content.size() - size)), in.gcount() > 0) {
+        size += static_cast<std::size_t>(in.gcount());
+        if (size > largestCube) return std::nullopt;
+        if (size == content.size()) content.resize(size * 2);
+    }
+    auto cube = readCube(std::string_view(content).substr(0, size));
+    return cube ? std::optional(std::move(*cube)) : std::nullopt;
+}
+
 } // namespace
 
 std::int64_t Renderer::bytes(QSize size) { return std::int64_t{4} * size.width() * size.height(); }
@@ -49,6 +63,7 @@ void Renderer::clear() {
     lanes_.clear();
     known_.clear();
     written_.clear();
+    looks_.clear();
 }
 
 Renderer::Shared Renderer::draw(const Layers& layers, QSize size) {
@@ -63,7 +78,7 @@ Renderer::Shared Renderer::draw(const Layers& layers, QSize size) {
 }
 
 Renderer::Targets Renderer::targets(const Sequence& sequence, const Plan& plan, std::int64_t frame, QSize size,
-                                     const std::function<std::filesystem::path(const Asset&)>& mediaPath) {
+                                     const std::function<std::filesystem::path(const Asset&)>& mediaPath, const std::filesystem::path& looks) {
     Targets result;
     const auto& layers = plan.at(frame)->video;
     for (auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
@@ -79,6 +94,8 @@ Renderer::Targets Renderer::targets(const Sequence& sequence, const Plan& plan, 
         target.cover = clip.cover;
         target.grade = clip.grade;
         target.blend = clip.blend;
+        if (!clip.look.file.empty()) target.look = looks / std::u8string(clip.look.file.begin(), clip.look.file.end());
+        target.strength = static_cast<double>(clip.look.strength.num()) / static_cast<double>(clip.look.strength.den());
         if (layer->partner) {
             target.partner = layer->partner;
             target.entering = !layer->leaving;
@@ -111,7 +128,11 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
         });
     // Before any thread starts, because they read the map.
     for (const Target& target : targets)
-        if (!target.file.empty()) lanes_[{target.track, target.side}];
+        if (!target.file.empty()) {
+            lanes_[{target.track, target.side}];
+            if (!target.look.empty())
+                if (auto& look = looks_[target.look]; !look) look = cubeOf(target.look);
+        }
     const std::size_t sources = sourcesPerLane();
     const auto knownOf = [&](const Target& target) -> Known& {
         return known_[{target.file, target.stream, target.box.width(), target.box.height()}];
@@ -153,9 +174,10 @@ Renderer::Layers Renderer::visible(const Targets& targets, QSize size, std::stop
             }
             last = hides(end, [&](const Target& t) { return knownOf(t).size.isEmpty() ? t.placement.opacity == Rational{1} && t.blend == Blend::Normal : fills(t); });
             Lane& lane = lanes_.at({target.track, target.side});
+            const auto* look = target.look.empty() ? nullptr : &looks_.at(target.look);
             const bool alone = last && next == end; // no thread for a single track
             results.push_back(std::async(alone ? std::launch::deferred : std::launch::async,
-                                         [this, &lane, &target, sources, stop] { return read(lane, target, sources, stop); }));
+                                         [this, &lane, &target, look, sources, stop] { return read(lane, target, look && *look ? &**look : nullptr, sources, stop); }));
         }
         std::vector<Shared> pictures;
         for (std::size_t i = next; i < end; ++i) {
@@ -267,9 +289,11 @@ void Renderer::prepare(const Target& target, std::stop_token stop) {
 }
 
 // The cache keeps the picture of the file, so that a change of its colors is quick.
-std::pair<Renderer::Shared, QString> Renderer::read(Lane& lane, const Target& target, std::size_t sources, std::stop_token stop) {
+std::pair<Renderer::Shared, QString> Renderer::read(Lane& lane, const Target& target, const Cube* look, std::size_t sources, std::stop_token stop) {
     auto result = decode(lane, target, sources, stop);
     if (result.first && target.grade != Grade{}) result.first = std::make_shared<const Image>(graded(*result.first, target.grade));
+    if (result.first && look) result.first = std::make_shared<const Image>(looking(*result.first, *look, target.strength));
+    else if (!target.look.empty() && result.second.isEmpty()) result.second = tr("The look %1 is missing or cannot be read").arg(QString::fromStdWString(target.look.filename().wstring()));
     return result;
 }
 

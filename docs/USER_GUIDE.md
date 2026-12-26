@@ -32,7 +32,7 @@ Each clip shows its name, and a video clip also shows small pictures of what it 
 | Show other tracks, if they do not all fit | `Shift` and the mouse wheel, or the bar at the right |
 | Select several clips | `Ctrl` and a click on each. `Ctrl+A` selects all |
 | Copy clips, such as a title or a sound | `Ctrl+C`, then `Ctrl+V` at the playhead. `Ctrl+X` takes them away first. If something is in the way, the copy goes to another track |
-| Give other clips the same settings | `Ctrl+C` on the clip that is right, select the others and press `Ctrl+Shift+V`. It copies colors, place, sound settings or the look of a text, but not the speed, the fades or the volume over time |
+| Give other clips the same settings | `Ctrl+C` on the clip that is right, select the others and press `Ctrl+Shift+V`. It copies colors, the color look, place, sound settings or the look of a text, but not the speed, the fades or the volume over time |
 | Move a cut and leave the rest in place | Drag the cut with `Alt`, or press `E` to bring it to the playhead |
 | Move a clip between its neighbors without leaving a gap | Press `D` or `F` |
 | Show another part of the file in the same place | Drag the clip with `Alt`, or press `X` or `C` |
@@ -74,6 +74,7 @@ Click a picture clip, then drag the picture or one of its corners in the preview
 - **Same place for the recording:** once one part of a recording is where you want it, such as your camera in a corner, this button puts all its other parts on the track there.
 - **Colors:** **Brightness**, **Contrast**, **Saturation** and **Warmth** change every part of the recording on the track. **Dark parts** and **Light parts** change only the shadows or the sky: raise the dark parts to see more of a dark game.
 - **Histogram:** press `V` or the button below the picture to see how bright the picture is. Dark values are at the left. If everything is squeezed together, raise the contrast. If "White" gets orange, bright parts lose their details.
+- **Look:** a `.cube` file, also called a LUT, gives the recording the colors of a film or turns a flat camera picture into a usual one. It works after the other colors, and **Strength** weakens it. The project keeps a copy of the file.
 - **Green screen:** put your camera on a track above the game and set **No green** to 50. Raise it if some green stays, and lower it if parts of you disappear. **No blue** does the same for a blue screen.
 - **Fire, smoke or a texture on top:** put it on a track above and choose **Screen** or **Add** under **Blend** to hide its black. **Multiply** hides white, for a drawing on paper, and **Overlay** adds contrast. The lowest track has only black below it, so Multiply makes it black.
 - **Text:** `T` adds five seconds of text at the playhead. Write at the right. Choose the font there too, and set **Outline** to about 10 so that the words can be read on any picture. A font belongs to your computer: a project that is opened on another one without it shows another font.

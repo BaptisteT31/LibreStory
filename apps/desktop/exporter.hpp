@@ -64,6 +64,7 @@ private:
     struct Job {
         std::shared_ptr<const Sequence> sequence;
         std::map<AssetId, std::filesystem::path> paths;
+        std::filesystem::path looks;
         std::filesystem::path file, partial;
         Range frames;
         QSize size;
