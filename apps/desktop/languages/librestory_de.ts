@@ -525,6 +525,43 @@
         <source>How much of the look is used. 100 is all of it</source>
         <translation>Wie stark der Look wirkt. 100 ist die volle Wirkung</translation>
     </message>
+    <message>
+        <source>Curves</source>
+        <translation>Kurven</translation>
+    </message>
+    <message>
+        <source>All</source>
+        <comment>colors</comment>
+        <translation>Alle</translation>
+    </message>
+    <message>
+        <source>Red</source>
+        <translation>Rot</translation>
+    </message>
+    <message>
+        <source>Green</source>
+        <translation>Grün</translation>
+    </message>
+    <message>
+        <source>Blue</source>
+        <translation>Blau</translation>
+    </message>
+    <message>
+        <source>%1 % becomes %2 %</source>
+        <translation>%1 % wird zu %2 %</translation>
+    </message>
+    <message>
+        <source>Curve: %1</source>
+        <translation>Kurve: %1</translation>
+    </message>
+    <message>
+        <source>Click the line and drag it up for lighter or down for darker, dark parts are at the left. A double click removes a point</source>
+        <translation>Die Linie anklicken und nach oben ziehen für heller oder nach unten für dunkler, dunkle Bereiche sind links. Ein Doppelklick entfernt einen Punkt</translation>
+    </message>
+    <message>
+        <source>Straight again</source>
+        <translation>Wieder gerade</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>

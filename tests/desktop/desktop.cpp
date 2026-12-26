@@ -9,6 +9,7 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QStyleHints>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QWheelEvent>
@@ -17,6 +18,7 @@
 #include <mutex>
 #include <source_location>
 
+#include "apps/desktop/curve.hpp"
 #include "apps/desktop/exporter.hpp"
 #include "apps/desktop/histogram.hpp"
 #include "apps/desktop/languages.hpp"
@@ -409,6 +411,7 @@ int main(int argc, char** argv) {
     qmlRegisterType<Preview>("LibreStory", 1, 0, "Preview");
     qmlRegisterType<Player>("LibreStory", 1, 0, "Player");
     qmlRegisterType<Exporter>("LibreStory", 1, 0, "Exporter");
+    qmlRegisterType<CurveEditor>("LibreStory", 1, 0, "CurveEditor");
     qmlRegisterType<Histogram>("LibreStory", 1, 0, "Histogram");
     qmlRegisterType<Languages>("LibreStory", 1, 0, "Languages");
     qmlRegisterType<Thumbnail>("LibreStory", 1, 0, "Thumbnail");
@@ -1728,6 +1731,67 @@ int main(int argc, char** argv) {
                     // Without the key, the same picture brightens what is below it.
                     timeline->setGrade(QStringLiteral("noBlue"), 0);
                     CHECK(middle() == hidden);
+                    { // A curve, with the mouse and the keyboard.
+                        tab("color");
+                        const QSize small = window->size();
+                        window->resize(780, 900);
+                        QTest::qWait(50);
+                        auto* line = named(window->contentItem(), QStringLiteral("curve"));
+                        CHECK(line && line->isVisible());
+                        const auto on = [&](double x, double y) { return line->mapToScene({6 + x * (line->width() - 12), line->height() - 6 - y * (line->height() - 12)}).toPoint(); };
+                        const auto curves = [&] { return clips(editor, 1)[0].grade.curves; };
+                        const auto close = [](const CurvePoint& point, double x, double y) { return std::abs(curvePoint(point).x() - x) < .01 && std::abs(curvePoint(point).y() - y) < .01; };
+                        const Grade straight = clips(editor, 1)[0].grade;
+                        const std::size_t many = clips(editor, 1).size();
+                        CHECK(curves()[0].empty());
+                        QTest::mousePress(window, Qt::LeftButton, {}, on(.5, .5));
+                        for (const double y : {.6, .7, .8}) {
+                            QTest::mouseMove(window, on(.5, y));
+                            QTest::qWait(60);
+                        }
+                        QTest::mouseMove(window, on(.4, .9)); // the last step comes with the release
+                        QTest::mouseRelease(window, Qt::LeftButton, {}, on(.4, .9));
+                        CHECK(curves()[0].size() == 3 && close(curves()[0][1], .4, .9) && line->property("chosen") == 1);
+                        CHECK(middle().lightness() > hidden.lightness() + 20);
+                        save("window-curve.png");
+                        CHECK(editor.undo() && clips(editor, 1)[0].grade == straight && line->property("count") == 2 && editor.redo());
+                        QTest::mouseClick(window, Qt::LeftButton, {}, on(.4, .9));
+                        QTest::keyClick(window, Qt::Key_Down, Qt::ShiftModifier);
+                        QTest::keyClick(window, Qt::Key_Right);
+                        CHECK(close(curves()[0][1], .41, .8));
+                        QTest::keyClick(window, Qt::Key_Insert); // between this one and the last
+                        CHECK(curves()[0].size() == 4 && line->property("chosen") == 2);
+                        for (const Qt::Key way : {Qt::Key_PageUp, Qt::Key_PageDown}) { // to an end, which cannot be removed
+                            for (int i = 0; i < 5; ++i) QTest::keyClick(window, way);
+                            QTest::keyClick(window, Qt::Key_Delete);
+                            CHECK(curves()[0].size() == 4 && line->property("count") == 4 && line->property("chosen") == (way == Qt::Key_PageUp ? 0 : 3));
+                        }
+                        QTest::keyClick(window, Qt::Key_PageUp);
+                        for (int i = 0; i < 12; ++i) QTest::keyClick(window, Qt::Key_Left, Qt::ShiftModifier); // stops at its neighbor
+                        CHECK(std::abs(curvePoint(curves()[0][2]).x() - curvePoint(curves()[0][1]).x() - .01) < .0011);
+                        for (int i = 0; i < 4; ++i) QTest::keyClick(window, Qt::Key_Delete); // the ends stay, and so does the clip
+                        CHECK(curves()[0].empty() && line->property("count") == 2 && clips(editor, 1).size() == many);
+                        auto* scope = window->findChild<QQuickItem*>(QStringLiteral("scope"));
+                        QTest::keyClick(window, Qt::Key_V); // the other keys do what they do on the timeline
+                        CHECK(scope->isVisible() && line->hasActiveFocus());
+                        QTest::keyClick(window, Qt::Key_V);
+                        CHECK(!scope->isVisible());
+                        CHECK(QMetaObject::invokeMethod(named(window->contentItem(), QStringLiteral("curve1")), "click"));
+                        QTest::mouseClick(window, Qt::LeftButton, {}, on(.25, .75));
+                        CHECK(curves()[1].size() == 3 && close(curves()[1][1], .25, .75) && curves()[0].empty());
+                        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
+                        QTest::mouseDClick(window, Qt::LeftButton, {}, on(.25, .75));
+                        CHECK(curves()[1].empty());
+                        timeline->setCurve(3, {QPointF(0, 1), QPointF(1, 0)});
+                        CHECK(line->property("count") == 2 && curves()[3].size() == 2);
+                        CHECK(QMetaObject::invokeMethod(named(window->contentItem(), QStringLiteral("curve3")), "click"));
+                        CHECK(line->property("points").toList()[0].toPointF() == QPointF(0, 1));
+                        CHECK(QMetaObject::invokeMethod(named(window->contentItem(), QStringLiteral("resetCurve")), "click"));
+                        CHECK(QMetaObject::invokeMethod(named(window->contentItem(), QStringLiteral("curve0")), "click"));
+                        CHECK(clips(editor, 1)[0].grade == straight && middle() == hidden);
+                        window->resize(small);
+                        timeline->forceActiveFocus();
+                    }
                     { // A look turns the colors around, in the preview and in a file. The project keeps a copy of it.
                         const auto put = [&](const char* name, const QByteArray& content) {
                             std::filesystem::create_directories(file("from"));

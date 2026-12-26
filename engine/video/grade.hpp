@@ -16,8 +16,14 @@ namespace librestory {
 // then add p v (1 - v)^3, mostly around v = 1/4, with p = 2 s above 0 and p = s below.
 // Highlights add q v^3 (1 - v), mostly around v = 3/4, with q = 2 h below 0 and q = h above.
 // Black and white stay again, and of two grays the lighter one never becomes the darker. Contrast
-// scales the distance from the middle by 1 + c, and saturation that from the gray of
+// scales the distance from the middle by 1 + c. The curve of each color and then the one for
+// all of them follow, and saturation scales the distance from the gray of
 // the same luminance (BT.709 weights) by 1 + s.
 Image graded(const Image&, const Grade&);
+
+// What a curve makes of a value from 0 to 1: a smooth line through all points that does not
+// go higher or lower than the points at its sides (cubic, by Fritsch and Butland, as in
+// SciPy and in the "pchip" of FFmpeg). It is level before the first point and after the last one.
+std::vector<double> curved(const std::vector<CurvePoint>&, std::vector<double> values);
 
 } // namespace librestory

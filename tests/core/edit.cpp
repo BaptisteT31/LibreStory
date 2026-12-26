@@ -842,6 +842,30 @@ void colorsBelongToPictures() {
             bad.*field = value;
             CHECK(!f.apply(SetGrade{{first}, bad}));
         }
+    { // Curves
+        const auto bent = [&](std::size_t which, std::vector<CurvePoint> points) {
+            Grade other = grade;
+            other.curves[which] = std::move(points);
+            return other;
+        };
+        const auto at = [](int from, int to) { return CurvePoint{Rational(from, 100), Rational(to, 100)}; };
+        std::vector<std::uint64_t> seen{digest(*f.session.snapshot())};
+        for (std::size_t which = 0; which < 4; ++which)
+            for (const auto& points : {std::vector{at(0, 0), at(100, 100)}, std::vector{at(0, 0), at(100, 90)}, std::vector{at(0, 0), at(50, 50), at(100, 100)}, std::vector{at(10, 100), at(100, 0)}}) {
+                CHECK(f.apply(SetGrade{{first}, bent(which, points)}) && f.clips(0)[0].grade.curves[which] == points);
+                seen.push_back(digest(*f.session.snapshot()));
+                CHECK(f.session.undo(f.session.revision()));
+            }
+        std::ranges::sort(seen);
+        CHECK(std::ranges::adjacent_find(seen) == seen.end());
+        std::vector<CurvePoint> many;
+        for (int i = 0; i <= 16; ++i) many.push_back(at(i, i));
+        for (const auto& points : {std::vector{at(50, 50)}, std::vector{at(50, 0), at(50, 100)}, std::vector{at(60, 0), at(50, 100)}, std::vector{at(-1, 0), at(50, 100)},
+                                   std::vector{at(0, 0), at(101, 100)}, std::vector{at(0, -1), at(50, 100)}, std::vector{at(0, 0), at(50, 101)}, many})
+            CHECK(!f.apply(SetGrade{{first}, bent(2, points)}));
+        many.pop_back();
+        CHECK(f.apply(SetGrade{{first}, bent(2, many)}) && f.session.undo(f.session.revision()));
+    }
     { // A look, for the same clips as a grade.
         const auto old = f.session.snapshot();
         const Look look{"Warm film.cube", Rational(1, 2)};

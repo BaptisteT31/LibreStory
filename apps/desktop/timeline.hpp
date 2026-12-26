@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <functional>
 #include <QQuickItem>
 #include <set>
 
@@ -42,6 +43,9 @@ class Timeline : public QQuickItem {
     Q_PROPERTY(QVariantMap text READ text NOTIFY selectionChanged)
     // Colors of the selected picture in percent. Empty for other clips.
     Q_PROPERTY(QVariantMap grade READ grade NOTIFY selectionChanged)
+    // The curves of the same picture, for all colors, red, green and blue: four lists of
+    // points from 0 to 1, empty for a straight line. No list for other clips.
+    Q_PROPERTY(QVariantList curves READ curves NOTIFY selectionChanged)
     // Name of the file and strength in percent of the look of the selected picture. The
     // name is empty without a look, and the map for other clips.
     Q_PROPERTY(QVariantMap cube READ cube NOTIFY selectionChanged)
@@ -204,6 +208,10 @@ public:
     // One value of grade(), for every part of this recording on the track.
     int blend() const;
     void setBlend(int);
+    // One of the curves, for the same parts. The next steps of a drag after a first one
+    // replace it, so that the drag is one edit.
+    QVariantList curves() const;
+    Q_INVOKABLE void setCurve(int which, const QVariantList& points, bool first = true);
     // Colors from a .cube file, for the same parts. Zero percent takes the look away.
     QVariantMap cube() const;
     Q_INVOKABLE void addLook(const QUrl& file);
@@ -254,6 +262,8 @@ protected:
 
 private:
     void select(ClipId);
+    void color(const Grade&); // for the same parts
+    void step(bool first, const std::function<void()>& edit); // see adjust()
     void wear(const Look&); // for every part of the selected recording on the track
     static constexpr qreal row = 44;
     static constexpr qreal grip = 6; // pixels at the edge of a clip that trim it

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -107,12 +108,22 @@ struct Cover {
     friend bool operator==(const Cover&, const Cover&) = default;
 };
 
+// A point of a curve: what is as light as "from" becomes as light as "to". Both from 0 to 1.
+struct CurvePoint {
+    Rational from, to;
+    friend bool operator==(const CurvePoint&, const CurvePoint&) = default;
+};
+inline constexpr std::size_t mostCurvePoints = 16;
+
 // Other colors, each from -1 to 1. Zero changes nothing. graded() explains them.
 struct Grade {
     Rational brightness, contrast, saturation, warmth;
     // From 0 to 1, how much of a green or blue screen behind the picture becomes transparent.
     Rational noGreen = {}, noBlue = {};
     Rational shadows = {}, highlights = {}; // from -1 to 1, the dark and the light parts alone
+    // For all colors together, red, green and blue. Each has 2 or more points, sorted by
+    // "from" and never two at one place, or none and changes nothing.
+    std::array<std::vector<CurvePoint>, 4> curves = {};
     friend bool operator==(const Grade&, const Grade&) = default;
 };
 

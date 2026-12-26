@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "apps/desktop/curve.hpp"
 #include "apps/desktop/exporter.hpp"
 #include "apps/desktop/histogram.hpp"
 #include "apps/desktop/languages.hpp"
@@ -195,6 +196,7 @@ int main(int argc, char** argv) {
     qmlRegisterType<Preview>("LibreStory", 1, 0, "Preview");
     qmlRegisterType<Player>("LibreStory", 1, 0, "Player");
     qmlRegisterType<Exporter>("LibreStory", 1, 0, "Exporter");
+    qmlRegisterType<CurveEditor>("LibreStory", 1, 0, "CurveEditor");
     qmlRegisterType<Histogram>("LibreStory", 1, 0, "Histogram");
     qmlRegisterType<Languages>("LibreStory", 1, 0, "Languages");
     qmlRegisterType<Speech>("LibreStory", 1, 0, "Speech");

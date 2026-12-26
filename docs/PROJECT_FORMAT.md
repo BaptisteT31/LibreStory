@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 25 · Not stable yet.** Schema 1 to 24 projects still open. The first edit or save writes them as schema 25. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 26 · Not stable yet.** Schema 1 to 25 projects still open. The first edit or save writes them as schema 26. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -80,7 +80,7 @@ A picture clip that moves over time has a `path`, which schema 1 to 10 did not h
 
 Between two points every value changes evenly. With `"smooth":true` beside the `path`, which schema 1 to 13 did not have, it starts and stops gently instead: a share *t* of the time becomes *t*²(3 − 2*t*) of the way. Before the first and after the last it stands still. The `placement` and the size of the `cover` of the clip are those of the first point.
 
-A picture clip from a file with other colors has a `grade`, which schema 1 to 15 did not have: `brightness`, `contrast`, `saturation` and `warmth`, each from -1 to 1, and `noGreen` and `noBlue` from 0 to 1, which schema 1 to 18 did not have. `shadows` and `highlights`, from -1 to 1, are missing in schema 1 to 22. 0 changes nothing. [grade.hpp](../engine/video/grade.hpp) defines what they do.
+A picture clip from a file with other colors has a `grade`, which schema 1 to 15 did not have: `brightness`, `contrast`, `saturation` and `warmth`, each from -1 to 1, and `noGreen` and `noBlue` from 0 to 1, which schema 1 to 18 did not have. `shadows` and `highlights`, from -1 to 1, are missing in schema 1 to 22. 0 changes nothing. `curves`, which schema 1 to 25 did not have, holds up to four curves: `all`, `red`, `green` and `blue`. Each is a list of 2 to 16 points `[from, to]`, from 0 to 1 and sorted by `from`. [grade.hpp](../engine/video/grade.hpp) defines what they do.
 
 A picture clip from a file can have a `look`, which schema 1 to 24 did not have: `file`, the name of a `.cube` file in the folder `looks` of the project, and `strength`, above 0 and up to 1. It changes the colors after the `grade`. The name has no folder in it. [cube.hpp](../engine/video/cube.hpp) defines what it does.
 

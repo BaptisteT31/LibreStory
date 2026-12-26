@@ -215,12 +215,25 @@ std::string text(const std::vector<Pose>& path) {
     return out.empty() ? out : out + "]";
 }
 
+constexpr std::array<std::string_view, 4> curveNames{"all", "red", "green", "blue"}; // in the order of Grade::curves
+
+std::string text(const std::array<std::vector<CurvePoint>, 4>& curves) {
+    std::string out;
+    for (std::size_t i = 0; i < curves.size(); ++i) {
+        if (curves[i].empty()) continue;
+        out += (out.empty() ? "" : ",") + quoted(curveNames[i]) + ":[";
+        for (const CurvePoint& point : curves[i]) out += (out.back() == '[' ? "[" : ",[") + text(point.from) + "," + text(point.to) + "]";
+        out += "]";
+    }
+    return out.empty() ? out : ",\"curves\":{" + out + "}";
+}
+
 std::string text(const Grade& grade) {
     if (grade == Grade{}) return {};
     return ",\"grade\":{\"brightness\":" + text(grade.brightness) + ",\"contrast\":" + text(grade.contrast) +
            ",\"saturation\":" + text(grade.saturation) + ",\"warmth\":" + text(grade.warmth) +
            ",\"noGreen\":" + text(grade.noGreen) + ",\"noBlue\":" + text(grade.noBlue) +
-           ",\"shadows\":" + text(grade.shadows) + ",\"highlights\":" + text(grade.highlights) + "}";
+           ",\"shadows\":" + text(grade.shadows) + ",\"highlights\":" + text(grade.highlights) + text(grade.curves) + "}";
 }
 
 constexpr std::array<std::string_view, 5> blends{"normal", "screen", "add", "multiply", "overlay"}; // in the order of Blend
@@ -308,12 +321,27 @@ std::vector<Pose> path(const Json& json) {
     return poses;
 }
 
+std::array<std::vector<CurvePoint>, 4> curves(const Json& grade) {
+    std::array<std::vector<CurvePoint>, 4> found;
+    if (grade.has("curves"))
+        for (std::size_t i = 0; i < found.size(); ++i) {
+            if (!grade["curves"].has(curveNames[i])) continue;
+            for (const Json& point : grade["curves"][curveNames[i]].as<Json::Array>()) {
+                const auto& pair = point.as<Json::Array>();
+                if (pair.size() != 2) throw Malformed();
+                found[i].push_back({pair[0].rational(), pair[1].rational()});
+            }
+        }
+    return found;
+}
+
 Grade grade(const Json& json) {
     if (!json.has("grade")) return {};
     const Json& found = json["grade"];
     return {found["brightness"].rational(), found["contrast"].rational(), found["saturation"].rational(), found["warmth"].rational(),
             found.has("noGreen") ? found["noGreen"].rational() : Rational{0}, found.has("noBlue") ? found["noBlue"].rational() : Rational{0},
-            found.has("shadows") ? found["shadows"].rational() : Rational{0}, found.has("highlights") ? found["highlights"].rational() : Rational{0}};
+            found.has("shadows") ? found["shadows"].rational() : Rational{0}, found.has("highlights") ? found["highlights"].rational() : Rational{0},
+            curves(found)};
 }
 
 Blend blend(const Json& json) {

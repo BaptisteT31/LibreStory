@@ -16,6 +16,7 @@
 #include <memory>
 #include <utility>
 
+#include "apps/desktop/curve.hpp"
 #include "core/edit/subtitles.hpp"
 #include "engine/audio/leveler.hpp"
 #include "engine/audio/loudness.hpp"
@@ -795,6 +796,35 @@ void Timeline::setGrade(const QString& name, double percent) {
     Grade wanted = current->clip.grade;
     for (const auto& [known, field] : shades)
         if (name == QLatin1String(known)) wanted.*field = Rational(std::llround(percent * 10), 1000);
+    color(wanted);
+}
+
+QVariantList Timeline::curves() const {
+    if (grade().isEmpty()) return {};
+    QVariantList all;
+    const Grade now = chosen()->clip.grade;
+    for (const auto& curve : now.curves) {
+        QVariantList points;
+        for (const CurvePoint& point : curve) points.push_back(curvePoint(point));
+        all.push_back(QVariant(points)); // as one entry
+    }
+    return all;
+}
+
+void Timeline::setCurve(int which, const QVariantList& points, bool first) {
+    if (grade().isEmpty() || which < 0 || which > 3) return;
+    std::vector<CurvePoint> curve;
+    for (const QVariant& point : points) curve.push_back(curvePoint(point.toPointF()));
+    if (curve == std::vector<CurvePoint>{{Rational{0}, Rational{0}}, {Rational{1}, Rational{1}}}) curve.clear();
+    step(first, [&] {
+        Grade wanted = chosen()->clip.grade;
+        wanted.curves[static_cast<std::size_t>(which)] = curve;
+        color(wanted);
+    });
+}
+
+void Timeline::color(const Grade& wanted) {
+    const auto current = chosen();
     // The whole recording, because cuts leave many parts of it.
     std::vector<ClipId> ids;
     bool same = true;
@@ -1027,11 +1057,14 @@ void Timeline::set(const QString& name, double value) {
 }
 
 void Timeline::adjust(const QString& name, double value, bool first) {
-    if (!editor_) return;
+    if (editor_) step(first, [&] { set(name, value); });
+}
+
+void Timeline::step(bool first, const std::function<void()>& edit) {
     if (!first && adjusted_ == editor_->revision()) editor_->undo();
     adjusted_.reset();
     const std::uint64_t before = editor_->revision();
-    set(name, value);
+    edit();
     if (editor_->revision() != before) adjusted_ = editor_->revision();
 }
 

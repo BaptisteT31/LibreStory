@@ -677,6 +677,13 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
         for (const Rational& value : {clip.grade.brightness, clip.grade.contrast, clip.grade.saturation, clip.grade.warmth, clip.grade.noGreen, clip.grade.noBlue, clip.grade.shadows, clip.grade.highlights})
             if (value < Rational{-1} || value > Rational{1}) throw Rejected{Error::InvalidArgument};
         if (clip.grade.noGreen < Rational{0} || clip.grade.noBlue < Rational{0}) throw Rejected{Error::InvalidArgument};
+        for (const auto& curve : clip.grade.curves) {
+            if (curve.size() == 1 || curve.size() > mostCurvePoints) throw Rejected{Error::InvalidArgument};
+            for (std::size_t i = 0; i < curve.size(); ++i) {
+                const auto& [from, to] = curve[i];
+                if (from < Rational{0} || from > Rational{1} || to < Rational{0} || to > Rational{1} || (i && from <= curve[i - 1].from)) throw Rejected{Error::InvalidArgument};
+            }
+        }
     }
     if (const Look& look = clip.look; look != Look{}) {
         if (kind != TrackKind::Video || !clip.text.content.empty() || clip.cover) throw Rejected{Error::InvalidArgument};
@@ -1099,6 +1106,13 @@ std::uint64_t digest(const Sequence& sequence) {
             for (const Rational& value : {clip.cover.width, clip.cover.height, clip.cover.blur}) hash.add(value);
             hash.add(std::uint64_t{clip.smooth});
             for (const Rational& value : {clip.grade.brightness, clip.grade.contrast, clip.grade.saturation, clip.grade.warmth, clip.grade.noGreen, clip.grade.noBlue, clip.grade.shadows, clip.grade.highlights}) hash.add(value);
+            for (const auto& curve : clip.grade.curves) {
+                hash.add(std::uint64_t{curve.size()});
+                for (const auto& [from, to] : curve) {
+                    hash.add(from);
+                    hash.add(to);
+                }
+            }
             hash.add(static_cast<std::uint64_t>(clip.blend));
             hash.add(std::uint64_t{clip.look.file.size()});
             for (const char c : clip.look.file) hash.add(std::uint64_t{static_cast<unsigned char>(c)});
