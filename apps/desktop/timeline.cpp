@@ -754,6 +754,9 @@ QVariantMap Timeline::levels() const {
         values.insert(QStringLiteral("bass"), static_cast<double>(levels.tone.bass));
         values.insert(QStringLiteral("clarity"), static_cast<double>(levels.tone.clarity));
         values.insert(QStringLiteral("treble"), static_cast<double>(levels.tone.treble));
+        const Space& space = levels.space;
+        values.insert(QStringLiteral("room"), space == Space{} ? 0 : 1 + static_cast<int>(space.room));
+        if (space != Space{}) values.insert(QStringLiteral("space"), static_cast<double>(space.amount));
         values.insert(QStringLiteral("even"), 100. * static_cast<double>(levels.even.num()) / static_cast<double>(levels.even.den()));
     }
     if (const auto measured = takesLoudness(); measured && levels.volume > Rational{0})
@@ -1069,6 +1072,16 @@ void Timeline::setLevel(const QString& name, double value) {
         const auto ids = takes();
         const auto& all = editor_->sequence()->tracks[current->track]->clips;
         if (ids.empty() || std::ranges::all_of(all, [&](const Clip& c) { return c.asset != clip.asset || c.levels.tone == tone; }) || !editor_->apply(SetTone{ids, tone})) Q_EMIT selectionChanged();
+        return;
+    }
+    if (name == QStringLiteral("room") || name == QStringLiteral("space")) {
+        Space space = clip.levels.space;
+        if (name == QStringLiteral("space")) space.amount = std::clamp<std::int64_t>(std::llround(value), 1, 100);
+        else if (const auto room = std::clamp<std::int64_t>(std::llround(value), 0, 3); room == 0) space = {};
+        else space = {static_cast<Room>(room - 1), space.amount ? space.amount : 30};
+        const auto ids = takes();
+        const auto& all = editor_->sequence()->tracks[current->track]->clips;
+        if (ids.empty() || std::ranges::all_of(all, [&](const Clip& c) { return c.asset != clip.asset || c.levels.space == space; }) || !editor_->apply(SetSpace{ids, space})) Q_EMIT selectionChanged();
         return;
     }
     if (name == QStringLiteral("denoise")) {

@@ -291,6 +291,7 @@ void givesSettings() {
     box.cover = {Rational(1, 9), Rational(1, 9), {}};
     Clip voice = clip(f.asset, 0), later = clip(f.asset, 10), song = clip(other, 20);
     voice.levels = {Rational(1, 2), 1, 2, 0, Rational(-1, 2), 80, Rational(1, 2), Rational{-20}, 12, true, {{Rational{0}, Rational{2}}}, 9, {1, 2, 3}};
+    voice.levels.space = {Room::Echo, 40};
     song.levels.fadeIn = 4;
     song.levels.line = {{Rational{1}, Rational{0}}};
     std::vector<InsertClip> inserts;
@@ -337,6 +338,7 @@ void givesSettings() {
     want.levels.under = 12;
     want.levels.denoise = 9;
     want.levels.tone = {1, 2, 3};
+    want.levels.space = {Room::Echo, 40};
     CHECK(sounds[2] == want); // its usual loudness is not that of the voice
     CHECK(f.apply(StyleClips{like, {v[1].id}}).error() == Error::InvalidArgument); // it has them
     CHECK(f.apply(StyleClips{{{TrackKind::Audio, a[0]}}, {v[1].id}}).error() == Error::InvalidArgument); // nothing for a picture
@@ -1131,6 +1133,7 @@ void severalSoundsGetOneVolume() {
     for (const std::int64_t decibels : {-1, 41}) rejected(f, SetUnder{{first}, decibels}, Error::InvalidArgument);
     rejected(f, SetUnder{{f.clips(0)[0].id}, 12}, Error::InvalidArgument);
     const auto noisy = digest(*f.session.snapshot());
+    std::vector spaces{noisy};
     CHECK(f.apply(SetDenoise{{first}, 12}) && f.clips(1)[0].levels.denoise == 12 && f.clips(1)[1].levels.denoise == 0 && digest(*f.session.snapshot()) != noisy);
     for (const std::int64_t decibels : {-1, 41}) rejected(f, SetDenoise{{first}, decibels}, Error::InvalidArgument);
     rejected(f, SetDenoise{{f.clips(0)[0].id}, 12}, Error::InvalidArgument);
@@ -1140,6 +1143,14 @@ void severalSoundsGetOneVolume() {
         rejected(f, SetTone{{f.clips(0)[0].id}, tone}, Error::InvalidArgument);
         CHECK(f.session.undo(f.session.revision()));
     }
+    for (const Space space : {Space{Room::Small, 100}, Space{Room::Hall, 1}, Space{Room::Hall, 2}, Space{Room::Echo, 2}}) {
+        CHECK(f.apply(SetSpace{{first}, space}) && f.clips(1)[0].levels.space == space && f.clips(1)[1].levels.space == Space{});
+        for (const auto known : spaces) CHECK(known != digest(*f.session.snapshot()));
+        spaces.push_back(digest(*f.session.snapshot()));
+        rejected(f, SetSpace{{f.clips(0)[0].id}, space}, Error::InvalidArgument);
+        CHECK(f.session.undo(f.session.revision()));
+    }
+    for (const Space space : {Space{Room::Hall, 0}, Space{Room::Hall, -1}, Space{Room::Hall, 101}, Space{static_cast<Room>(3), 5}}) rejected(f, SetSpace{{first}, space}, Error::InvalidArgument);
     for (const Tone tone : {Tone{-13, 0, 0}, Tone{0, 13, 0}, Tone{0, 0, 13}}) rejected(f, SetTone{{first}, tone}, Error::InvalidArgument);
     CHECK(f.session.undo(f.session.revision()));
     CHECK(f.apply(SetEven{{first, third}, Rational(1, 2), Rational{-18}}) && f.clips(1)[2].levels.even == Rational(1, 2) && f.clips(1)[2].levels.usual == Rational{-18} && f.clips(1)[1].levels.even == Rational{0});

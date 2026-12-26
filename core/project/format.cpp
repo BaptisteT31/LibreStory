@@ -177,6 +177,8 @@ std::string text(const Placement& place) {
            ",\"bottom\":" + text(place.bottom) + ",\"opacity\":" + text(place.opacity) + (place.turn == Rational{0} ? "" : ",\"turn\":" + text(place.turn)) + "}";
 }
 
+constexpr std::array<std::string_view, 3> rooms{"small", "hall", "echo"};
+
 std::string text(const Levels& levels) {
     if (levels == Levels{}) return {};
     std::string line;
@@ -185,6 +187,8 @@ std::string text(const Levels& levels) {
     if (!line.empty()) line += "]";
     if (const Tone& tone = levels.tone; tone != Tone{})
         line += ",\"tone\":{\"bass\":" + std::to_string(tone.bass) + ",\"clarity\":" + std::to_string(tone.clarity) + ",\"treble\":" + std::to_string(tone.treble) + "}";
+    if (const Space& space = levels.space; space != Space{})
+        line += ",\"space\":{\"room\":" + quoted(rooms.at(static_cast<std::size_t>(space.room))) + ",\"amount\":" + std::to_string(space.amount) + "}";
     return ",\"levels\":{\"volume\":" + text(levels.volume) + ",\"fadeIn\":" + std::to_string(levels.fadeIn) +
            ",\"fadeOut\":" + std::to_string(levels.fadeOut) + ",\"crossfade\":" + std::to_string(levels.crossfade) +
            ",\"balance\":" + text(levels.balance) + ",\"lowCut\":" + std::to_string(levels.lowCut) +
@@ -290,6 +294,12 @@ Levels levels(const Json& json) {
         const Json& parts = found["tone"];
         tone = {parts["bass"].as<std::int64_t>(), parts["clarity"].as<std::int64_t>(), parts["treble"].as<std::int64_t>()};
     }
+    Space space;
+    if (found.has("space")) {
+        const auto room = std::find(rooms.begin(), rooms.end(), found["space"]["room"].as<std::string>());
+        if (room == rooms.end()) throw Malformed();
+        space = {static_cast<Room>(room - rooms.begin()), found["space"]["amount"].as<std::int64_t>()};
+    }
     return {found["volume"].rational(), found["fadeIn"].as<std::int64_t>(), found["fadeOut"].as<std::int64_t>(),
             found.has("crossfade") ? found["crossfade"].as<std::int64_t>() : 0,
             found.has("balance") ? found["balance"].rational() : Rational{0},
@@ -297,7 +307,7 @@ Levels levels(const Json& json) {
             found.has("even") ? found["even"].rational() : Rational{0}, found.has("even") ? found["usual"].rational() : Rational{0},
             found.has("under") ? found["under"].as<std::int64_t>() : 0,
             found.has("keepPitch") && found["keepPitch"].as<bool>(), std::move(line),
-            found.has("denoise") ? found["denoise"].as<std::int64_t>() : 0, tone};
+            found.has("denoise") ? found["denoise"].as<std::int64_t>() : 0, tone, space};
 }
 
 Text words(const Json& json) {

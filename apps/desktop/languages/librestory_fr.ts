@@ -671,6 +671,44 @@
         <source>Color of the border</source>
         <translation>Couleur de la bordure</translation>
     </message>
+    <message>
+        <source>Space</source>
+        <comment>where a sound seems to be</comment>
+        <translation>Espace</translation>
+    </message>
+    <message>
+        <source>Place</source>
+        <comment>where a sound seems to be</comment>
+        <translation>Lieu</translation>
+    </message>
+    <message>
+        <source>As recorded</source>
+        <translation>Tel quel</translation>
+    </message>
+    <message>
+        <source>Small room</source>
+        <translation>Petite pièce</translation>
+    </message>
+    <message>
+        <source>Large hall</source>
+        <translation>Grande salle</translation>
+    </message>
+    <message>
+        <source>Echo</source>
+        <translation>Écho</translation>
+    </message>
+    <message>
+        <source>Lets this recording sound as if it were made there, in every part of it on the track</source>
+        <translation>Fait sonner cet enregistrement comme s’il venait de ce lieu, dans toutes ses parties sur la piste</translation>
+    </message>
+    <message>
+        <source>Amount</source>
+        <translation>Quantité</translation>
+    </message>
+    <message>
+        <source>How much comes back from there. 30 suits a voice</source>
+        <translation>Force du son renvoyé par ce lieu. 30 convient à une voix</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>

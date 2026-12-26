@@ -739,6 +739,29 @@ Item {
                 Field { tab: "sound"; field: "bass"; label: qsTr("Bass"); unit: "dB"; from: -12; to: 12; hint: qsTr("Below 200 Hz, in every part of this recording on the track. Lower it for a voice too close to the microphone, 0 changes nothing") }
                 Field { tab: "sound"; field: "clarity"; label: qsTr("Clarity"); unit: "dB"; from: -12; to: 12; hint: qsTr("From 1000 to 5000 Hz, in every part of this recording on the track. Raise it by 3 for a dull voice, 0 changes nothing") }
                 Field { tab: "sound"; field: "treble"; label: qsTr("Treble"); unit: "dB"; from: -12; to: 12; hint: qsTr("Above 5000 Hz, in every part of this recording on the track. Lower it for a sharp s, 0 changes nothing") }
+                Heading { tab: "sound"; text: qsTr("Space", "where a sound seems to be") }
+                Choice {
+                    tab: "sound"
+                    label: qsTr("Place", "where a sound seems to be")
+                    offered: panel.values.room !== undefined
+                    ComboBox {
+                        id: room
+                        objectName: "room"
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 28
+                        // Nothing, then in the order of Room.
+                        model: [qsTr("As recorded"), qsTr("Small room"), qsTr("Large hall"), qsTr("Echo")]
+                        currentIndex: panel.values.room ?? 0
+                        onModelChanged: currentIndex = Qt.binding(() => panel.values.room ?? 0) // names in another language
+                        ToolTip.visible: hovered && !popup.visible
+                        ToolTip.delay: 300
+                        ToolTip.text: qsTr("Lets this recording sound as if it were made there, in every part of it on the track")
+                        Accessible.name: qsTr("Place", "where a sound seems to be")
+                        // A choice ends the binding above.
+                        onActivated: index => { panel.timeline.setLevel("room", index); currentIndex = Qt.binding(() => panel.values.room ?? 0); panel.timeline.forceActiveFocus(); }
+                    }
+                }
+                Field { tab: "sound"; field: "space"; label: qsTr("Amount"); from: 1; to: 100; step: 5; usual: 30; hint: qsTr("How much comes back from there. 30 suits a voice") }
                 Action { tab: "sound"; objectName: "silences"; text: qsTr("Cut silences…"); onClicked: panel.silencesAsked() }
 
                 Heading { tab: panel.tab; text: "" }

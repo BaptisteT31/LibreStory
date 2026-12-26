@@ -13,6 +13,7 @@
 #include "engine/audio/ducker.hpp"
 #include "engine/audio/leveler.hpp"
 #include "engine/audio/low_cut.hpp"
+#include "engine/audio/reverb.hpp"
 #include "engine/audio/stretcher.hpp"
 #include "engine/media/media.hpp"
 
@@ -102,7 +103,9 @@ private:
         std::int64_t first = 0;
         std::vector<float> samples; // stereo, before the limit, around the last request
     };
-    std::optional<Error> fill(Bus&, Range samples, bool others, std::stop_token);
+    // What a bus holds: everything, only what lowers other clips, or only what is in one space.
+    enum class Part { All, Others, Inside };
+    std::optional<Error> fill(Bus&, Range samples, Part, Space, std::stop_token);
     // Samples [first, last) of the file with the effects of a clip, or without a copy if it has none.
     const float* affected(Source&, const Levels&, std::int64_t first, std::int64_t last, std::vector<float>& changed, std::stop_token);
     void mix(const Layer&, Range samples, std::int64_t first, std::vector<float>& out, std::stop_token);
@@ -123,6 +126,10 @@ private:
     Bus others_;
     std::int64_t lowFirst_ = 0;
     std::vector<double> low_; // from Ducker, for the samples that are being mixed
+    // What is heard in each space. It sounds on after a clip, and never from a part that was cut out.
+    std::map<Space, Bus> inside_;
+    std::map<Room, Reverb> reverbs_; // at the rate of the sequence
+    std::int64_t far_ = 0;           // how much earlier a sound still comes back, 0 without a space
     double gain_ = 1;
     double reduction_ = 1;
 };
