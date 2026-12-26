@@ -252,7 +252,7 @@ std::string text(const Clip& clip) {
     return "{\"id\":" + std::to_string(clip.id.value) + ",\"link\":" + std::to_string(clip.link.value) +
            ",\"asset\":" + std::to_string(clip.asset.value) + ",\"start\":" + std::to_string(clip.frames.start) +
            ",\"end\":" + std::to_string(clip.frames.end) + ",\"in\":" + text(clip.sourceIn) +
-           ",\"speed\":" + text(clip.speed) + ",\"reversed\":" + (clip.reversed ? "true" : "false") +
+           ",\"speed\":" + text(clip.speed) + (clip.ramp == Rational{0} ? "" : ",\"ramp\":" + text(clip.ramp)) + ",\"reversed\":" + (clip.reversed ? "true" : "false") +
            text(clip.placement) + text(clip.levels) + text(clip.text) + text(clip.cover) + text(clip.path) + (clip.smooth ? ",\"smooth\":true" : "") + text(clip.grade) + text(clip.blend) + text(clip.look) + "}";
 }
 
@@ -372,7 +372,8 @@ Clip clip(const Json& json) {
             json.has("smooth") && json["smooth"].as<bool>(),
             grade(json),
             blend(json),
-            look(json)};
+            look(json),
+            json.has("ramp") ? json["ramp"].rational() : Rational{0}};
 }
 
 std::optional<Clip> optionalClip(const Json& json) {

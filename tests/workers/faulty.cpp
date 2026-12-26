@@ -68,7 +68,7 @@ int main() {
             if (std::ifstream(mark).peek() == std::ifstream::traits_type::eof() && std::ofstream(mark) << 1 << std::flush) crash();
         }
         if (named("escape") && escapes(path)) crash();
-        if (named("slow")) std::this_thread::sleep_for(std::chrono::milliseconds{500});
+        if (named("slow")) std::this_thread::sleep_for(std::chrono::milliseconds{named("slower") ? 2000 : 500});
         if (named("hang")) std::this_thread::sleep_for(std::chrono::hours{1});
         if (named("memory")) {
             std::vector<std::vector<char>> all;

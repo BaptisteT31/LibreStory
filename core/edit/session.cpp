@@ -11,6 +11,8 @@
 namespace librestory {
 namespace {
 
+double real(const Rational& value) { return static_cast<double>(value.num()) / static_cast<double>(value.den()); }
+
 constexpr std::size_t longestName = 1000; // of a marker, in bytes
 constexpr std::size_t longestPath = 10'000; // points
 
@@ -74,12 +76,13 @@ Clip fitted(Clip clip) {
 
 Clip trimmedHead(const Sequence& sequence, Clip clip, std::int64_t delta) {
     if (!clip.reversed) clip.sourceIn = clip.sourceIn + sourceSpan(sequence, clip, delta);
+    clip.speed = clip.speed + clip.ramp * Rational{delta};
     clip.frames.start = checkedAdd(clip.frames.start, delta);
     return fitted(clip);
 }
 
 Clip trimmedTail(const Sequence& sequence, Clip clip, std::int64_t delta) {
-    if (clip.reversed) clip.sourceIn = clip.sourceIn - sourceSpan(sequence, clip, delta);
+    if (clip.reversed) clip.sourceIn = clip.sourceIn + sourceSpan(sequence, clip, checkedSub(0, delta));
     clip.frames.end = checkedAdd(clip.frames.end, delta);
     return fitted(clip);
 }
@@ -412,8 +415,11 @@ struct Builder {
         std::int64_t push = 0;
         for (const auto& member : members) {
             Clip clip = *member.clip;
+            if (clip.ramp != Rational{0} && factor != Rational{1}) throw Rejected{Error::InvalidArgument};
             if (turn) { // mirrored inside the named clip, which keeps the group in sync
                 clip.reversed = !clip.reversed;
+                clip.speed = endSpeed(clip);
+                clip.ramp = Rational{0} - clip.ramp;
                 clip.frames = {checkedSub(checkedAdd(named.frames.start, named.frames.end), member.clip->frames.end),
                                checkedSub(checkedAdd(named.frames.start, named.frames.end), member.clip->frames.start)};
             }
@@ -425,6 +431,40 @@ struct Builder {
             clip.frames = {-floor(Rational{0} - start), floor(end)};
             const Rational lost = clip.reversed ? end - Rational{clip.frames.end} : Rational{clip.frames.start} - start;
             clip.sourceIn = clip.sourceIn + lost / sequence.rate * clip.speed;
+            change(member, fitted(clip));
+            for (const auto& other : track(member.track).clips)
+                if (other.frames.start >= member.clip->frames.end && !own.contains(other.id.value)) {
+                    follow.insert(other.id.value);
+                    push = std::max(push, checkedSub(clip.frames.end, other.frames.start));
+                }
+        }
+        shift(withLinks(follow, own), push);
+    }
+
+    void operator()(const RampClip& command) {
+        if (command.from <= Rational{0} || command.to <= Rational{0}) throw Rejected{Error::InvalidArgument};
+        const auto members = group(sequence, command.clip);
+        const Clip named = *std::find_if(members.begin(), members.end(), [&](const Member& m) { return m.clip->id == command.clip; })->clip;
+        if (held(named)) throw Rejected{Error::InvalidArgument};
+        const Rational whole = sourceSpan(sequence, named, named.frames.end - named.frames.start);
+        // Whole frames, so the source never runs out.
+        const std::int64_t length = floor(whole * sequence.rate * Rational{2} / (command.from + command.to));
+        if (length < 1) throw Rejected{Error::EmptyClip};
+        std::set<std::uint64_t> own, follow;
+        for (const auto& member : members) own.insert(member.clip->id.value);
+        std::int64_t push = 0;
+        for (const auto& member : members) {
+            Clip clip = *member.clip;
+            if (clip.frames != named.frames || clip.speed != named.speed || clip.ramp != named.ramp || clip.reversed != named.reversed) throw Rejected{Error::BrokenLink};
+            clip.speed = command.from;
+            clip.ramp = (command.to - command.from) / Rational{length};
+            clip.frames.end = checkedAdd(clip.frames.start, length);
+            if (command.keepPitch && track(member.track).kind == TrackKind::Audio) clip.levels.keepPitch = *command.keepPitch;
+            if (clip.reversed) clip.sourceIn = clip.sourceIn + whole - sourceSpan(sequence, clip, length);
+            // Part of an earlier ramp can begin at a very long fraction. Another one on top of
+            // it would not fit any more, so a moment that nobody can notice is left out.
+            constexpr std::int64_t fine = 1'000'000;
+            if (clip.sourceIn.den() > fine) clip.sourceIn = std::max(sequence.assets.at(clip.asset).start, Rational(floor(clip.sourceIn * Rational{fine}), fine));
             change(member, fitted(clip));
             for (const auto& other : track(member.track).clips)
                 if (other.frames.start >= member.clip->frames.end && !own.contains(other.id.value)) {
@@ -447,6 +487,7 @@ struct Builder {
             still.levels = {};
             still.sourceIn = pictureTime(sequence, clip, command.at);
             still.speed = heldSpeed;
+            still.ramp = Rational{0};
             still.reversed = false;
             still.frames = {command.at, checkedAdd(command.at, command.frames)};
             stills.push_back({member.track, std::nullopt, still});
@@ -738,7 +779,7 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
         throw Rejected{Error::InvalidArgument};
     if (levels.crossfade < 0 || levels.crossfade > length - levels.fadeOut || (levels.crossfade && levels.fadeIn))
         throw Rejected{Error::InvalidArgument};
-    if (clip.speed <= Rational{0}) throw Rejected{Error::InvalidArgument};
+    if (clip.speed <= Rational{0} || endSpeed(clip) <= Rational{0}) throw Rejected{Error::InvalidArgument};
     const auto asset = sequence.assets.find(clip.asset);
     if (asset == sequence.assets.end()) throw Rejected{Error::UnknownAsset};
     const Rational end = clip.sourceIn + sourceSpan(sequence, clip, length);
@@ -903,7 +944,34 @@ bool active(const Sequence& sequence, const Track& track) {
 }
 
 Rational sourceSpan(const Sequence& sequence, const Clip& clip, std::int64_t frames) {
-    return Rational{frames} / sequence.rate * clip.speed;
+    if (clip.ramp == Rational{0}) return Rational{frames} / sequence.rate * clip.speed;
+    // The middle of the speeds at both ends of those frames.
+    const Rational first = clip.reversed ? endSpeed(clip) : clip.speed, ramp = clip.reversed ? Rational{0} - clip.ramp : clip.ramp;
+    return Rational{frames} / sequence.rate * (first + ramp * Rational{frames} / Rational{2});
+}
+
+Rational endSpeed(const Clip& clip) { return clip.speed + clip.ramp * Rational{clip.frames.end - clip.frames.start}; }
+
+double sourceAt(const Sequence& sequence, const Clip& clip, double moment) {
+    const double length = static_cast<double>(clip.frames.end - clip.frames.start), count = clip.reversed ? length - moment : moment;
+    const double first = real(clip.reversed ? endSpeed(clip) : clip.speed), ramp = clip.reversed ? -real(clip.ramp) : real(clip.ramp);
+    return real(clip.sourceIn) + count * (first + ramp * count / 2) / real(sequence.rate);
+}
+
+std::int64_t longer(const Sequence& sequence, const Clip& clip, bool end, const Rational& seconds) {
+    const Rational speed = end ? endSpeed(clip) : clip.speed, ramp = end ? clip.ramp : Rational{0} - clip.ramp;
+    if (ramp == Rational{0}) return floor(seconds * sequence.rate / speed);
+    const std::int64_t length = clip.frames.end - clip.frames.start;
+    const auto used = [&](std::int64_t frames) {
+        return end != clip.reversed ? sourceSpan(sequence, clip, length + frames) - sourceSpan(sequence, clip, length) : Rational{0} - sourceSpan(sequence, clip, -frames);
+    };
+    std::int64_t low = 0, high = std::max<std::int64_t>(0, floor(((ramp < Rational{0} ? Rational(1, 10) : Rational{10}) - speed) / ramp));
+    while (low < high) {
+        const std::int64_t middle = high - (high - low) / 2;
+        if (used(middle) <= seconds) low = middle;
+        else high = middle - 1;
+    }
+    return low;
 }
 
 Rational pictureTime(const Sequence& sequence, const Clip& clip, std::int64_t frame) {
@@ -911,19 +979,20 @@ Rational pictureTime(const Sequence& sequence, const Clip& clip, std::int64_t fr
     // The middle of the frame, because containers round timestamps. Of a faster
     // clip, near the edge that comes first: at double speed the middle lies
     // exactly between two pictures, and the rounding would choose one of them.
-    const Rational length = sourceSpan(sequence, clip, 1);
-    const Rational into = clip.speed > Rational{1} ? length / clip.speed * Rational(3, 8) : length / Rational{2};
+    const std::int64_t next = (clip.reversed ? clip.frames.end - 1 - frame : frame - clip.frames.start) + 1;
+    const Rational length = clip.sourceIn + sourceSpan(sequence, clip, next) - start, speed = length * sequence.rate;
+    const Rational into = speed > Rational{1} ? length / speed * Rational(3, 8) : length / Rational{2};
     return clip.reversed ? start + length - into : start + into;
 }
 
-bool held(const Clip& clip) { return clip.speed < Rational(1, 1000); }
+bool held(const Clip& clip) { return clip.speed < Rational(1, 1000) && clip.ramp == Rational{0}; }
 
 std::int64_t crossfade(const Sequence& sequence, const Clip* before, const Clip& clip) {
     if (!clip.levels.crossfade || !before || before->frames.end != clip.frames.start || before->levels.fadeOut) return 0;
     const Asset& asset = sequence.assets.at(before->asset);
     const Rational end = before->sourceIn + sourceSpan(sequence, *before, before->frames.end - before->frames.start);
     const Rational rest = before->reversed ? before->sourceIn - asset.start : asset.end - end;
-    return std::min(clip.levels.crossfade, floor(rest * sequence.rate / before->speed));
+    return std::min(clip.levels.crossfade, longer(sequence, *before, true, rest));
 }
 
 double faded(const Clip& clip, double moment) {
@@ -936,13 +1005,11 @@ double faded(const Clip& clip, double moment) {
 
 namespace {
 
-double real(const Rational& value) { return static_cast<double>(value.num()) / static_cast<double>(value.den()); }
-
 // Source time shown during a frame.
 std::pair<Rational, Rational> shownAt(const Sequence& sequence, const Clip& clip, std::int64_t frame) {
     const std::int64_t index = clip.reversed ? checkedSub(clip.frames.end, frame) - 1 : checkedSub(frame, clip.frames.start);
     const Rational start = clip.sourceIn + sourceSpan(sequence, clip, index);
-    return {start, start + sourceSpan(sequence, clip, 1)};
+    return {start, clip.sourceIn + sourceSpan(sequence, clip, index + 1)};
 }
 
 constexpr std::pair<Rational Pose::*, Rational Placement::*> moving[] = {
@@ -999,7 +1066,23 @@ std::vector<Pose> withPose(const Sequence& sequence, const Clip& clip, std::int6
 }
 
 std::int64_t frameOf(const Sequence& sequence, const Clip& clip, const Rational& at) {
-    const std::int64_t index = floor((at - clip.sourceIn) * sequence.rate / clip.speed);
+    std::int64_t index = 0;
+    const Rational into = at - clip.sourceIn;
+    const std::int64_t length = clip.frames.end - clip.frames.start;
+    if (clip.ramp == Rational{0}) {
+        index = floor(into * sequence.rate / clip.speed);
+    } else if (into < Rational{0}) { // outside, as if the speed stayed
+        index = floor(into * sequence.rate / (clip.reversed ? endSpeed(clip) : clip.speed));
+    } else if (const Rational past = into - sourceSpan(sequence, clip, length); past >= Rational{0}) {
+        index = length + floor(past * sequence.rate / (clip.reversed ? clip.speed : endSpeed(clip)));
+    } else {
+        std::int64_t high = length - 1; // the last frame that has begun
+        while (index < high) {
+            const std::int64_t middle = high - (high - index) / 2;
+            if (sourceSpan(sequence, clip, middle) <= into) index = middle;
+            else high = middle - 1;
+        }
+    }
     return clip.reversed ? clip.frames.end - 1 - index : clip.frames.start + index;
 }
 
@@ -1018,13 +1101,9 @@ std::vector<VolumePoint> withVolume(const Sequence& sequence, const Clip& clip, 
     return line;
 }
 
-std::vector<std::pair<double, double>> volumeLine(const Sequence& sequence, const Clip& clip) {
+std::vector<std::pair<double, double>> volumeLine(const Clip& clip) {
     std::vector<std::pair<double, double>> line;
-    for (const VolumePoint& point : clip.levels.line) {
-        const double moment = real((point.at - clip.sourceIn) * sequence.rate / clip.speed);
-        line.emplace_back(clip.reversed ? static_cast<double>(clip.frames.end - clip.frames.start) - moment : moment, real(point.volume));
-    }
-    if (clip.reversed) std::reverse(line.begin(), line.end());
+    for (const VolumePoint& point : clip.levels.line) line.emplace_back(real(point.at), real(point.volume));
     return line;
 }
 
@@ -1074,6 +1153,7 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(clip.frames.end);
             hash.add(clip.sourceIn);
             hash.add(clip.speed);
+            hash.add(clip.ramp);
             hash.add(std::uint64_t{clip.reversed});
             hash.add(clip.placement);
             hash.add(clip.levels.volume);

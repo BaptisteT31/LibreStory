@@ -94,7 +94,7 @@ private:
         std::tuple<std::int64_t, std::int64_t, Tone> treatedFor = {}; // these three effects
         // At another speed with the same pitch, behind the effects, by block of a Stretcher.
         std::map<std::int64_t, std::vector<float>> stretched = {};
-        std::tuple<Rational, std::int64_t, Rational, Rational, std::int64_t, Tone> stretchedFor = {}; // speed and effects
+        std::tuple<Rational, Stretcher::Ramp, std::int64_t, Rational, Rational, std::int64_t, Tone> stretchedFor = {}; // speed and effects
     };
     Source* open(TrackId, bool side, const Asset&, const std::filesystem::path&, std::stop_token);
     const float* window(Source&, std::int64_t first, std::int64_t last, std::stop_token);

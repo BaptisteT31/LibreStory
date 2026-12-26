@@ -591,6 +591,7 @@ Item {
 
                 // Time
                 Field { tab: "time"; field: "speed"; label: qsTr("Speed"); from: 10; to: 1000; low: 25; high: 400; even: false; usual: 100; visible: offered && panel.file && panel.tab === tab }
+                Field { tab: "time"; field: "endSpeed"; label: qsTr("Speed at the end"); from: 10; to: 1000; low: 25; high: 400; even: false; usual: panel.values.speed ?? 100; visible: offered && panel.file && panel.tab === tab; hint: qsTr("The speed changes evenly from the start to the end of the clip. Cut the clip first to change only a part of it") }
                 Field { tab: "time"; field: "held"; label: qsTr("Stands still"); unit: qsTr("s"); from: .1; to: 3600; low: .5; high: 20; even: false; step: .5; usual: undefined; hint: qsTr("How long this picture is shown. What follows on the track moves") }
                 Check {
                     tab: "time"

@@ -262,6 +262,7 @@ protected:
 
 private:
     void select(ClipId);
+    bool ramp(const Rational& from, const Rational& to, std::optional<bool> keepPitch); // of the selected clip
     void color(const Grade&); // for the same parts
     void step(bool first, const std::function<void()>& edit); // see adjust()
     void wear(const Look&); // for every part of the selected recording on the track

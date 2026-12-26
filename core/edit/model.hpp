@@ -153,7 +153,7 @@ struct Clip {
     AssetId asset;
     Range frames;      // position in the sequence
     Rational sourceIn; // lowest source time used, also for a reversed clip
-    Rational speed{1}; // source seconds per sequence second, always positive
+    Rational speed{1}; // source seconds per sequence second, always positive. See `ramp`
     bool reversed = false;
     Placement placement = {}; // pictures only
     Levels levels = {};
@@ -167,6 +167,9 @@ struct Clip {
     Grade grade = {}; // pictures from a file only
     Blend blend = Blend::Normal; // pictures and texts, not covers
     Look look = {}; // pictures from a file only
+    // What each frame adds to the speed, which is the one at the start. So the speed changes
+    // evenly, and both parts of a cut clip go on as before. Also below zero.
+    Rational ramp{0};
     friend bool operator==(const Clip&, const Clip&) = default;
 };
 
@@ -200,8 +203,16 @@ struct Sequence {
 
 // Whether a track is heard or seen. A muted track is not, even with solo.
 bool active(const Sequence&, const Track&);
-// Source time covered by a number of frames at the speed of a clip.
+// Source time from `sourceIn` to where a clip is after a number of frames, counted in the
+// direction of the file. Below zero if they are.
 Rational sourceSpan(const Sequence&, const Clip&, std::int64_t frames);
+// The speed after the last frame.
+Rational endSpeed(const Clip&);
+// Where a clip is in its file at a moment in frames after its start, in seconds.
+double sourceAt(const Sequence&, const Clip&, double moment);
+// How many frames longer a clip can get at its start or its end with this much more of its
+// source. With a ramp, not further than to a tenth or ten times the usual speed.
+std::int64_t longer(const Sequence&, const Clip&, bool end, const Rational& seconds);
 // The moment of the source whose picture a clip shows at a frame of the sequence.
 Rational pictureTime(const Sequence&, const Clip&, std::int64_t frame);
 // A picture that stands still is a clip that is so slow that an hour of it covers 3.6 ms
@@ -226,10 +237,9 @@ std::int64_t frameOf(const Sequence&, const Clip&, const Rational& at);
 // The same for the line of a sound.
 std::vector<VolumePoint> withVolume(const Sequence&, const Clip&, std::int64_t frame, const Rational& volume);
 std::vector<VolumePoint> withoutVolume(const Sequence&, const Clip&, std::int64_t frame);
-// The points of a line in frames after the start of the clip, in the order in which they
-// are heard, and the factor at a moment.
-std::vector<std::pair<double, double>> volumeLine(const Sequence&, const Clip&);
-double along(const std::vector<std::pair<double, double>>& line, double moment);
+// The points of a line by seconds of the file, and the factor at one of them, see sourceAt().
+std::vector<std::pair<double, double>> volumeLine(const Clip&);
+double along(const std::vector<std::pair<double, double>>& line, double seconds);
 bool equal(const Sequence&, const Sequence&);
 // Stable across runs and platforms. Covers everything that defines the edit.
 std::uint64_t digest(const Sequence&);

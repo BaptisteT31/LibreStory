@@ -23,6 +23,7 @@ constexpr const char* help = R"(One command per line. Times are exact: 7, -1/2 o
   insert TRACK ASSET START END SOURCE_IN SPEED forward|reverse LINK  [; TRACK ...]
   remove CLIP | close CLIP | gap TRACK AT
   move CLIP FRAMES | split CLIP AT | slip CLIP SECONDS
+  ramp CLIP FROM TO
   head CLIP FRAMES | tail CLIP FRAMES | roll CLIP FRAMES
   lock TRACK on|off | undo | redo
   dump | digest | plan START END | boundary FRAME RATE HZ
@@ -146,6 +147,7 @@ void execute(Session& session, const std::string& verb, std::istream& in) {
     else if (verb == "slip") { const auto id = clipId(in); apply(SlipClip{id, rational(in)}); }
     else if (verb == "cut") { const auto id = clipId(in); std::vector<Range> parts; while (in >> std::ws && !in.eof()) { const auto start = read<std::int64_t>(in); parts.push_back({start, read<std::int64_t>(in)}); } apply(CutParts{id, parts}); }
     else if (verb == "speed") { const auto id = clipId(in); const Rational speed = rational(in); apply(SpeedClip{id, speed, read<std::string>(in) == "reverse"}); }
+    else if (verb == "ramp") { const auto id = clipId(in); const Rational from = rational(in); apply(RampClip{id, from, rational(in)}); }
     else if (verb == "lock" || verb == "mute" || verb == "solo") {
         const TrackId id{read<std::uint64_t>(in)};
         TrackState state;

@@ -42,10 +42,14 @@ std::int64_t boundary(std::int64_t frame, const Sequence& sequence) {
     return *sample;
 }
 
+double real(const Rational& value) { return static_cast<double>(value.num()) / static_cast<double>(value.den()); }
+
 // Whether one clip goes on where the one before it stops, in the sequence and in the file,
 // so that nobody can hear the cut.
 bool goesOn(const Sequence& sequence, const Clip& before, const Clip& clip) {
-    if (before.frames.end != clip.frames.start || before.asset != clip.asset || before.speed != clip.speed || before.reversed != clip.reversed) return false;
+    if (before.frames.end != clip.frames.start || before.asset != clip.asset || before.reversed != clip.reversed) return false;
+    // A sound with its pitch kept is put together anew for each speed.
+    if ((before.levels.keepPitch || (before.ramp == Rational{0} && clip.ramp == Rational{0})) && (endSpeed(before) != clip.speed || before.ramp != clip.ramp)) return false;
     if (before.levels.fadeOut || clip.levels.fadeIn) return false;
     Levels one = before.levels, other = clip.levels;
     one.fadeIn = one.crossfade = other.fadeOut = other.crossfade = 0;
@@ -278,36 +282,64 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
     const Rational into = clip.reversed ? Rational{clip.frames.end} / sequence_->rate - Rational{samples.start + 1} / hz
                                         : Rational{samples.start} / hz - Rational{clip.frames.start} / sequence_->rate;
     // With the same pitch, positions are those in the stretched file.
-    const bool stretch = clip.levels.keepPitch && clip.speed != Rational{1} && clip.speed <= Rational{10}; // beyond, nothing can be understood
-    const Rational start = stretch ? (clip.sourceIn / clip.speed + into) * rate : (clip.sourceIn + into * clip.speed) * rate;
-    const Rational step = stretch ? rate / hz : clip.speed * rate / hz;
+    const bool ramped = clip.ramp != Rational{0};
+    const Rational fastest = std::max(clip.speed, endSpeed(clip));
+    const bool stretch = clip.levels.keepPitch && (ramped || clip.speed != Rational{1}) && fastest <= Rational{10}; // beyond, nothing can be understood
+    // The speed where the used part of the file begins, and what a frame adds to it.
+    const Rational slow = clip.reversed ? endSpeed(clip) : clip.speed, gain = clip.reversed ? Rational{0} - clip.ramp : clip.ramp;
+    Rational start, step = stretch ? rate / hz : clip.speed * rate / hz;
+    Stretcher::Ramp ramp;
+    if (!ramped) {
+        start = stretch ? (clip.sourceIn / clip.speed + into) * rate : (clip.sourceIn + into * clip.speed) * rate;
+    } else if (stretch) {
+        const Rational moving = slow / gain / sequence_->rate; // seconds since it stood still
+        start = (moving + into) * rate;
+        ramp.gain = real(gain) * real(sequence_->rate);
+        // Rounded far below a sample, so that both parts of a cut clip have the very same one.
+        constexpr double grain = 1 << 24;
+        ramp.still = std::round((real(clip.sourceIn) - ramp.gain * real(moving) * real(moving) / 2) * grain) / grain;
+    }
+    const bool bent = ramped && !stretch;
+    // The position of a sample in the file, from its place in the sequence alone.
+    const double perFrame = real(hz / sequence_->rate), fileRate = real(rate), from = real(clip.sourceIn), lowest = real(slow), more = real(gain);
+    const auto frames = [&](std::int64_t sample) {
+        const double inside = clip.reversed ? static_cast<double>(clip.frames.end) - static_cast<double>(sample + 1) / perFrame
+                                            : static_cast<double>(sample) / perFrame - static_cast<double>(clip.frames.start);
+        return std::max(0., inside); // a boundary is up to half a sample early
+    };
+    const auto place = [&](std::int64_t sample) {
+        const double count = frames(sample);
+        return (from + count * (lowest + more * count / 2) / real(sequence_->rate)) * fileRate;
+    };
     const std::int64_t whole = floor(step);
     const Rational part = step - Rational{whole};
 
-    const double cutoff = std::min(1., static_cast<double>(step.den()) / static_cast<double>(step.num()));
+    double cutoff = std::min(1., 1 / real(bent ? fastest * rate / hz : step));
     const auto reach = static_cast<std::int64_t>(std::ceil(lobes / cutoff)) + 1;
     const std::int64_t length = samples.end - samples.start;
-    const std::int64_t far = floor(clip.reversed ? start - step * Rational{length - 1} : start + step * Rational{length - 1});
-    const std::int64_t low = checkedSub(std::min(floor(start), far), reach);
-    const std::int64_t high = checkedAdd(std::max(floor(start), far), reach + 2);
+    const std::int64_t begin = bent ? static_cast<std::int64_t>(std::floor(place(samples.start))) : floor(start);
+    const std::int64_t far = bent ? static_cast<std::int64_t>(std::floor(place(samples.end - 1)))
+                                  : floor(clip.reversed ? start - step * Rational{length - 1} : start + step * Rational{length - 1});
+    const std::int64_t low = checkedSub(std::min(begin, far), reach);
+    const std::int64_t high = checkedAdd(std::max(begin, far), reach + 2);
     if (high - low > rate.num() * 60) throw std::overflow_error("speed");
     std::vector<float> changed;
     const float* input = nullptr;
     if (!stretch) {
         input = affected(*source, clip.levels, low, high, changed, stop);
     } else {
-        const Stretcher stretcher(source->reader->rate(), clip.speed);
-        const std::tuple wanted{clip.speed, clip.levels.lowCut, clip.levels.even, clip.levels.usual, clip.levels.denoise, clip.levels.tone};
+        const Stretcher stretcher = ramped ? Stretcher(source->reader->rate(), ramp) : Stretcher(source->reader->rate(), clip.speed);
+        const std::tuple wanted{ramped ? Rational{0} : clip.speed, ramp, clip.levels.lowCut, clip.levels.even, clip.levels.usual, clip.levels.denoise, clip.levels.tone};
         if (source->stretchedFor != wanted || source->stretched.size() > 8) source->stretched.clear();
         source->stretchedFor = wanted;
         for (std::int64_t at = low; at < high;) {
             const std::int64_t each = stretcher.length(), block = floor(Rational{at} / Rational{each});
             auto found = source->stretched.find(block);
             if (found == source->stretched.end()) {
-                const auto [from, to] = stretcher.needs(block);
+                const auto [head, tail] = stretcher.needs(block);
                 std::vector<float> heard;
-                const float* file = affected(*source, clip.levels, from, to, heard, stop);
-                if (file != heard.data()) heard.assign(file, file + (to - from) * 2);
+                const float* file = affected(*source, clip.levels, head, tail, heard, stop);
+                if (file != heard.data()) heard.assign(file, file + (tail - head) * 2);
                 found = source->stretched.emplace(block, stretcher.block(block, heard)).first;
             }
             const std::int64_t end = std::min(high, (block + 1) * each);
@@ -330,7 +362,7 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
     // A balance only takes away, so it cannot make a sound too loud.
     const double balance = static_cast<double>(clip.levels.balance.num()) / static_cast<double>(clip.levels.balance.den());
     const double toLeft = std::min(1., 1 - balance), toRight = std::min(1., 1 + balance);
-    const auto line = volumeLine(*sequence_, clip);
+    const auto line = volumeLine(clip);
     const Edges soft = softEdges(*sequence_, layer.track, clip.id);
     const std::int64_t starts = boundary(clip.frames.start, *sequence_), ends = boundary(clip.frames.end, *sequence_);
     const double turned = 5e-3 * sequence_->sampleRate; // samples of a soft edge
@@ -342,24 +374,31 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
     for (std::int64_t n = 0; n < length; ++n, output += 2) {
         // From the position in the sequence, so that it does not depend on the request.
         const double moment = static_cast<double>(samples.start + n) * frame - static_cast<double>(clip.frames.start);
-        double gain = volume * faded(clip, moment);
-        if (!line.empty()) gain *= along(line, moment);
-        if (soft.start) gain *= softly(samples.start + n - starts);
-        if (soft.end) gain *= softly(ends - 1 - samples.start - n);
+        double shift = static_cast<double>(fraction) / static_cast<double>(denominator);
+        if (bent) {
+            const std::int64_t sample = samples.start + n;
+            const double here = place(sample);
+            at = static_cast<std::int64_t>(std::floor(here));
+            shift = here - std::floor(here);
+            cutoff = std::min(1., perFrame * real(sequence_->rate) / fileRate / (lowest + more * frames(sample)));
+        }
+        double loud = volume * faded(clip, moment);
+        if (!line.empty()) loud *= along(line, sourceAt(*sequence_, clip, moment));
+        if (soft.start) loud *= softly(samples.start + n - starts);
+        if (soft.end) loud *= softly(ends - 1 - samples.start - n);
         if (clip.levels.under) {
             const double share = low_[static_cast<std::size_t>(samples.start + n - lowFirst_)];
-            if (share > 0) gain *= std::pow(10, -static_cast<double>(clip.levels.under) * share / 20);
+            if (share > 0) loud *= std::pow(10, -static_cast<double>(clip.levels.under) * share / 20);
         }
         if (layer.partner) {
             const double turn = layer.entered(moment + static_cast<double>(clip.frames.start)) * std::numbers::pi / 2;
-            gain *= layer.leaving ? std::cos(turn) : std::sin(turn);
+            loud *= layer.leaving ? std::cos(turn) : std::sin(turn);
         }
-        const double leftGain = gain * toLeft, rightGain = gain * toRight;
-        if (fraction == 0 && cutoff == 1) {
+        const double leftGain = loud * toLeft, rightGain = loud * toRight;
+        if (shift == 0 && cutoff == 1) {
             output[0] += static_cast<float>(leftGain * static_cast<double>(input[(at - low) * 2]));
             output[1] += static_cast<float>(rightGain * static_cast<double>(input[(at - low) * 2 + 1]));
         } else {
-            const double shift = static_cast<double>(fraction) / static_cast<double>(denominator);
             double left = 0, right = 0;
             for (std::int64_t k = 1 - reach; k <= reach; ++k) {
                 const double x = std::abs(static_cast<double>(k) - shift) * cutoff * steps;
@@ -372,6 +411,7 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
             output[0] += static_cast<float>(left * cutoff * leftGain);
             output[1] += static_cast<float>(right * cutoff * rightGain);
         }
+        if (bent) continue;
         if (clip.reversed) {
             at -= whole;
             fraction -= advance;

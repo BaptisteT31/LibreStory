@@ -2,6 +2,7 @@
 #include "core/edit/session.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <random>
 
@@ -417,6 +418,108 @@ void cutsParts() {
     CHECK(f.session.setState(f.video, {}) && f.apply(CutParts{id, {{10, 50}}}) && f.clips(0).empty() && f.clips(1).empty());
 }
 
+void ramps() {
+    for (const bool backwards : {false, true})
+        for (const auto& [from, to] : {std::pair{Rational{1}, Rational(1, 2)}, {Rational(1, 4), Rational{4}}, {Rational{3}, Rational(1, 10)}, {Rational(999, 1000), Rational{1}}}) {
+            Fixture f;
+            const ClipId id = f.pair({10, 110}, Rational{2}, backwards);
+            const ClipId after = f.pair({115, 125}, Rational{0});
+            const auto start = f.session.snapshot();
+            const Rational used = Rational{100} / start->rate, end = Rational{2} + used;
+            CHECK(f.apply(RampClip{id, from, to, true}));
+            const Clip clip = f.clips(0)[0];
+            const std::int64_t length = clip.frames.end - clip.frames.start;
+            // The same part of the file, but for less than a frame where it ends.
+            CHECK(clip.frames.start == 10 && length == floor(Rational{200} / (from + to)) && clip.speed == from && endSpeed(clip) == to);
+            const Rational span = sourceSpan(*start, clip, length);
+            CHECK(span <= used && used - span < std::max(from, to) / start->rate);
+            CHECK(backwards ? clip.sourceIn + span == end : clip.sourceIn == Rational{2});
+            CHECK(f.clips(1)[0].frames == clip.frames && f.clips(1)[0].ramp == clip.ramp && f.clips(1)[0].levels.keepPitch && !clip.levels.keepPitch);
+            CHECK(f.clips(0)[1].id == after && f.clips(0)[1].frames.start == std::max<std::int64_t>(115, clip.frames.end) && f.clips(1)[1].frames == f.clips(0)[1].frames);
+            // Frame by frame, against a plain sum of the speed.
+            std::vector<Rational> pictures;
+            double sum = 0;
+            for (std::int64_t frame = clip.frames.start; frame < clip.frames.end; ++frame) {
+                pictures.push_back(pictureTime(*start, clip, frame));
+                CHECK(frameOf(*start, clip, pictures.back()) == frame);
+                const double low = static_cast<double>(from.num()) / static_cast<double>(from.den()), high = static_cast<double>(to.num()) / static_cast<double>(to.den());
+                const double speed = low + (high - low) * (static_cast<double>(frame - clip.frames.start) + .5) / static_cast<double>(length);
+                sum += speed * 1001 / 30000;
+                const double edge = static_cast<double>(end.num()) / static_cast<double>(end.den()), at = sourceAt(*start, clip, static_cast<double>(frame + 1 - clip.frames.start));
+                CHECK(std::abs(at - (backwards ? edge - sum : 2 + sum)) < 1e-9);
+                const double shown = static_cast<double>(pictures.back().num()) / static_cast<double>(pictures.back().den()), before = sourceAt(*start, clip, static_cast<double>(frame - clip.frames.start));
+                CHECK(shown > std::min(at, before) && shown < std::max(at, before));
+            }
+            const auto same = [&] {
+                std::size_t i = 0;
+                for (const Clip& part : f.clips(0)) {
+                    if (part.id == after) break;
+                    for (std::int64_t frame = part.frames.start; frame < part.frames.end; ++frame, ++i) CHECK(pictureTime(*start, part, frame) == pictures[i]);
+                }
+                return i == pictures.size();
+            };
+            // Cuts change nothing, and trimming over one gives the clip back.
+            const auto ramped = f.session.snapshot();
+            for (const std::int64_t cut : {std::int64_t{11}, 10 + length / 3, clip.frames.end - 1}) {
+                CHECK(f.apply(SplitClip{id, cut}) && same() && endSpeed(f.clips(0)[0]) == f.clips(0)[1].speed);
+                const ClipId rest = f.clips(0)[1].id;
+                CHECK(f.apply(RemoveClip{rest}) && f.apply(TrimTail{id, clip.frames.end - cut}) && f.clips(0)[0] == clip);
+                for (int i = 0; i < 3; ++i) CHECK(f.session.undo(f.session.revision()));
+                CHECK(f.apply(TrimHead{id, cut - 10}) && f.apply(TrimHead{id, 10 - cut}) && f.clips(0)[0] == clip);
+                for (int i = 0; i < 2; ++i) CHECK(f.session.undo(f.session.revision()));
+            }
+            CHECK(equal(*f.session.snapshot(), *ramped) && digest(*ramped) != digest(*start));
+            // The other way around, all pictures come in the opposite order.
+            CHECK(f.apply(SpeedClip{id, from, !backwards}));
+            const Clip turned = f.clips(0)[0];
+            CHECK(turned.frames == clip.frames && turned.speed == to && endSpeed(turned) == from);
+            for (std::int64_t i = 0; i < length; ++i) CHECK(frameOf(*start, turned, pictures[static_cast<std::size_t>(i)]) == clip.frames.end - 1 - i);
+            CHECK(f.apply(SpeedClip{id, turned.speed, backwards}) && f.clips(0)[0] == clip);
+            rejected(f, SpeedClip{id, from * Rational{2}, backwards}, Error::InvalidArgument);
+            // As far as the file and the speed allow.
+            for (const bool tail : {false, true})
+                for (const Rational& seconds : {Rational{0}, Rational(1, 7), Rational{1}}) {
+                    const std::int64_t more = longer(*start, clip, tail, seconds);
+                    const auto taken = [&](std::int64_t frames) {
+                        const double edge = sourceAt(*start, clip, tail ? static_cast<double>(length) : 0), at = sourceAt(*start, clip, static_cast<double>(tail ? length + frames : -frames));
+                        return std::abs(at - edge);
+                    };
+                    const Rational speed = tail ? endSpeed(clip) + clip.ramp * Rational{more + 1} : clip.speed - clip.ramp * Rational{more + 1};
+                    const double limit = static_cast<double>(seconds.num()) / static_cast<double>(seconds.den());
+                    CHECK(more >= 0 && taken(more) <= limit + 1e-9 && (speed < Rational(1, 10) || speed > Rational{10} || taken(more + 1) > limit - 1e-9));
+                }
+            // A constant speed is a ramp that does not change.
+            CHECK(f.apply(RampClip{id, Rational{1}, Rational{1}}) && f.clips(0)[0].ramp == Rational{0} && f.clips(1)[0].levels.keepPitch);
+        }
+
+    // Ramp upon ramp, on parts of parts: the fractions stay short enough.
+    Fixture f;
+    ClipId id = f.pair({0, 2000}, Rational{0});
+    for (int i = 0; i < 12; ++i) {
+        CHECK(f.apply(RampClip{id, Rational(1000 + 7 * i, 1000), Rational(1300 - 11 * i, 1000)}));
+        const Clip clip = f.clips(0).back();
+        CHECK(f.apply(SplitClip{id, clip.frames.start + 37 + i}));
+        id = f.clips(0).back().id;
+        if (i % 3 == 2) CHECK(f.apply(SpeedClip{id, f.clips(0).back().speed, i % 2 == 0}));
+    }
+
+    Fixture g;
+    const ClipId a = g.pair({0, 50}, Rational{0});
+    rejected(g, RampClip{a, Rational{0}, Rational{1}}, Error::InvalidArgument);
+    rejected(g, RampClip{a, Rational{1}, Rational{0}}, Error::InvalidArgument);
+    rejected(g, RampClip{a, Rational{100}, Rational{101}}, Error::EmptyClip);
+    rejected(g, RampClip{{999}, Rational{1}, Rational{2}}, Error::UnknownClip);
+    // The sound of another length would need another part of the ramp.
+    const LinkId link = g.session.newLink();
+    const auto made = g.apply(std::vector<InsertClip>{{g.video, {{}, link, g.asset, {100, 200}, Rational{0}, Rational{1}, false}}, {g.audio, {{}, link, g.asset, {100, 201}, Rational{0}, Rational{1}, false}}});
+    CHECK(made);
+    rejected(g, RampClip{made->clips[0].after->id, Rational{1}, Rational{2}}, Error::BrokenLink);
+    // A frame that stands still does so without the ramp.
+    CHECK(g.apply(RampClip{a, Rational{1}, Rational{2}}) && g.apply(FreezeFrame{a, 10, 5}) && held(g.clips(0)[1]) && g.clips(0)[1].ramp == Rational{0});
+    CHECK(g.clips(0)[0].ramp == g.clips(0)[2].ramp && endSpeed(g.clips(0)[0]) == g.clips(0)[2].speed);
+    rejected(g, RampClip{g.clips(0)[1].id, Rational{1}, Rational{2}}, Error::InvalidArgument);
+}
+
 void changesSpeed() {
     Fixture f;
     const ClipId a = f.pair({10, 110}, Rational{2});
@@ -603,7 +706,7 @@ void volumeLines() {
         levels.line = withVolume(*f.session.snapshot(), clip(), frame, volume);
         return f.apply(PlaceClip{sound, {}, levels});
     };
-    const auto at = [&](double frame, std::size_t i = 0) { return along(volumeLine(*f.session.snapshot(), clip(i)), frame - static_cast<double>(clip(i).frames.start)); };
+    const auto at = [&](double frame, std::size_t i = 0) { return along(volumeLine(clip(i)), sourceAt(*f.session.snapshot(), clip(i), frame - static_cast<double>(clip(i).frames.start))); };
     const auto is = [](double a, double b) { return std::abs(a - b) < 1e-9; };
     CHECK(at(12) == 1 && put(30, Rational{2}) && is(at(12), 2) && put(20, Rational(1, 2)));
     // Points lie in the middle of a frame, and the volume stands still outside them.
@@ -1137,6 +1240,7 @@ int main() {
     splitMakesIndependentHalves(true);
     closesGaps();
     changesSpeed();
+    ramps();
     holdsAPicture();
     textBelongsToOneClip();
     mediaCanMove();

@@ -56,7 +56,7 @@ Result<std::shared_ptr<const Plan>> Plan::compile(const Sequence& sequence, Rang
                 const Range cross{clip.frames.start, clip.frames.start + (clip.levels.crossfade ? crossfade(sequence, before, clip) : 0)};
                 if (cross.contains(span.frames.start)) {
                     Clip leaving = *before;
-                    if (leaving.reversed) leaving.sourceIn = leaving.sourceIn - sourceSpan(sequence, leaving, cross.end - cross.start);
+                    if (leaving.reversed) leaving.sourceIn = leaving.sourceIn + sourceSpan(sequence, leaving, cross.start - cross.end);
                     leaving.frames.end = cross.end;
                     layers.push_back({track.id, leaving, clip.id, cross, true, !side});
                     layers.push_back({track.id, clip, before->id, cross, false, side});
@@ -81,9 +81,9 @@ const Span* Plan::at(std::int64_t frame) const {
 
 SourceInterval Plan::source(const Clip& clip, std::int64_t frame) const {
     const std::int64_t offset = clip.reversed ? clip.frames.end - 1 - frame : frame - clip.frames.start;
-    const Rational step = clip.speed / rate_;
-    const Rational start = clip.sourceIn + Rational{offset} * step;
-    return {start, start + step};
+    Sequence timing;
+    timing.rate = rate_;
+    return {clip.sourceIn + sourceSpan(timing, clip, offset), clip.sourceIn + sourceSpan(timing, clip, offset + 1)};
 }
 
 Result<Range> Plan::samples(std::int64_t frame) const {
