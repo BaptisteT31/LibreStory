@@ -103,6 +103,52 @@ int compareWithDefinition() {
 
 } // namespace
 
+// The values of SciPy 1.17.1, scipy.interpolate.PchipInterpolator, at 0, 1/16, ... 1.
+void curves() {
+    struct Case {
+        std::vector<std::pair<int, int>> points; // in percent
+        std::array<double, 17> want;
+    };
+    const auto of = [](const std::vector<std::pair<int, int>>& percent) {
+        std::vector<CurvePoint> points;
+        for (const auto& [from, to] : percent) points.push_back({Rational(from, 100), Rational(to, 100)});
+        return points;
+    };
+    std::vector<double> places;
+    for (int i = 0; i <= 16; ++i) places.push_back(i / 16.);
+    for (const Case& one : {
+             Case{{{0, 10}, {25, 15}, {50, 75}, {100, 95}},
+                  {0.1, 0.103485577, 0.113461538, 0.129206731, 0.15, 0.248002321, 0.438262599, 0.634391578, 0.75, 0.794234914, 0.83362069, 0.867834052, 0.896551724, 0.919450431, 0.936206897, 0.946497845, 0.95}},
+             Case{{{0, 0}, {30, 60}, {40, 20}, {80, 20}, {100, 100}},
+                  {0., 0.302300347, 0.480902778, 0.568359375, 0.597222222, 0.5828125, 0.2625, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.205078125, 0.359375, 0.656901042, 1}},
+             Case{{{10, 90}, {20, 85}, {90, 5}},
+                  {0.9, 0.9, 0.889256569, 0.857639063, 0.816675063, 0.770315366, 0.718580794, 0.661311989, 0.598349594, 0.529534252, 0.454706604, 0.373707293, 0.28637696, 0.192556249, 0.0920858014, 0.05, 0.05}},
+             Case{{{0, 0}, {10, 90}, {90, 91}, {100, 20}},
+                  {0., 0.702619573, 0.900818661, 0.902669657, 0.90425702, 0.905600596, 0.906720229, 0.907635766, 0.90836705, 0.908933928, 0.909356244, 0.909653843, 0.909846572, 0.909954275, 0.909996797, 0.754699707, 0.2}}}) {
+        const auto got = curved(of(one.points), places);
+        for (std::size_t i = 0; i < got.size(); ++i) CHECK(std::abs(got[i] - one.want[i]) < 1e-8);
+    }
+    CHECK(std::abs(curved(of({{0, 0}, {100, 100}}), {.3})[0] - .3) < 1e-12);
+    CHECK(curved({}, places) == places && curved(of({{40, 70}, {60, 30}}), {0, 1}) == (std::vector{.7, .3}));
+
+    // On a picture: the one of the color first, then the one for all, before the saturation.
+    std::mt19937 random(8);
+    const Image picture = noise(64, 64, random);
+    Grade grade;
+    grade.curves[0] = of({{0, 0}, {50, 80}, {100, 100}});
+    grade.curves[1] = of({{0, 100}, {100, 0}});
+    grade.curves[3] = of({{20, 0}, {80, 60}});
+    const Image got = graded(picture, grade);
+    for (std::size_t i = 0; i < picture.pixels.size(); ++i)
+        for (const std::size_t c : {0u, 1u, 2u}) { // blue, green, red
+            const double from = (picture.pixels[i] >> (8 * c) & 255) / 255.;
+            const double want = curved(grade.curves[0], curved(grade.curves[3 - c], {from}))[0] * 255;
+            CHECK(std::abs(want - (got.pixels[i] >> (8 * c) & 255)) < .6);
+        }
+    grade.saturation = Rational{-1};
+    for (const std::uint32_t pixel : graded(picture, grade).pixels) CHECK((pixel & 255) == (pixel >> 8 & 255) && (pixel & 255) == (pixel >> 16 & 255));
+}
+
 // The definition of the colors in floating point.
 void colors() {
     std::mt19937 random(3);
@@ -247,6 +293,7 @@ void rowsAreShared() {
 int main() {
     rowsAreShared();
     colors();
+    curves();
     std::mt19937 random(1);
     // Nothing is black, and a picture of the right size is not touched.
     CHECK(compose({}, 6, 4).pixels == plain(6, 4, black).pixels);

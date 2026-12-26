@@ -504,6 +504,64 @@ Item {
                 Field { tab: "color"; field: "contrast"; label: qsTr("Contrast"); from: -100; to: 100; step: 5; hint: qsTr("More or less difference between dark and light, in every part of this recording on the track. 0 changes nothing") }
                 Field { tab: "color"; field: "saturation"; label: qsTr("Saturation"); from: -100; to: 100; step: 5; hint: qsTr("Stronger or weaker colors, -100 is gray, in every part of this recording on the track. 0 changes nothing") }
                 Field { tab: "color"; field: "warmth"; label: qsTr("Warmth"); from: -100; to: 100; step: 5; hint: qsTr("More orange or more blue, in every part of this recording on the track. 0 changes nothing") }
+                Heading { tab: "color"; text: qsTr("Curves") }
+                Row {
+                    id: colors
+                    visible: panel.tab === "color"
+                    Layout.fillWidth: true
+                    Repeater {
+                        model: 4
+                        AbstractButton {
+                            id: one
+                            required property int index
+                            readonly property bool current: curve.which === index
+                            readonly property bool changed: (panel.timeline.curves[index] ?? []).length > 0
+                            objectName: "curve" + index
+                            width: colors.width / 4
+                            height: 26
+                            focusPolicy: Qt.TabFocus
+                            text: [qsTr("All", "colors"), qsTr("Red"), qsTr("Green"), qsTr("Blue")][index]
+                            onClicked: curve.which = index
+                            Accessible.role: Accessible.PageTab
+                            Accessible.name: text
+                            Accessible.selected: current
+                            contentItem: Label { text: one.text; font.pixelSize: 11; elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; color: one.changed ? "#ffb363" : one.current || one.hovered ? "#f1f4f7" : "#aebacd" }
+                            background: Item { Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: one.visualFocus ? 2 : 1; color: one.visualFocus ? "#65c7ff" : one.current ? "#ffb363" : "#2f3843" } }
+                        }
+                    }
+                }
+                CurveEditor {
+                    id: curve
+                    objectName: "curve"
+                    property int which: 0
+                    readonly property string words: chosen < 0 ? "" : qsTr("%1 % becomes %2 %").arg(Math.round(at.x * 100)).arg(Math.round(at.y * 100))
+                    visible: panel.tab === "color"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(width, 190)
+                    points: panel.timeline.curves[which] ?? []
+                    ink: ["#f1f4f7", "#ff6b6b", "#5fd38a", "#7aa8ff"][which]
+                    onMoved: (points, first) => panel.timeline.setCurve(which, points, first)
+                    Keys.priority: Keys.AfterItem
+                    Keys.forwardTo: [panel.timeline] // to play or undo
+                    Accessible.role: Accessible.Graphic
+                    Accessible.name: qsTr("Curve: %1").arg([qsTr("All", "colors"), qsTr("Red"), qsTr("Green"), qsTr("Blue")][which])
+                    Accessible.description: words
+                    HoverHandler { id: overCurve }
+                    ToolTip.visible: overCurve.hovered && chosen < 0
+                    ToolTip.delay: 600
+                    ToolTip.text: qsTr("Click the line and drag it up for lighter or down for darker, dark parts are at the left. A double click removes a point")
+                }
+                RowLayout {
+                    visible: panel.tab === "color"
+                    Label { Layout.fillWidth: true; text: curve.words; font.pixelSize: 11; color: "#aebacd"; elide: Text.ElideRight }
+                    Action {
+                        tab: "color"
+                        objectName: "resetCurve"
+                        enabled: (panel.timeline.curves[curve.which] ?? []).length > 0
+                        text: qsTr("Straight again")
+                        onClicked: panel.timeline.setCurve(curve.which, [])
+                    }
+                }
                 Heading { tab: "color"; text: qsTr("Look", "colors from a file") }
                 RowLayout {
                     visible: panel.tab === "color"

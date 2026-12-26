@@ -3,7 +3,7 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS LinguistTools Quick QuickControls2)
 set(CMAKE_AUTOMOC ON)
 
 # A library, so that tests drive the same objects as the application.
-add_library(librestory_desktop STATIC editor.cpp editor.hpp exporter.cpp exporter.hpp histogram.cpp histogram.hpp languages.cpp languages.hpp player.cpp player.hpp
+add_library(librestory_desktop STATIC curve.cpp curve.hpp editor.cpp editor.hpp exporter.cpp exporter.hpp histogram.cpp histogram.hpp languages.cpp languages.hpp player.cpp player.hpp
     preview.cpp preview.hpp renderer.cpp renderer.hpp speech.cpp speech.hpp thumbnails.cpp thumbnails.hpp timeline.cpp timeline.hpp
     waveforms.cpp waveforms.hpp)
 target_link_libraries(librestory_desktop PUBLIC librestory_platform librestory_media_client librestory_speech_client Qt6::Quick)

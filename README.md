@@ -16,7 +16,7 @@ LibreStory is an open-source desktop video editor for Windows. Its first goal is
 
 Media files are decoded in a separate process that runs in a sandbox. Decoding, color conversion and H.264 encoding use the GPU if possible, and the CPU otherwise.
 
-**Not there yet:** more sound effects, color curves and HDR. The [roadmap](ROADMAP.md) has the order, and the [changelog](CHANGELOG.md) has the details.
+**Not there yet:** more sound effects, speed ramps and HDR. The [roadmap](ROADMAP.md) has the order, and the [changelog](CHANGELOG.md) has the details.
 
 ## How it is built
 

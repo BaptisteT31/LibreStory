@@ -75,6 +75,7 @@ Click a picture clip, then drag the picture or one of its corners in the preview
 - **Colors:** **Brightness**, **Contrast**, **Saturation** and **Warmth** change every part of the recording on the track. **Dark parts** and **Light parts** change only the shadows or the sky: raise the dark parts to see more of a dark game.
 - **Histogram:** press `V` or the button below the picture to see how bright the picture is. Dark values are at the left. If everything is squeezed together, raise the contrast. If "White" gets orange, bright parts lose their details.
 - **Waveform and colors:** the histogram has two more tabs. **Waveform** shows the brightness from the left of the picture to the right, with black at the bottom and white at the top, so you can see which side is too dark. **Colors** shows gray in the middle and strong colors at the edge. If the middle of a gray wall is not there, change **Warmth**. A face should be near the line.
+- **Curves:** they change some brightnesses and leave others. Dark parts are at the left of the curve and bright ones at the right. Click the line and drag it up to make that brightness lighter, or down to make it darker. Two points make an S, down at the left and up at the right, for more contrast. **Red**, **Green** and **Blue** do it for one color, for example to put some blue into the shadows. A double click removes a point. With the keyboard, `Page Up` and `Page Down` choose a point, the arrows move it, `Insert` adds one and `Delete` removes it.
 - **Look:** a `.cube` file, also called a LUT, gives the recording the colors of a film or turns a flat camera picture into a usual one. It works after the other colors, and **Strength** weakens it. The project keeps a copy of the file.
 - **Green screen:** put your camera on a track above the game and set **No green** to 50. Raise it if some green stays, and lower it if parts of you disappear. **No blue** does the same for a blue screen.
 - **Fire, smoke or a texture on top:** put it on a track above and choose **Screen** or **Add** under **Blend** to hide its black. **Multiply** hides white, for a drawing on paper, and **Overlay** adds contrast. The lowest track has only black below it, so Multiply makes it black.
@@ -117,7 +118,7 @@ If the project folder contains the recordings, you can move it as a whole. Other
 
 ## What it cannot do yet
 
-- The only sound effects are the low cut, less noise, the tone, the even level and music that goes down under a voice. There are no color curves. HDR recordings are shown and exported with the colors of a usual screen, not as HDR. The histogram is the only scope.
+- The only sound effects are the low cut, less noise, the tone, the even level and music that goes down under a voice. HDR recordings are shown and exported with the colors of a usual screen, not as HDR. The histogram is the only scope.
 - Files on network paths cannot be imported.
 - It has been tested on one Windows 11 computer. Keep copies of projects that matter to you.
 

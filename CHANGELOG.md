@@ -114,3 +114,4 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - A recording can have a look from a `.cube` file (LUT), with a strength.
 - The histogram has two more tabs: the brightness from left to right (waveform) and the colors of the picture (vectorscope).
 - An export and subtitles from speech are no longer slowed down while the window is hidden, and the computer does not go to sleep on its own during them.
+- Curves change the light of some parts of a picture, for all colors together or for red, green and blue apart.
