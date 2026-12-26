@@ -128,13 +128,13 @@ struct Ready {
     const Image* picture;
     int first = 0, top = 0; // canvas pixel of the first column and row
     bool exact = false;
-    std::uint32_t opacity, share;
+    std::uint32_t opacity;
     Blend blend;
     std::vector<Tap> columns, rows;
 
     Ready(const Drawing& drawing, int width, int height)
         : picture(drawing.picture), opacity(static_cast<std::uint32_t>(real(drawing.placement.opacity) * 65536 + 0.5)),
-          share(static_cast<std::uint32_t>(real(drawing.share) * 65536 + 0.5)), blend(drawing.blend) {
+          blend(drawing.blend) {
         const auto [x, y] = area(drawing, width, height);
         if (opacity == 0 || x.first >= x.last || y.first >= y.last) return;
         first = x.first;
@@ -175,6 +175,38 @@ struct Ready {
             out[i] = opacity == 65536 ? pixel | 0xff000000 : mixed(curve, out[i], pixel, opacity);
         }
     }
+};
+
+// The share of the second picture of a crossfade at each pixel.
+class Shares {
+public:
+    Shares(const Drawing& drawing, int width, int height)
+        : wipe_(drawing.wipe), height_(height), share_(real(drawing.share)), all_(static_cast<std::uint32_t>(share_ * 65536 + 0.5)) {
+        if (wipe_ == Drawing::Wipe::Right || wipe_ == Drawing::Wipe::Left)
+            for (int x = 0; x < width; ++x) across_.push_back(at(x, width, wipe_ == Drawing::Wipe::Left));
+    }
+    // Mixes a row with that of the second picture.
+    void mix(const Curve& curve, int y, std::uint32_t* row, const std::uint32_t* second, std::size_t columns) const {
+        const bool same = across_.empty();
+        const std::uint32_t whole = wipe_ == Drawing::Wipe::None || !same ? all_ : at(y, height_, wipe_ == Drawing::Wipe::Up);
+        for (std::size_t x = 0; x < columns; ++x) {
+            const std::uint32_t share = same ? whole : across_[x];
+            if (share == 65536) row[x] = second[x];
+            else if (share) row[x] = mixed(curve, row[x], second[x], share);
+        }
+    }
+
+private:
+    std::uint32_t at(int pixel, int count, bool back) const {
+        constexpr double soft = .02;
+        const double place = (pixel + .5) / count;
+        return static_cast<std::uint32_t>(std::clamp((share_ * (1 + soft) - (back ? 1 - place : place)) / soft, 0., 1.) * 65536 + 0.5);
+    }
+    Drawing::Wipe wipe_;
+    int height_;
+    double share_;
+    std::uint32_t all_;
+    std::vector<std::uint32_t> across_;
 };
 
 using Light = std::array<float, 3>;
@@ -286,7 +318,11 @@ Image compose(std::span<const Drawing> drawings, int width, int height) {
         if (some.empty()) return;
         std::vector<Ready> ready;
         ready.reserve(some.size());
-        for (const auto& drawing : some) ready.emplace_back(drawing, width, height);
+        std::vector<Shares> shares;
+        for (const auto& drawing : some) {
+            ready.emplace_back(drawing, width, height);
+            shares.emplace_back(drawing, width, height);
+        }
         const int workers = workersFor(onto.pixels.size());
         // One row for each worker: the background of the first picture of a crossfade.
         std::vector<std::uint32_t> backgrounds(columns * static_cast<std::size_t>(workers));
@@ -300,7 +336,7 @@ Image compose(std::span<const Drawing> drawings, int width, int height) {
                     continue;
                 }
                 ready[i].draw(curve, y, background);
-                for (std::size_t x = 0; x < columns; ++x) row[x] = mixed(curve, row[x], background[x], ready[i].share);
+                shares[i].mix(curve, y, row, background, columns);
             }
         });
     };
@@ -318,10 +354,10 @@ Image compose(std::span<const Drawing> drawings, int width, int height) {
                 Image second = canvas;
                 one(canvas, drawings[i]);
                 one(second, drawings[i + 1]);
-                const auto share = static_cast<std::uint32_t>(real(drawings[i + 1].share) * 65536 + 0.5);
+                const Shares shares(drawings[i + 1], width, height);
                 forRows(height, workersFor(canvas.pixels.size()), [&](int y, int) {
-                    for (std::size_t at = static_cast<std::size_t>(y) * columns, end = at + columns; at < end; ++at)
-                        canvas.pixels[at] = mixed(curve, canvas.pixels[at], second.pixels[at], share);
+                    const std::size_t at = static_cast<std::size_t>(y) * columns;
+                    shares.mix(curve, y, canvas.pixels.data() + at, second.pixels.data() + at, columns);
                 });
             } else {
                 hide(curve, canvas, drawings[i]);

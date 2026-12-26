@@ -570,6 +570,51 @@
         <source>The speed changes evenly from the start to the end of the clip. Cut the clip first to change only a part of it</source>
         <translation>La velocidad cambia de forma regular del principio al final del clip. Corta antes el clip para cambiar solo una parte</translation>
     </message>
+    <message>
+        <source>Transition</source>
+        <translation>Transición</translation>
+    </message>
+    <message>
+        <source>Mix</source>
+        <comment>both pictures</comment>
+        <translation>Mezcla</translation>
+    </message>
+    <message>
+        <source>Uncover to the right</source>
+        <translation>Descubrir hacia la derecha</translation>
+    </message>
+    <message>
+        <source>Uncover to the left</source>
+        <translation>Descubrir hacia la izquierda</translation>
+    </message>
+    <message>
+        <source>Uncover downward</source>
+        <translation>Descubrir hacia abajo</translation>
+    </message>
+    <message>
+        <source>Uncover upward</source>
+        <translation>Descubrir hacia arriba</translation>
+    </message>
+    <message>
+        <source>Push to the right</source>
+        <translation>Empujar hacia la derecha</translation>
+    </message>
+    <message>
+        <source>Push to the left</source>
+        <translation>Empujar hacia la izquierda</translation>
+    </message>
+    <message>
+        <source>Push downward</source>
+        <translation>Empujar hacia abajo</translation>
+    </message>
+    <message>
+        <source>Push upward</source>
+        <translation>Empujar hacia arriba</translation>
+    </message>
+    <message>
+        <source>How this picture takes the place of the one before it during the crossfade</source>
+        <translation>Cómo esta imagen sustituye a la anterior durante el fundido encadenado</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>

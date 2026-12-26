@@ -238,6 +238,14 @@ std::string text(const Grade& grade) {
 
 constexpr std::array<std::string_view, 5> blends{"normal", "screen", "add", "multiply", "overlay"}; // in the order of Blend
 
+// In the order of Crossing.
+constexpr std::array<std::string_view, 9> crossings{"mix", "wipe-right", "wipe-left", "wipe-down", "wipe-up", "push-right", "push-left", "push-down", "push-up"};
+
+std::string text(Crossing crossing) {
+    if (crossing == Crossing::Mix) return {};
+    return ",\"crossing\":" + quoted(crossings.at(static_cast<std::size_t>(crossing)));
+}
+
 std::string text(Blend blend) {
     if (blend == Blend::Normal) return {};
     return ",\"blend\":" + quoted(blends.at(static_cast<std::size_t>(blend)));
@@ -253,7 +261,7 @@ std::string text(const Clip& clip) {
            ",\"asset\":" + std::to_string(clip.asset.value) + ",\"start\":" + std::to_string(clip.frames.start) +
            ",\"end\":" + std::to_string(clip.frames.end) + ",\"in\":" + text(clip.sourceIn) +
            ",\"speed\":" + text(clip.speed) + (clip.ramp == Rational{0} ? "" : ",\"ramp\":" + text(clip.ramp)) + ",\"reversed\":" + (clip.reversed ? "true" : "false") +
-           text(clip.placement) + text(clip.levels) + text(clip.text) + text(clip.cover) + text(clip.path) + (clip.smooth ? ",\"smooth\":true" : "") + text(clip.grade) + text(clip.blend) + text(clip.look) + "}";
+           text(clip.placement) + text(clip.levels) + text(clip.text) + text(clip.cover) + text(clip.path) + (clip.smooth ? ",\"smooth\":true" : "") + text(clip.grade) + text(clip.blend) + text(clip.crossing) + text(clip.look) + "}";
 }
 
 std::string text(const std::optional<Clip>& clip) { return clip ? text(*clip) : "null"; }
@@ -344,6 +352,13 @@ Grade grade(const Json& json) {
             curves(found)};
 }
 
+Crossing crossing(const Json& json) {
+    if (!json.has("crossing")) return Crossing::Mix;
+    const auto found = std::find(crossings.begin(), crossings.end(), json["crossing"].as<std::string>());
+    if (found == crossings.end()) throw Malformed();
+    return static_cast<Crossing>(found - crossings.begin());
+}
+
 Blend blend(const Json& json) {
     if (!json.has("blend")) return Blend::Normal;
     const auto found = std::find(blends.begin(), blends.end(), json["blend"].as<std::string>());
@@ -373,7 +388,8 @@ Clip clip(const Json& json) {
             grade(json),
             blend(json),
             look(json),
-            json.has("ramp") ? json["ramp"].rational() : Rational{0}};
+            json.has("ramp") ? json["ramp"].rational() : Rational{0},
+            crossing(json)};
 }
 
 std::optional<Clip> optionalClip(const Json& json) {

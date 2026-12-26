@@ -2487,6 +2487,39 @@ int main(int argc, char** argv) {
         for (const int frame : {20, 21, 22, 23}) // bit 5 is white in pictures 60 to 63 and black in 8 to 11
             CHECK(std::abs(light(frame) - (1 - (frame - 20 + .5) / 9)) <= 0.02);
         save("window-crossfade.png");
+        { // Other ways to the next picture. Halfway, 12 comes and 64 goes. Each bit is a block, see fixture.hpp.
+            auto* way = named(window->contentItem(), QStringLiteral("crossing"));
+            tab("time");
+            CHECK(way && way->isVisible() && way->property("currentIndex") == 0);
+            const auto turn = [&](Crossing crossing) {
+                timeline->setCrossing(static_cast<int>(crossing));
+                CHECK(clips(editor, 1)[1].crossing == crossing && way->property("currentIndex") == static_cast<int>(crossing));
+                return goTo(24);
+            };
+            CHECK(turn(Crossing::WipeRight) == 64 + 12 && turn(Crossing::WipeLeft) == 0 && turn(Crossing::WipeDown) == 12 && turn(Crossing::WipeUp) == 64);
+            save("window-wipe.png");
+            const auto bright = [&](double x, double y) { // in pixels of the canvas
+                const QImage grabbed = window->grabWindow();
+                const QSizeF size = QSizeF(fixtureWidth, fixtureHeight).scaled(preview->size(), Qt::KeepAspectRatio);
+                const QPointF corner = preview->mapToScene({(preview->width() - size.width()) / 2, (preview->height() - size.height()) / 2});
+                return grabbed.pixelColor(((corner + QPointF(x, y) * size.width() / fixtureWidth) * grabbed.devicePixelRatio()).toPoint()).lightness();
+            };
+            const double wide = fixtureWidth / 2., high = fixtureHeight / 2.; // how far both have gone
+            turn(Crossing::PushLeft);
+            CHECK(bright(112 + wide, 48) > 190 && bright(240 - wide, 48) > 190 && bright(208 - wide, 48) < 60);
+            turn(Crossing::PushRight);
+            CHECK(bright(240 - wide, 48) < 60 && bright(208 - wide, 48) < 60 && bright(48 + wide, 48) < 60);
+            turn(Crossing::PushUp);
+            CHECK(bright(112, 48 + high) > 190 && bright(48, 48 + high) < 60);
+            turn(Crossing::PushDown);
+            CHECK(bright(240, 48 + high) > 190 && bright(112, 48 + high) < 60);
+            save("window-push.png");
+            CHECK(goTo(19) == 59 && goTo(29) == 17); // nothing before and after
+            timeline->setCrossing(9);
+            CHECK(clips(editor, 1)[1].crossing == Crossing::PushDown);
+            for (int i = 0; i < 8; ++i) CHECK(editor.undo());
+            CHECK(clips(editor, 1)[1].crossing == Crossing::Mix && clips(editor, 1)[1].levels.crossfade == 9);
+        }
         CHECK(goTo(29) == 17 && goTo(19) == 59);
         // Not possible at the first clip, and the window says why.
         QTest::mouseClick(window, Qt::LeftButton, {}, at(15, 1));

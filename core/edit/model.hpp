@@ -138,6 +138,10 @@ struct Look {
 // blended() in compose.cpp defines them. What is below everything is black.
 enum class Blend { Normal, Screen, Add, Multiply, Overlay };
 
+// How a clip takes the place of the one before it during levels.crossfade. A wipe uncovers
+// it in that direction, and a push moves both of them that way. Sounds always mix.
+enum class Crossing { Mix, WipeRight, WipeLeft, WipeDown, WipeUp, PushRight, PushLeft, PushDown, PushUp };
+
 // One point of a movement. It belongs to a moment of the source, so it stays with what
 // the picture shows when the clip is cut, trimmed, reversed or played faster.
 struct Pose {
@@ -170,6 +174,7 @@ struct Clip {
     // What each frame adds to the speed, which is the one at the start. So the speed changes
     // evenly, and both parts of a cut clip go on as before. Also below zero.
     Rational ramp{0};
+    Crossing crossing = Crossing::Mix; // pictures, texts and covers. Only seen with a crossfade
     friend bool operator==(const Clip&, const Clip&) = default;
 };
 

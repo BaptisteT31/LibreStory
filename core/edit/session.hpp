@@ -99,10 +99,12 @@ struct PlaceLike { ClipId like; };
 struct StyleClips { std::vector<std::pair<TrackKind, Clip>> like; std::vector<ClipId> clips; };
 // Of pictures that come from a file. An empty look takes it away.
 struct SetLook { std::vector<ClipId> clips; Look look; };
+// How this picture follows the one before it. Linked clips stay as they are.
+struct SetCrossing { ClipId clip; Crossing crossing; };
 // Of pictures and texts.
 struct SetBlend { std::vector<ClipId> clips; Blend blend; };
 using Command = std::variant<std::vector<InsertClip>, RemoveClip, CutParts, CloseGap, MoveClip, LinkClips, SplitClip,
-                             TrimHead, TrimTail, RollTail, SlideClip, SlipClip, SpeedClip, RampClip, FreezeFrame, HoldClip, PlaceClip, SetVolume, SetLowCut, SetDenoise, SetTone, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip, SetGrade, SetLook, SetBlend, PlaceLike, StyleClips>;
+                             TrimHead, TrimTail, RollTail, SlideClip, SlipClip, SpeedClip, RampClip, FreezeFrame, HoldClip, PlaceClip, SetVolume, SetLowCut, SetDenoise, SetTone, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip, SetGrade, SetLook, SetBlend, SetCrossing, PlaceLike, StyleClips>;
 
 // Both sides even and from 16 to 16384 pixels.
 bool possibleCanvas(std::int32_t width, std::int32_t height);
