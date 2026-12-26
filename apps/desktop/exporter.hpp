@@ -5,8 +5,10 @@
 #include <QUrl>
 #include <atomic>
 #include <deque>
+#include <optional>
 
 #include "apps/desktop/editor.hpp"
+#include "platform/windows/activity.hpp"
 
 namespace librestory {
 
@@ -101,6 +103,7 @@ private:
     std::filesystem::path current_; // the file that is being written
     int done_ = 0;                  // since nothing was running, and what went wrong
     QStringList problems_;
+    std::optional<LongWork> work_; // while it is running
     std::uint64_t number_ = 0; // of the newest export, so that older ones stay silent
     std::jthread worker_;      // last, so that it stops first
 };

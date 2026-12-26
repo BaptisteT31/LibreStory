@@ -403,6 +403,7 @@ void findsRecentProjects(const std::shared_ptr<Files>& files) {
 int main(int argc, char** argv) {
     QGuiApplication app(argc, argv);
     QGuiApplication::setFont(QFont(QStringLiteral("Segoe UI"), 9));
+    keepFullSpeed(); // a test has no window, so Windows would slow it down
     mediaServices() = [] { return startService(MEDIA_PROGRAM); }; // fails for files with certain names
     qmlRegisterType<Timeline>("LibreStory", 1, 0, "Timeline");
     qmlRegisterType<Preview>("LibreStory", 1, 0, "Preview");
@@ -1540,7 +1541,7 @@ int main(int argc, char** argv) {
             CHECK(all.left == Rational(1, 2) && all.scale > fitted.scale && all.y == Rational{0});
             save("window-fill.png");
             // The export has no gap at the top and the bottom either. The sides go beyond the canvas.
-            CHECK(exporter->start(url("filled.mkv"), 0, 1, 0, 2));
+            CHECK(LongWork::count() == 0 && exporter->start(url("filled.mkv"), 0, 1, 0, 2) && LongWork::count() == 1);
             wait([&] { return !exporter->running(); });
             auto result = std::move(VideoReader::open(file("filled.mkv"), 0)).value();
             const auto covered = toImage(*result.read(0), result.info(), 160, 320);
@@ -1970,7 +1971,7 @@ int main(int argc, char** argv) {
             const auto music = clips(editor, editor.sequence()->tracks.size() - 1)[0].id;
             CHECK(editor.apply(SetUnder{{music}, 12}));
             const std::size_t tracks = editor.sequence()->tracks.size();
-            CHECK(speech->start() && !speech->start() && speech->running());
+            CHECK(speech->start() && !speech->start() && speech->running() && LongWork::count() == 1);
             wait([&] { return !speech->running(); });
             CHECK(editor.sequence()->tracks.size() == tracks + 1 && speech->message().contains(QStringLiteral("2 subtitle")));
             const auto cues = clips(editor, tracks);
@@ -1992,7 +1993,7 @@ int main(int argc, char** argv) {
             save("window-speech.png");
             CHECK(QMetaObject::invokeMethod(dialog, "close"));
             wait([&] { return !dialog->property("visible").toBool(); });
-            CHECK(!speech->running() && speech->message().isEmpty() && editor.sequence() == now);
+            CHECK(!speech->running() && speech->message().isEmpty() && editor.sequence() == now && LongWork::count() == 0);
             listener.hang = -1;
             CHECK(speech->start() && editor.setMarker(1, QStringLiteral("x")));
             wait([&] { return !speech->running(); });

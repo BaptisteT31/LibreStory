@@ -200,6 +200,7 @@ void Exporter::launch(Job job) {
     job.number = ++number_;
     current_ = job.file;
     running_ = true;
+    if (!work_) work_.emplace();
     message_ = tr("Exporting %1: %2 %").arg(shown(job.file)).arg(0);
     Q_EMIT changed();
     worker_ = std::jthread([this, job = std::move(job)](std::stop_token stop) mutable { work(std::move(job), stop); });
@@ -210,6 +211,7 @@ void Exporter::cancel() {
     worker_.request_stop();
     ++number_;
     running_ = false;
+    work_.reset();
     done_ = 0;
     message_ = waiting_.empty() ? tr("Export stopped") : tr("Export stopped, and %n waiting", nullptr, waiting());
     waiting_.clear();
@@ -230,6 +232,7 @@ void Exporter::report(const Job& job, bool finished, bool success, const QString
                 return launch(std::move(next));
             }
             running_ = false;
+            work_.reset();
             refusal_ = {};
             message_ = done_ == 1 ? text : tr("%1 of %2 exports are finished").arg(done_ - problems_.size()).arg(done_);
             if (done_ > 1) for (const QString& problem : problems_) message_ += QStringLiteral(". ") + problem;

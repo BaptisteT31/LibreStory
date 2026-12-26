@@ -189,6 +189,7 @@ void languages(const QDir& place) {
 int main(int argc, char** argv) {
     QGuiApplication app(argc, argv);
     QGuiApplication::setFont(QFont(QStringLiteral("Segoe UI"), 9));
+    keepFullSpeed();
     mediaServices() = [] { return startService(MEDIA_PROGRAM); };
     qmlRegisterType<Timeline>("LibreStory", 1, 0, "Timeline");
     qmlRegisterType<Preview>("LibreStory", 1, 0, "Preview");

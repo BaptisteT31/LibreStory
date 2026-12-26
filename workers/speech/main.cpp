@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Writes down what a voice says, in a process of its own. Not started by hand.
-#include <windows.h>
 
 #include <algorithm>
 #include <cctype>
@@ -106,9 +105,6 @@ std::string hear(parakeet_context& model, const std::vector<float>& sound) {
 int main() {
     const auto end = ServiceEnd::connect(commandLine());
     if (!end) return 1;
-    // Windows slows down programs without a window, here by five times and more.
-    PROCESS_POWER_THROTTLING_STATE speed{PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, 0};
-    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &speed, sizeof speed);
     parakeet_log_set([](ggml_log_level, const char*, void*) {}, nullptr);
 
     Model model;

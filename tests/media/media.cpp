@@ -39,7 +39,7 @@ int videoStream(const fs::path& path) {
 }
 
 // Every picture must be the requested one, whatever came before.
-// A busy GPU can take seconds to start. These tests are about the pictures.
+// A busy GPU can take seconds to start, and a busy processor needed 15 for one picture. These tests are about the pictures.
 constexpr ReadLimits patient{.request = std::chrono::minutes{1}};
 
 void exact(const fs::path& path, std::size_t count, int first = 0, const Decoding& decoding = {}) {
@@ -76,10 +76,20 @@ std::vector<std::int64_t> regular(int count, std::int64_t step, std::int64_t ori
     return times;
 }
 
+// Tells why, instead of an exception that does not.
+template <class T>
+T must(Result<T> result, const char* what) {
+    if (!result) {
+        std::fprintf(stderr, "%s: %s\n", what, name(result.error()).data());
+        std::exit(1);
+    }
+    return std::move(result).value();
+}
+
 // The GPU must return the same samples as the CPU, also after it fails.
 void sameAsSoftware(const fs::path& path, const Decoding& decoding) {
-    auto hard = std::move(VideoReader::open(path, videoStream(path), {}, patient, decoding)).value();
-    auto soft = std::move(VideoReader::open(path, videoStream(path))).value();
+    auto hard = must(VideoReader::open(path, videoStream(path), {}, patient, decoding), "open on the GPU");
+    auto soft = must(VideoReader::open(path, videoStream(path), {}, patient), "open on the CPU");
     const auto compare = [&](std::size_t index) {
         const auto a = hard.read(index), b = soft.read(index);
         CHECK(a && b && a->width == b->width && a->height == b->height);
@@ -108,16 +118,17 @@ void sameAsSoftware(const fs::path& path, const Decoding& decoding) {
 
 // What the GPU converts looks like what the CPU converts, also after it fails.
 void sameColors(const fs::path& path, const Decoding& decoding) {
-    auto hard = std::move(VideoReader::open(path, videoStream(path), {}, patient, decoding)).value();
-    auto soft = std::move(VideoReader::open(path, videoStream(path))).value();
+    auto hard = must(VideoReader::open(path, videoStream(path), {}, patient, decoding), "open on the GPU");
+    auto soft = must(VideoReader::open(path, videoStream(path), {}, patient), "open on the CPU");
     // Not below 33 pixels: there the CPU is up to 17 levels away from the exact
     // result in a corner, and the GPU half a level.
     const bool hdr = soft.info().transfer == "smpte2084" || soft.info().transfer == "arib-std-b67";
     CHECK(hdr == (path.filename().string().starts_with("colors-pq") || path.filename().string().starts_with("colors-hlg")));
     ImageConverter converter;
     const auto compare = [&](std::size_t index, int width, int height) {
-        const auto want = converter(*soft.read(index), soft.info(), width, height);
+        const auto want = converter(must(soft.read(index), "read on the CPU"), soft.info(), width, height);
         const auto got = hard.show(index, width, height);
+        if (!got) std::fprintf(stderr, "show on the GPU: %s\n", name(got.error()).data());
         CHECK(want && got && got->width == want->width && got->height == want->height);
         std::size_t far = 0;
         for (std::size_t i = 0; i < want->pixels.size(); ++i) {
