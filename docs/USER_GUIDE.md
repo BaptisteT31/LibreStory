@@ -2,7 +2,7 @@
 
 How to make a first edit with LibreStory, from a recording to a video file. There is no installer yet, so [build the desktop window](../CONTRIBUTING.md#build-the-desktop-window) first. The same page shows how to make a folder that starts with a double click.
 
-In the editor, press `F1` for the full list of keys.
+In the editor, press `F1` for the full list of keys. To change the language, click its name at the bottom of the window. English, French, German, Italian and Spanish are there, and you can [add another one](../CONTRIBUTING.md#translate-the-interface). This guide uses the English names.
 
 ## Make a first edit
 

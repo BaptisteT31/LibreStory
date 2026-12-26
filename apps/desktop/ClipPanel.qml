@@ -16,6 +16,7 @@ Item {
     required property Preview preview
     signal silencesAsked
 
+    readonly property var lists: [target] // see speak in Main.qml
     readonly property var values: Object.assign({}, timeline.placement, timeline.levels, timeline.cover, timeline.grade)
     readonly property bool some: values.fadeIn !== undefined // a clip is selected
     readonly property bool text: timeline.text.clip !== undefined
@@ -446,6 +447,7 @@ Item {
                         // In the order of Blend.
                         model: [qsTr("Normal"), qsTr("Screen"), qsTr("Add"), qsTr("Multiply"), qsTr("Overlay")]
                         currentIndex: panel.timeline.blend
+                        onModelChanged: currentIndex = Qt.binding(() => panel.timeline.blend) // names in another language
                         ToolTip.visible: hovered && !popup.visible
                         ToolTip.delay: 300
                         ToolTip.text: qsTr("How this picture meets the tracks below. Screen and Add hide its black, for fire, smoke and light. Multiply hides its white, for a drawing on paper. Overlay adds contrast, for a texture")

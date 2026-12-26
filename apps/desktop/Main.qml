@@ -74,6 +74,18 @@ ApplicationWindow {
         property real tracks: 0 // as high as the tracks need
     }
 
+    Languages { id: languages }
+    // Shows the interface in another language, at once and without losing the edit.
+    function speak(code) {
+        const lists = [format, quality, loudness, part, ...placing.lists]; // new names start at the first one again
+        const kept = lists.map(list => list.currentIndex);
+        languages.chosen = code;
+        lists.forEach((list, i) => list.currentIndex = kept[i]);
+        shape.refresh();
+        soundDevice.refresh();
+        window.editor.tell(""); // the last message was in the other language
+    }
+
     Shortcut { sequences: [StandardKey.Undo]; onActivated: window.editor.undo() }
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; onActivated: window.editor.redo() }
     Shortcut { sequences: [StandardKey.Save]; onActivated: window.editor.save() }
@@ -378,7 +390,7 @@ ApplicationWindow {
                 ["E", qsTr("Move the nearest cut to the playhead. With the mouse, drag it with Alt")],
                 ["X, C", qsTr("Show an earlier or later part of the file in the same place, by one frame or ten with Shift. With the mouse, drag the clip with Alt")],
                 ["D, F", qsTr("Move the clip earlier or later between the two that touch it, by one frame or ten with Shift. They give way")],
-                [qsTr("Delete"), qsTr("Delete the selected clip. With Shift, close the gap too")],
+                [qsTr("Delete", "key"), qsTr("Delete the selected clip. With Shift, close the gap too")],
                 ["T", qsTr("Add a text at the playhead")],
                 ["B", qsTr("Add a blur at the playhead")],
                 ["M", qsTr("Add or remove a marker at the playhead")],
@@ -444,7 +456,7 @@ ApplicationWindow {
         Entry { objectName: "paste"; text: qsTr("Paste here"); keys: qsTr("Ctrl+V"); enabled: timeline.canPaste && !window.editor.readOnly; onTriggered: timeline.paste() }
         Entry { objectName: "pasteSettings"; text: qsTr("Paste only the settings"); keys: qsTr("Ctrl+Shift+V"); enabled: timeline.canPaste && actions.any; onTriggered: timeline.pasteSettings() }
         MenuSeparator {}
-        Entry { text: qsTr("Delete"); keys: qsTr("Delete"); enabled: actions.any; onTriggered: timeline.removeSelected() }
+        Entry { text: qsTr("Delete"); keys: qsTr("Delete", "key"); enabled: actions.any; onTriggered: timeline.removeSelected() }
         Entry {
             objectName: "deleteClose"
             text: timeline.gapSelected ? qsTr("Close the gap") : qsTr("Delete and close the gap")
@@ -606,6 +618,7 @@ ApplicationWindow {
                 onClicked: timeline.toggleMarker()
             }
             Tool {
+                objectName: "addTrack"
                 text: qsTr("Track")
                 symbol: "track"
                 brief: bar.brief
@@ -1488,6 +1501,35 @@ ApplicationWindow {
                 visible: exporter.running
                 text: exporter.waiting > 0 ? qsTr("Stop all exports") : qsTr("Stop export")
                 onClicked: exporter.cancel()
+            }
+            Tool {
+                id: language
+                objectName: "language"
+                Layout.fillHeight: true
+                implicitHeight: 28
+                flat: true
+                symbol: "globe"
+                text: languages.list.find(one => one.code === languages.current)?.name ?? "English"
+                hint: qsTr("Language of the interface")
+                onClicked: languageMenu.popup(language, 0, -languageMenu.implicitHeight - 2)
+                List {
+                    id: languageMenu
+                    objectName: "languageMenu"
+                    Entry { text: qsTr("As on this computer"); keys: languages.chosen === "" ? "✓" : ""; onTriggered: Qt.callLater(window.speak, "") }
+                    MenuSeparator {}
+                    Instantiator {
+                        model: languages.list
+                        delegate: Entry {
+                            required property var modelData
+                            objectName: "language_" + modelData.code
+                            text: modelData.name
+                            keys: languages.chosen === modelData.code ? "✓" : ""
+                            onTriggered: Qt.callLater(window.speak, modelData.code)
+                        }
+                        onObjectAdded: (index, object) => languageMenu.insertItem(index + 2, object)
+                        onObjectRemoved: (index, object) => languageMenu.removeItem(object)
+                    }
+                }
             }
             Tool {
                 objectName: "showKeys"

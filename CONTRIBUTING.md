@@ -10,6 +10,7 @@ LibreStory is in early development and open to contributions of every size. You 
 | Report a bug | Open a **Bug report** with the steps. |
 | Suggest a feature | Read the [roadmap](ROADMAP.md), then open a **Proposal**. |
 | Improve the documentation | Open a pull request. Small fixes need no issue. |
+| Translate the interface | Correct a language or [add one](#translate-the-interface). |
 | Write code | Follow [your first change](#your-first-change). |
 
 All of these start from [a new issue](https://github.com/BaptisteT31/LibreStory/issues/new/choose) or a pull request. Please write in English if you can. French is fine too.
@@ -38,6 +39,25 @@ No checks run on GitHub yet. Run `ctest` yourself and put the result in the pull
 | `scripts/` | Build, packaging and repository checks |
 | `docs/` | User guide, design, measurements and decisions |
 | `experiments/` | Trials that came before the editor. They are not part of it. |
+
+## Translate the interface
+
+Each file in [apps/desktop/languages](apps/desktop/languages) is one language, named after its code: `librestory_fr.ts` is French. The program finds them by itself, so a new language needs no code.
+
+1. Create the file, here for Portuguese. This needs [Qt](#build-the-desktop-window) for its tool `lupdate`.
+
+   ```powershell
+   python scripts/translations.py --add pt
+   ```
+
+2. Open the file with Qt Linguist, which comes with Qt, or with any text editor. Write each translation between `<translation>` and `</translation>`, and remove `type="unfinished"`. A text without a translation is shown in English, so you can start with a part.
+3. Keep `%1`, `%2` and `%n`. The program puts names and numbers there, and you can change their order. A text with `%n` has one line for each plural of your language.
+4. Keep the words short for the names of buttons and values, because they have little room.
+5. Build the desktop window and choose the language at the bottom of the window. Run `ctest`, which finds a lost `%1`, and open a pull request.
+
+To correct a language, change its file. If you do not use Git, open an issue with the text and your correction.
+
+**When you write code:** write each text for people in English inside `qsTr()` in QML or `tr()` in C++. Use whole sentences with `%1`, and never join pieces, because the order of the words differs. Use `%n` for counts. Then run `python scripts/translations.py`, which adds the new texts to every file. Translate those that you can. The others stay in English until somebody does, and `scripts/package.py` lists them, so that a release has no gap.
 
 ## Build and test on Windows
 
