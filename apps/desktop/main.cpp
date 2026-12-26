@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include <QCommandLineParser>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QSettings>
@@ -19,7 +20,14 @@ int main(int argc, char** argv) {
     QGuiApplication::setApplicationName(QStringLiteral("LibreStory"));
     QGuiApplication::setOrganizationName(QStringLiteral("LibreStory"));
     QSettings::setDefaultFormat(QSettings::IniFormat); // a file in the roaming folder of the user
-    const std::filesystem::path cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation).toStdWString();
+    QCommandLineParser options;
+    const QCommandLineOption own(QStringLiteral("settings"), QStringLiteral("Keep the settings and the cache in this folder."), QStringLiteral("folder"));
+    options.addOption(own);
+    options.addPositionalArgument(QStringLiteral("project"), QStringLiteral("The folder of a project to open."));
+    options.process(app);
+    const QString apart = options.value(own);
+    if (!apart.isEmpty()) QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, apart);
+    const std::filesystem::path cache = (apart.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation) : apart + QStringLiteral("/cache")).toStdWString();
     Waveforms::store() = cache / "sounds";
     Editor::posters() = cache / "projects";
     qmlRegisterType<Timeline>("LibreStory", 1, 0, "Timeline");
@@ -35,7 +43,7 @@ int main(int argc, char** argv) {
     Languages::start();
     const PlaybackPriority priority; // this thread moves the picture
     Editor editor(std::make_shared<WindowsFiles>());
-    if (app.arguments().size() > 1) editor.openProject(QUrl::fromLocalFile(app.arguments().at(1)));
+    if (const QStringList projects = options.positionalArguments(); !projects.isEmpty()) editor.openProject(QUrl::fromLocalFile(projects.front()));
     QQmlApplicationEngine engine;
     engine.setInitialProperties({{QStringLiteral("editor"), QVariant::fromValue(&editor)}});
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
