@@ -95,7 +95,10 @@ Timeline::Timeline(QQuickItem* parent) : QQuickItem(parent) {
     setAcceptedMouseButtons(Qt::LeftButton);
     setClip(true);
     setActiveFocusOnTab(true);
-    connect(&thumbnails_, &Thumbnails::grown, this, [this] { update(); });
+    connect(&thumbnails_, &Thumbnails::grown, this, [this] {
+        update();
+        if (!posted_) poster();
+    });
     connect(&waveforms_, &Waveforms::grown, this, [this] {
         update();
         const auto current = chosen();
@@ -123,6 +126,7 @@ void Timeline::refresh() {
         scroll_ = 0;
         waveforms_.clear();
         thumbnails_.clear();
+        posted_ = false;
     }
     listen();
     // The closed gap is gone, and a new one at the same place was not chosen.
@@ -1626,6 +1630,24 @@ void Timeline::goToEdit(int direction) {
             offer(clip.frames.end);
         }
     if (best) goTo(*best);
+}
+
+qreal Timeline::length() const {
+    const auto sequence = editor_ ? editor_->sequence() : nullptr;
+    return sequence ? static_cast<qreal>(lengthOf(*sequence)) / framesPerSecond() : 0;
+}
+
+void Timeline::poster() {
+    if (const auto sequence = editor_ ? editor_->sequence() : nullptr)
+        for (const auto& track : sequence->tracks)
+            for (const Clip& clip : track->clips)
+                if (track->kind == TrackKind::Video && !clip.cover && clip.text.content.empty())
+                    if (const auto key = thumbnailOf(QString::fromStdString(sequence->assets.at(clip.asset).file)))
+                        if (const QImage image = thumbnails_.nearest(*key); !image.isNull()) {
+                            editor_->keepPoster(image);
+                            posted_ = true;
+                            return;
+                        }
 }
 
 void Timeline::goToEnd() {

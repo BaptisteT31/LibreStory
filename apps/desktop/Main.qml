@@ -9,9 +9,9 @@ import LibreStory
 ApplicationWindow {
     id: window
     width: 1100
-    height: 680
+    height: 740
     minimumWidth: 780
-    minimumHeight: 420
+    minimumHeight: 480
     visible: true
     title: window.editor.open ? window.editor.name + " - LibreStory" : "LibreStory"
     color: "#15191e"
@@ -70,7 +70,7 @@ ApplicationWindow {
         id: panels
         category: "panels"
         property real media: 200
-        property real fields: 290
+        property real values: 310 // "fields" was narrower, for a panel without sliders
         property real tracks: 0 // as high as the tracks need
     }
 
@@ -361,7 +361,7 @@ ApplicationWindow {
                 [qsTr("Space"), qsTr("Play or pause")],
                 [qsTr("Left, Right"), qsTr("One frame back or forward, ten with Shift")],
                 [qsTr("Page Up, Page Down"), qsTr("Previous or next start or end of a clip")],
-                [qsTr("G"), qsTr("Go to a time, such as 1:15.5, +2 or 120f for a frame")],
+                ["G", qsTr("Go to a time, such as 1:15.5, +2 or 120f for a frame")],
                 [qsTr("Home, End"), qsTr("Start or end of the edit")],
                 [qsTr("Ctrl+Left, Ctrl+Right"), qsTr("Previous or next marker")],
                 [qsTr("Up, Down"), qsTr("Select the clip or the gap under the playhead, line by line. With Shift, add the clip")],
@@ -372,21 +372,21 @@ ApplicationWindow {
                 [qsTr("Enter"), qsTr("Change the values of the selected clip. Escape comes back")],
                 [qsTr("Alt+Left, Alt+Right"), qsTr("Move the selected clip by one frame, by ten with Shift")],
                 [qsTr("Alt+Up, Alt+Down"), qsTr("Move the selected clip to the track above or below")],
-                [qsTr("S"), qsTr("Split the selected clip at the playhead")],
-                [qsTr("H"), qsTr("Hold the picture at the playhead for two seconds. What follows moves")],
-                [qsTr("Q, W"), qsTr("Bring the start or the end of the selected clip to the playhead")],
-                [qsTr("E"), qsTr("Move the nearest cut to the playhead. With the mouse, drag it with Alt")],
-                [qsTr("X, C"), qsTr("Show an earlier or later part of the file in the same place, by one frame or ten with Shift. With the mouse, drag the clip with Alt")],
-                [qsTr("D, F"), qsTr("Move the clip earlier or later between the two that touch it, by one frame or ten with Shift. They give way")],
+                ["S", qsTr("Split the selected clip at the playhead")],
+                ["H", qsTr("Hold the picture at the playhead for two seconds. What follows moves")],
+                ["Q, W", qsTr("Bring the start or the end of the selected clip to the playhead")],
+                ["E", qsTr("Move the nearest cut to the playhead. With the mouse, drag it with Alt")],
+                ["X, C", qsTr("Show an earlier or later part of the file in the same place, by one frame or ten with Shift. With the mouse, drag the clip with Alt")],
+                ["D, F", qsTr("Move the clip earlier or later between the two that touch it, by one frame or ten with Shift. They give way")],
                 [qsTr("Delete"), qsTr("Delete the selected clip. With Shift, close the gap too")],
-                [qsTr("T"), qsTr("Add a text at the playhead")],
-                [qsTr("B"), qsTr("Add a blur at the playhead")],
-                [qsTr("M"), qsTr("Add or remove a marker at the playhead")],
-                [qsTr("V"), qsTr("Show or hide the histogram on the picture")],
-                [qsTr("I, O"), qsTr("Mark the first or the last frame to export. Escape removes the marks")],
-                [qsTr("+, -"), qsTr("Zoom in or out on the timeline")],
+                ["T", qsTr("Add a text at the playhead")],
+                ["B", qsTr("Add a blur at the playhead")],
+                ["M", qsTr("Add or remove a marker at the playhead")],
+                ["V", qsTr("Show or hide the histogram on the picture")],
+                ["I, O", qsTr("Mark the first or the last frame to export. Escape removes the marks")],
+                ["+, -", qsTr("Zoom in or out on the timeline")],
                 [qsTr("Shift and the wheel"), qsTr("Show other tracks, if they do not all fit")],
-                [qsTr("Z"), qsTr("Show the whole edit")],
+                ["Z", qsTr("Show the whole edit")],
                 [qsTr("Menu, Shift+F10"), qsTr("Open the menu of the selected clip")],
                 [qsTr("Ctrl+N, Ctrl+O, Ctrl+S"), qsTr("New project, open, save")],
                 [qsTr("Ctrl+I, Ctrl+E"), qsTr("Import, export")],
@@ -406,29 +406,38 @@ ApplicationWindow {
             Button { text: qsTr("Close"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
         }
     }
+    component List: Menu {
+        width: 270
+        delegate: Entry {}
+    }
     component Entry: MenuItem {
         id: entry
         property string keys
         contentItem: RowLayout {
             spacing: 24
-            Label { text: entry.text; color: entry.enabled ? "#f1f4f7" : "#76818e"; Layout.fillWidth: true }
-            Label { text: entry.keys; color: entry.enabled ? "#aebacd" : "#76818e" }
+            Label { text: entry.text; color: entry.enabled ? "#f1f4f7" : "#76818e"; elide: Text.ElideRight; Layout.fillWidth: true }
+            Label { visible: !entry.subMenu; text: entry.keys; color: entry.enabled ? "#aebacd" : "#76818e" }
+            Icon { visible: entry.subMenu !== null; name: "forward"; implicitWidth: 12; implicitHeight: 12; color: "#aebacd" }
         }
+        arrow: null
         implicitHeight: visible ? 26 : 0
         background: Rectangle { color: entry.highlighted ? "#3a434e" : "transparent" }
     }
     // What the right button offers on the timeline. The click moves the playhead first.
-    Menu {
+    List {
         id: actions
         objectName: "actions"
         readonly property bool any: timeline.levels.fadeIn !== undefined && !window.editor.readOnly
         readonly property bool file: any && placing.file
-        width: 270
-        Entry { objectName: "splitHere"; text: qsTr("Split here"); keys: qsTr("S"); enabled: actions.any; onTriggered: timeline.splitAtPlayhead() }
-        Entry { objectName: "freezeHere"; text: qsTr("Hold this picture"); keys: qsTr("H"); enabled: actions.file && timeline.levels.volume === undefined; onTriggered: timeline.freezeAtPlayhead() }
-        Entry { objectName: "startHere"; text: qsTr("Start here"); keys: qsTr("Q"); enabled: actions.any; onTriggered: timeline.trimToPlayhead(true) }
-        Entry { objectName: "endHere"; text: qsTr("End here"); keys: qsTr("W"); enabled: actions.any; onTriggered: timeline.trimToPlayhead(false) }
-        Entry { objectName: "cutHere"; text: qsTr("Move the nearest cut here"); keys: qsTr("E"); enabled: actions.any; onTriggered: timeline.rollToPlayhead() }
+        Entry { objectName: "splitHere"; text: qsTr("Split here"); keys: "S"; enabled: actions.any; onTriggered: timeline.splitAtPlayhead() }
+        Entry { objectName: "freezeHere"; text: qsTr("Hold this picture"); keys: "H"; enabled: actions.file && timeline.levels.volume === undefined; onTriggered: timeline.freezeAtPlayhead() }
+        List {
+            title: qsTr("Shorten or extend")
+            enabled: actions.any
+            Entry { objectName: "startHere"; text: qsTr("Start here"); keys: "Q"; enabled: actions.any; onTriggered: timeline.trimToPlayhead(true) }
+            Entry { objectName: "endHere"; text: qsTr("End here"); keys: "W"; enabled: actions.any; onTriggered: timeline.trimToPlayhead(false) }
+            Entry { objectName: "cutHere"; text: qsTr("Move the nearest cut here"); keys: "E"; enabled: actions.any; onTriggered: timeline.rollToPlayhead() }
+        }
         MenuSeparator {}
         Entry { objectName: "copy"; text: qsTr("Copy"); keys: qsTr("Ctrl+C"); enabled: timeline.levels.fadeIn !== undefined; onTriggered: timeline.copySelected() }
         Entry { text: qsTr("Cut"); keys: qsTr("Ctrl+X"); enabled: actions.any; onTriggered: timeline.cutSelected() }
@@ -444,20 +453,22 @@ ApplicationWindow {
             onTriggered: timeline.removeSelected(true)
         }
         MenuSeparator {}
-        Entry { objectName: "link"; text: qsTr("Link"); keys: qsTr("Ctrl+L"); enabled: actions.any && (timeline.selection.linkable ?? false); onTriggered: timeline.link(true) }
-        Entry { objectName: "unlink"; text: qsTr("Unlink"); keys: qsTr("Ctrl+U"); enabled: actions.any && (timeline.selection.linked ?? false); onTriggered: timeline.link(false) }
-        MenuSeparator {}
-        Entry { text: qsTr("Cut silences…"); enabled: actions.file; onTriggered: silences.open() }
-        Entry { text: placing.values.reversed ? qsTr("Play forwards") : qsTr("Play backwards"); enabled: actions.file && timeline.levels.held === undefined; onTriggered: timeline.setReversed(!placing.values.reversed) }
-        MenuSeparator {}
-        Entry { text: qsTr("Add a text"); keys: qsTr("T"); enabled: !window.editor.readOnly; onTriggered: timeline.type() }
-        Entry { objectName: "subtitlesFromSpeech"; text: qsTr("Subtitles from speech…"); enabled: !window.editor.readOnly; onTriggered: speechDialog.open() }
-        Entry { text: qsTr("Add a blur"); keys: qsTr("B"); enabled: !window.editor.readOnly; onTriggered: timeline.addCover() }
-        Entry { text: qsTr("Add or remove a marker"); keys: qsTr("M"); enabled: !window.editor.readOnly; onTriggered: timeline.toggleMarker() }
-        Entry { objectName: "showScope"; text: scope.asked ? qsTr("Hide the histogram") : qsTr("Show the histogram"); keys: qsTr("V"); onTriggered: scope.asked = !scope.asked }
-        Entry { objectName: "showChapters"; text: qsTr("Chapters for YouTube…"); onTriggered: chapters.open() }
-        MenuSeparator {}
-        Entry { text: qsTr("Keyboard shortcuts"); keys: qsTr("F1"); onTriggered: keys.open() }
+        List {
+            title: qsTr("Clip")
+            enabled: actions.any
+            Entry { objectName: "link"; text: qsTr("Link"); keys: qsTr("Ctrl+L"); enabled: actions.any && (timeline.selection.linkable ?? false); onTriggered: timeline.link(true) }
+            Entry { objectName: "unlink"; text: qsTr("Unlink"); keys: qsTr("Ctrl+U"); enabled: actions.any && (timeline.selection.linked ?? false); onTriggered: timeline.link(false) }
+            Entry { text: placing.values.reversed ? qsTr("Play forwards") : qsTr("Play backwards"); enabled: actions.file && timeline.levels.held === undefined; onTriggered: timeline.setReversed(!placing.values.reversed) }
+            Entry { text: qsTr("Cut silences…"); enabled: actions.file; onTriggered: silences.open() }
+        }
+        List {
+            title: qsTr("Add")
+            enabled: !window.editor.readOnly
+            Entry { text: qsTr("Add a text"); keys: "T"; enabled: !window.editor.readOnly; onTriggered: timeline.type() }
+            Entry { objectName: "subtitlesFromSpeech"; text: qsTr("Subtitles from speech…"); enabled: !window.editor.readOnly; onTriggered: speechDialog.open() }
+            Entry { text: qsTr("Add a blur"); keys: "B"; enabled: !window.editor.readOnly; onTriggered: timeline.addCover() }
+            Entry { text: qsTr("Add or remove a marker"); keys: "M"; enabled: !window.editor.readOnly; onTriggered: timeline.toggleMarker() }
+        }
     }
     FolderDialog {
         id: mediaFolder
@@ -491,21 +502,28 @@ ApplicationWindow {
     }
 
     header: ToolBar {
+        padding: 0
+        implicitHeight: 42
         background: Rectangle { color: "#1b2027" }
         RowLayout {
-            anchors { fill: parent; leftMargin: 8; rightMargin: 12 }
-            Tool { text: qsTr("New…"); onClicked: newFolder.open() }
+            id: bar
+            readonly property bool brief: window.width < 1000
+            readonly property bool edits: window.editor.open && !window.editor.readOnly
+            anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
+            spacing: 5
             Tool {
                 id: opening
                 objectName: "open"
-                text: qsTr("Open…")
-                // Without a project, the list is in the middle of the window.
-                onClicked: window.editor.open && window.editor.recent.length > 0 ? recentMenu.popup(opening, 0, height) : openFolder.open()
-                Menu {
+                text: qsTr("Project")
+                symbol: "folder"
+                onClicked: recentMenu.popup(opening, 0, height + 2)
+                List {
                     id: recentMenu
                     objectName: "recentMenu"
-                    width: 300
-                    Entry { text: qsTr("Choose a folder…"); keys: qsTr("Ctrl+O"); onTriggered: openFolder.open() }
+                    width: 320
+                    Entry { text: qsTr("New…"); keys: qsTr("Ctrl+N"); onTriggered: newFolder.open() }
+                    Entry { text: qsTr("Open…"); keys: qsTr("Ctrl+O"); onTriggered: openFolder.open() }
+                    Entry { text: qsTr("Sample…"); onTriggered: sampleFolder.open() }
                     MenuSeparator {}
                     Instantiator {
                         model: window.editor.recent
@@ -517,75 +535,95 @@ ApplicationWindow {
                             ToolTip.text: modelData.folder
                             onTriggered: window.editor.openProject(modelData.url)
                         }
-                        onObjectAdded: (index, object) => recentMenu.insertItem(index + 2, object)
+                        onObjectAdded: (index, object) => recentMenu.insertItem(index + 4, object)
                         onObjectRemoved: (index, object) => recentMenu.removeItem(object)
                     }
+                    MenuSeparator { visible: window.editor.recent.length > 0; height: visible ? implicitHeight : 0 }
+                    Entry { objectName: "showChapters"; text: qsTr("Chapters for YouTube…"); enabled: window.editor.open; onTriggered: chapters.open() }
                 }
             }
-            Tool { text: qsTr("Sample…"); visible: !window.editor.open; onClicked: sampleFolder.open() }
             Tool {
-                text: window.editor.importing ? qsTr("Stop import") : qsTr("Import…")
+                text: window.editor.importing ? qsTr("Stop import") : qsTr("Import")
+                symbol: "import"
+                hint: qsTr("Import media")
                 enabled: window.editor.importing || importFiles.allowed
                 onClicked: window.editor.importing ? window.editor.cancelImport() : importFiles.open()
             }
-            Tool {
-                objectName: "export"
-                text: qsTr("Export…")
-                enabled: window.editor.open
-                onClicked: exportOptions.open()
-            }
-            ToolSeparator {}
-            Tool { text: qsTr("Undo"); enabled: window.editor.canUndo; onClicked: window.editor.undo() }
-            Tool { text: qsTr("Redo"); enabled: window.editor.canRedo; onClicked: window.editor.redo() }
+            Item { Layout.preferredWidth: 6 }
+            Tool { objectName: "undo"; text: qsTr("Undo"); symbol: "undo"; brief: true; enabled: window.editor.canUndo; onClicked: window.editor.undo() }
+            Tool { objectName: "redo"; text: qsTr("Redo"); symbol: "redo"; brief: true; enabled: window.editor.canRedo; onClicked: window.editor.redo() }
+            Item { Layout.preferredWidth: 6 }
             Tool {
                 text: qsTr("Split")
-                enabled: window.editor.open && !window.editor.readOnly
+                symbol: "split"
+                brief: bar.brief
+                hint: qsTr("Split the selected clip at the playhead (S)")
+                enabled: bar.edits
                 onClicked: timeline.splitAtPlayhead()
             }
             Tool {
                 text: qsTr("Ripple delete")
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Delete the selected clip and close the gap (Shift+Delete), or close the selected gap")
+                symbol: "remove"
+                brief: true
+                hint: qsTr("Delete the selected clip and close the gap (Shift+Delete), or close the selected gap")
                 enabled: (timeline.levels.fadeIn !== undefined || timeline.gapSelected) && !window.editor.readOnly
                 onClicked: timeline.removeSelected(true)
             }
+            Item { Layout.preferredWidth: 6 }
             Tool {
                 objectName: "addText"
                 text: qsTr("Text")
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Add five seconds of text at the playhead")
-                enabled: window.editor.open && !window.editor.readOnly
+                symbol: "text"
+                brief: bar.brief
+                hint: qsTr("Add five seconds of text at the playhead")
+                enabled: bar.edits
                 onClicked: timeline.type()
+            }
+            Tool {
+                objectName: "addSubtitles"
+                text: qsTr("Subtitles")
+                symbol: "subtitles"
+                brief: bar.brief
+                hint: qsTr("Write subtitles from what is said")
+                enabled: bar.edits
+                onClicked: speechDialog.open()
             }
             Tool {
                 objectName: "addCover"
                 text: qsTr("Blur")
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Hide a part of the picture for five seconds from the playhead on")
-                enabled: window.editor.open && !window.editor.readOnly
+                symbol: "blur"
+                brief: bar.brief
+                hint: qsTr("Hide a part of the picture for five seconds from the playhead on")
+                enabled: bar.edits
                 onClicked: timeline.addCover()
             }
             Tool {
                 text: qsTr("Marker")
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Add or remove a marker at the playhead (M). Ctrl+Left and Ctrl+Right go from one to the next")
-                enabled: window.editor.open && !window.editor.readOnly
+                symbol: "marker"
+                brief: bar.brief
+                hint: qsTr("Add or remove a marker at the playhead (M). Ctrl+Left and Ctrl+Right go from one to the next")
+                enabled: bar.edits
                 onClicked: timeline.toggleMarker()
             }
             Tool {
-                text: qsTr("Add track")
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Add a video track above the others")
-                enabled: window.editor.open && !window.editor.readOnly
+                text: qsTr("Track")
+                symbol: "track"
+                brief: bar.brief
+                hint: qsTr("Add a video track above the others")
+                enabled: bar.edits
                 onClicked: window.editor.addTrack(true)
             }
-            ToolSeparator {}
-            Tool {
-                text: player.playing ? qsTr("Pause") : qsTr("Play")
-                enabled: window.editor.open
-                onClicked: player.toggle()
-            }
             Item { Layout.fillWidth: true }
+            Tool {
+                objectName: "export"
+                text: qsTr("Export")
+                symbol: "export"
+                strong: true
+                font.bold: true
+                hint: qsTr("Make a file of the edit (Ctrl+E)")
+                enabled: window.editor.open
+                onClicked: exportOptions.open()
+            }
         }
     }
 
@@ -665,7 +703,7 @@ ApplicationWindow {
     }
 
     Rectangle {
-        anchors { left: media.right; right: placing.left; top: parent.top; bottom: editing.top }
+        anchors { left: media.right; right: placing.left; top: parent.top; bottom: transport.top }
         visible: window.editor.open
         color: "#000000"
         Rectangle {
@@ -875,42 +913,28 @@ ApplicationWindow {
         }
     }
 
-    // Always there, so that a selection does not resize the preview.
-    ClipPanel {
-        id: placing
-        editor: window.editor
-        timeline: window.tracks
-        preview: preview
-        anchors { right: parent.right; top: parent.top; bottom: editing.top }
-        readonly property real most: Math.min(480, window.width - 320 - (media.visible ? 120 : 0))
-        width: Math.max(240, Math.min(most, panels.fields))
+    // Playback, below the picture that it moves.
+    Rectangle {
+        id: transport
+        // Rounded first, because 59.9996 seconds are one minute.
+        function clock(seconds) {
+            const thousandths = Math.round(seconds * 1000);
+            return Math.floor(thousandths / 60000) + ":" + (thousandths % 60000 / 1000).toFixed(3).padStart(6, "0");
+        }
+        anchors { left: media.right; right: placing.left; bottom: editing.top }
+        height: 44
         visible: window.editor.open
-        onSilencesAsked: silences.open()
-    }
-
-    RowLayout {
-        id: editing
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        // Room for every track, up to 60 % of the window. More of them scroll.
-        readonly property real least: Math.min(parent.height * 0.6, 40 + timeline.trackNames.length * timeline.rowHeight)
-        readonly property real most: parent.height * 0.75
-        height: Math.max(least, Math.min(most, panels.tracks || Math.max(172, least)))
-        spacing: 0
-        visible: window.editor.open
-        Column {
-            Layout.preferredWidth: 108
-            Layout.alignment: Qt.AlignTop
-            Keys.onEscapePressed: timeline.forceActiveFocus()
+        color: "#1b2027"
+        RowLayout {
+            anchors { left: parent.left; right: controls.left; top: parent.top; bottom: parent.bottom; leftMargin: 10; rightMargin: 4 }
+            spacing: 4
             Label {
                 objectName: "time"
-                width: 108
-                height: 28
-                leftPadding: 8
+                Layout.preferredWidth: 78
+                Layout.fillHeight: true
                 verticalAlignment: Text.AlignVCenter
-                // Rounded first, because 59.9996 seconds are one minute.
-                readonly property int thousandths: Math.round(timeline.seconds * 1000)
-                text: Math.floor(thousandths / 60000) + ":" + (thousandths % 60000 / 1000).toFixed(3).padStart(6, "0")
-                font.family: "Consolas"
+                text: transport.clock(timeline.seconds)
+                font { family: "Consolas"; pixelSize: 14 }
                 Accessible.name: qsTr("Playhead at %1, frame %2").arg(text).arg(timeline.playhead)
                 HoverHandler { id: overTime; cursorShape: Qt.IBeamCursor }
                 TapHandler { onTapped: wanted.edit() }
@@ -931,7 +955,7 @@ ApplicationWindow {
                     }
                     visible: false
                     anchors.fill: parent
-                    leftPadding: 8
+                    leftPadding: 0
                     topPadding: 0
                     bottomPadding: 0
                     font.family: "Consolas"
@@ -942,11 +966,113 @@ ApplicationWindow {
                     Keys.onEscapePressed: finish()
                 }
             }
+            Label {
+                objectName: "whole"
+                visible: transport.width > 560
+                text: "/ " + transport.clock(timeline.length)
+                font { family: "Consolas"; pixelSize: 14 }
+                color: "#8d99a8"
+                Accessible.name: qsTr("Length of the edit: %1").arg(transport.clock(timeline.length))
+            }
+            Item { Layout.fillWidth: true }
+        }
+        Row {
+            id: controls
+            anchors.centerIn: parent
+            spacing: 4
+            Tool { flat: true; objectName: "toStart"; symbol: "first"; brief: true; text: qsTr("Start of the edit (Home)"); anchors.verticalCenter: parent.verticalCenter; onClicked: timeline.goTo(0) }
+            Tool { flat: true; objectName: "oneBack"; symbol: "back"; brief: true; text: qsTr("One frame back (Left)"); anchors.verticalCenter: parent.verticalCenter; onClicked: timeline.step(-1) }
+            AbstractButton {
+                id: play
+                objectName: "play"
+                width: 36
+                height: 36
+                anchors.verticalCenter: parent.verticalCenter
+                focusPolicy: Qt.NoFocus // Space plays
+                text: player.playing ? qsTr("Pause") : qsTr("Play")
+                Accessible.name: text
+                onClicked: player.toggle()
+                contentItem: Item { Icon { anchors.centerIn: parent; name: player.playing ? "pause" : "play"; color: "#15191e" } }
+                background: Rectangle { radius: 18; color: play.down ? "#aebacd" : play.hovered ? "#ffffff" : "#f1f4f7" }
+                ToolTip.visible: hovered
+                ToolTip.delay: 400
+                ToolTip.text: qsTr("Play or pause (Space)")
+            }
+            Tool { flat: true; objectName: "oneForward"; symbol: "forward"; brief: true; text: qsTr("One frame forward (Right)"); anchors.verticalCenter: parent.verticalCenter; onClicked: timeline.step(1) }
+            Tool { flat: true; objectName: "toEnd"; symbol: "last"; brief: true; text: qsTr("End of the edit (End)"); anchors.verticalCenter: parent.verticalCenter; onClicked: timeline.goToEnd() }
+        }
+        RowLayout {
+            anchors { left: controls.right; right: parent.right; top: parent.top; bottom: parent.bottom; leftMargin: 4; rightMargin: 4 }
+            spacing: 2
+            Item { Layout.fillWidth: true }
+            Tool { objectName: "showScope"; flat: true; symbol: "histogram"; brief: true; text: scope.asked ? qsTr("Hide the histogram (V)") : qsTr("Show the histogram (V)"); onClicked: scope.asked = !scope.asked }
+            ComboBox {
+                id: shape
+                objectName: "shape"
+                function refresh() {
+                    model = window.editor.shapes;
+                    currentIndex = window.editor.shape;
+                }
+                Layout.preferredWidth: Math.min(150, transport.width / 2 - 140)
+                Layout.fillHeight: true
+                popup.width: 220
+                flat: true
+                focusPolicy: Qt.TabFocus // Space plays
+                visible: window.editor.open
+                enabled: !window.editor.readOnly
+                Accessible.name: qsTr("Shape of the picture")
+                ToolTip.visible: hovered && !popup.visible
+                ToolTip.text: qsTr("Shape of the picture. Vertical is for Shorts, TikTok and Reels. Then select a clip and click Fill")
+                Component.onCompleted: refresh()
+                onActivated: index => { window.editor.setShape(index); refresh(); timeline.forceActiveFocus(); }
+                Connections {
+                    target: window.editor
+                    function onShapeChanged() { shape.refresh(); }
+                }
+            }
+        }
+    }
+
+    // Always there, so that a selection does not resize the preview.
+    ClipPanel {
+        id: placing
+        editor: window.editor
+        timeline: window.tracks
+        preview: preview
+        anchors { right: parent.right; top: parent.top; bottom: editing.top }
+        readonly property real most: Math.min(480, window.width - 320 - (media.visible ? 120 : 0))
+        width: Math.max(240, Math.min(most, panels.values))
+        visible: window.editor.open
+        onSilencesAsked: silences.open()
+    }
+
+    RowLayout {
+        id: editing
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        // Room for every track, up to 60 % of the window. More of them scroll.
+        readonly property real least: Math.min(parent.height * 0.6, 52 + timeline.trackNames.length * timeline.rowHeight)
+        readonly property real most: parent.height * 0.75
+        height: Math.max(least, Math.min(most, panels.tracks || Math.max(172, least)))
+        spacing: 0
+        visible: window.editor.open
+        Column {
+            Layout.preferredWidth: 108
+            Layout.alignment: Qt.AlignTop
+            Keys.onEscapePressed: timeline.forceActiveFocus()
+            Row {
+                width: 108
+                height: ruler.height
+                leftPadding: 6
+                spacing: 2
+                Tool { flat: true; symbol: "less"; brief: true; text: qsTr("Zoom out (-)"); anchors.verticalCenter: parent.verticalCenter; onClicked: timeline.zoomBy(-2) }
+                Tool { flat: true; symbol: "fit"; brief: true; text: qsTr("Show the whole edit (Z)"); anchors.verticalCenter: parent.verticalCenter; onClicked: timeline.zoomToFit() }
+                Tool { flat: true; symbol: "add"; brief: true; text: qsTr("Zoom in (+)"); anchors.verticalCenter: parent.verticalCenter; onClicked: timeline.zoomBy(2) }
+            }
             // The names scroll with their tracks.
             Item {
                 objectName: "heads"
                 width: 108
-                height: editing.height - 28
+                height: editing.height - ruler.height
                 clip: true
                 Column {
                     y: -timeline.scroll
@@ -985,11 +1111,15 @@ ApplicationWindow {
                                     enabled: !window.editor.readOnly
                                     onClicked: timeline.toggleTrack(head.index, modelData)
                                     onVisualFocusChanged: if (visualFocus) timeline.reveal(head.index)
-                                    contentItem: Label {
-                                        text: button.modelData[0].toUpperCase()
-                                        color: button.on ? "#17191d" : "#aebacd"
-                                        horizontalAlignment: Text.AlignHCenter
-                                        verticalAlignment: Text.AlignVCenter
+                                    contentItem: Item {
+                                        readonly property color ink: button.on ? "#17191d" : "#aebacd"
+                                        Icon {
+                                            anchors.centerIn: parent
+                                            visible: button.modelData !== "solo"
+                                            name: button.modelData === "locked" ? (button.on ? "locked" : "open") : head.state.picture ? (button.on ? "hidden" : "seen") : button.on ? "silent" : "heard"
+                                            color: parent.ink
+                                        }
+                                        Label { anchors.centerIn: parent; visible: button.modelData === "solo"; text: qsTr("S", "solo"); color: parent.ink }
                                     }
                                     background: Rectangle {
                                         radius: 3
@@ -1019,8 +1149,16 @@ ApplicationWindow {
                 readonly property int every: [1, 2, 5, 10, 30, 60, 300, 600, 3600].find(s => s * second >= 80) ?? 3600
                 readonly property int first: Math.floor(timeline.origin / timeline.framesPerSecond / every)
                 Layout.fillWidth: true
-                Layout.preferredHeight: 28
+                Layout.preferredHeight: 40
                 clip: true
+                // A click or a drag shows that moment.
+                MouseArea {
+                    objectName: "scrub"
+                    anchors.fill: parent
+                    function go(x) { timeline.goTo(Math.max(0, Math.round(timeline.origin + x / timeline.zoom))); }
+                    onPressed: mouse => { timeline.forceActiveFocus(); go(mouse.x); }
+                    onPositionChanged: mouse => go(mouse.x)
+                }
                 // The part between the marks.
                 Rectangle {
                     readonly property real from: (Math.max(0, timeline.markIn) - timeline.origin) * timeline.zoom
@@ -1038,7 +1176,7 @@ ApplicationWindow {
                         required property int index
                         readonly property int at: (ruler.first + index) * ruler.every
                         x: (at * timeline.framesPerSecond - timeline.origin) * timeline.zoom
-                        anchors.verticalCenter: parent.verticalCenter
+                        y: 3
                         text: Math.floor(at / 60) + ":" + String(at % 60).padStart(2, "0")
                         color: "#aebacd"
                     }
@@ -1052,10 +1190,11 @@ ApplicationWindow {
                         required property var modelData
                         objectName: "marker" + index
                         x: (modelData.frame - timeline.origin) * timeline.zoom
-                        y: 12
+                        y: 22
                         visible: x > -width && x < ruler.width
                         width: Math.max(10, flag.width + 6)
                         height: 16
+                        radius: 2
                         color: over.containsMouse ? "#8fd4b0" : "#65b98d"
                         Label {
                             id: flag
@@ -1082,6 +1221,15 @@ ApplicationWindow {
                         Accessible.onPressAction: timeline.goTo(modelData.frame)
                     }
                 }
+                // The head of the line that marks this moment.
+                Rectangle {
+                    x: (timeline.playhead - timeline.origin) * timeline.zoom + 1 - width / 2
+                    y: parent.height - 7
+                    width: 9
+                    height: 9
+                    rotation: 45
+                    color: "#f1f4f7"
+                }
                 TextField {
                     id: markerName
                     objectName: "markerName"
@@ -1102,7 +1250,8 @@ ApplicationWindow {
                     }
                     visible: false
                     width: 160
-                    height: parent.height
+                    y: parent.height - height
+                    height: 26
                     maximumLength: 200
                     Accessible.name: qsTr("Name of the marker")
                     onAccepted: finish(true)
@@ -1213,8 +1362,8 @@ ApplicationWindow {
         anchors { left: placing.left; top: placing.top; bottom: placing.bottom }
         Accessible.name: qsTr("Width of the values")
         onBegun: was = placing.width
-        onMoved: by => panels.fields = Math.max(240, Math.min(placing.most, was - by))
-        onRestored: panels.fields = 290
+        onMoved: by => panels.values = Math.max(240, Math.min(placing.most, was - by))
+        onRestored: panels.values = 310
     }
     Grip {
         property real was
@@ -1233,18 +1382,27 @@ ApplicationWindow {
         width: Math.min(460, parent.width - 40)
         visible: !window.editor.open
         spacing: 12
+        Label { Layout.alignment: Qt.AlignHCenter; text: "LibreStory"; font { pixelSize: 30; bold: true } }
         Label {
             Layout.fillWidth: true
+            Layout.bottomMargin: 8
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
             text: qsTr("Create or open a project, then import media or drop files here.")
             color: "#aebacd"
         }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 10
+            Tool { objectName: "welcomeNew"; Layout.fillWidth: true; Layout.preferredWidth: 100; implicitHeight: 48; strong: true; font { pixelSize: 15; bold: true } symbol: "add"; text: qsTr("New project"); onClicked: newFolder.open() }
+            Tool { objectName: "welcomeOpen"; Layout.fillWidth: true; Layout.preferredWidth: 100; implicitHeight: 48; font.pixelSize: 15; symbol: "folder"; text: qsTr("Open a project"); onClicked: openFolder.open() }
+        }
+        Label { visible: recentList.count > 0; Layout.topMargin: 10; text: qsTr("Recent projects"); color: "#aebacd" }
         ListView {
             id: recentList
             objectName: "recentList"
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(contentHeight, window.height - 220)
+            Layout.preferredHeight: Math.min(contentHeight, window.height - 330)
             visible: count > 0
             clip: true
             boundsBehavior: Flickable.StopAtBounds
@@ -1261,17 +1419,29 @@ ApplicationWindow {
                 required property int index
                 objectName: "recent" + index
                 width: ListView.view.width
-                height: 46
-                topPadding: 6
-                bottomPadding: 6
+                height: 56
+                topPadding: 0
+                bottomPadding: 0
+                leftPadding: 8
                 rightPadding: 40
                 highlighted: ListView.isCurrentItem && ListView.view.activeFocus
                 Accessible.name: modelData.name
-                contentItem: Column {
-                    Label { width: parent.width; text: project.modelData.name; elide: Text.ElideRight; color: "#f1f4f7" }
-                    Label { width: parent.width; text: project.modelData.folder; elide: Text.ElideMiddle; font.pixelSize: 11; color: "#aebacd" }
+                contentItem: RowLayout {
+                    spacing: 12
+                    Rectangle {
+                        Layout.preferredWidth: 74
+                        Layout.preferredHeight: 42
+                        color: "#20262e"
+                        Icon { anchors.centerIn: parent; name: "folder"; color: "#4a5665" }
+                        Image { objectName: "poster" + project.index; anchors.fill: parent; source: project.modelData.poster; fillMode: Image.PreserveAspectCrop; cache: false }
+                    }
+                    ColumnLayout {
+                        spacing: 1
+                        Label { Layout.fillWidth: true; text: project.modelData.name; elide: Text.ElideRight; color: "#f1f4f7" }
+                        Label { Layout.fillWidth: true; text: project.modelData.folder; elide: Text.ElideMiddle; font.pixelSize: 11; color: "#aebacd" }
+                    }
                 }
-                background: Rectangle { color: project.hovered || project.highlighted ? "#2a323c" : "#1b2027" }
+                background: Rectangle { radius: 4; color: project.hovered || project.highlighted ? "#2a323c" : "#1b2027" }
                 onClicked: window.editor.openProject(modelData.url)
                 Tool {
                     objectName: "forget" + project.index
@@ -1324,34 +1494,9 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 implicitHeight: 28 // the bar stays low
                 flat: true
-                text: qsTr("Keys")
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Keyboard shortcuts (F1)")
+                text: qsTr("Shortcuts")
+                hint: qsTr("Keyboard shortcuts (F1)")
                 onClicked: keys.open()
-            }
-            ComboBox {
-                id: shape
-                objectName: "shape"
-                function refresh() {
-                    model = window.editor.shapes;
-                    currentIndex = window.editor.shape;
-                }
-                Layout.preferredWidth: 160
-                Layout.fillHeight: true
-                implicitHeight: 28
-                flat: true
-                focusPolicy: Qt.TabFocus // Space plays
-                visible: window.editor.open
-                enabled: !window.editor.readOnly
-                Accessible.name: qsTr("Shape of the picture")
-                ToolTip.visible: hovered && !popup.visible
-                ToolTip.text: qsTr("Shape of the picture. Vertical is for Shorts, TikTok and Reels. Then select a clip and click Fill")
-                Component.onCompleted: refresh()
-                onActivated: index => { window.editor.setShape(index); refresh(); timeline.forceActiveFocus(); }
-                Connections {
-                    target: window.editor
-                    function onShapeChanged() { shape.refresh(); }
-                }
             }
             ComboBox {
                 id: soundDevice

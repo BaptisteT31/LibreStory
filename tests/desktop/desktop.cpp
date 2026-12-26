@@ -375,14 +375,13 @@ void findsRecentProjects(const std::shared_ptr<Files>& files) {
     CHECK(editor.isOpen() && editor.name() == QStringLiteral("one") && names(editor) == QStringLiteral("été 2"));
     // The others are behind the button now.
     auto* menu = window->findChild<QObject*>(QStringLiteral("recentMenu"));
-    CHECK(menu && menu->property("count") == 3);
+    CHECK(menu && menu->property("count") == 7);
     auto* open = window->findChild<QQuickItem*>(QStringLiteral("open"));
     CHECK(open && QMetaObject::invokeMethod(open, "click"));
     QTest::qWait(300);
     CHECK(menu->property("opened").toBool());
     CHECK(window->grabWindow().save(QCoreApplication::applicationDirPath() + QStringLiteral("/window-recent-menu.png")));
-    QTest::keyClick(window, Qt::Key_Down);
-    QTest::keyClick(window, Qt::Key_Down);
+    for (int i = 0; i < 4; ++i) QTest::keyClick(window, Qt::Key_Down); // after New, Open and Sample
     QTest::keyClick(window, Qt::Key_Return);
     QTest::qWait(300);
     CHECK(editor.name() == QStringLiteral("été 2") && names(editor) == QStringLiteral("one"));
@@ -687,7 +686,7 @@ int main(int argc, char** argv) {
     CHECK(editor.createSample(QUrl::fromLocalFile(second.path()))); // releases the first project
     CHECK(editor.openProject(folder) && digest(*editor.sequence()) == last && !editor.canUndo());
     CHECK(window->minimumWidth() == 780);
-    window->resize(780, 420);
+    window->resize(780, 480);
     save("window-small.png");
 
     // Import. The numbers drawn in the pictures show which one is on screen.
@@ -1301,11 +1300,18 @@ int main(int argc, char** argv) {
         wait([&] { return !exporter->running(); });
         CHECK(exporter->succeeded());
         const QImage seen = part(window->grabWindow());
+        const QSize frameSize = window->size();
+        const double viewHeight = preview->height();
         CHECK(place.mkdir(QStringLiteral("text-seen")) && editor.createProject(url("text-seen")) && editor.importMedia({url("text.mkv")}));
         wait([&] { return !editor.importing(); });
         CHECK(goTo(1) == 9);
+        // Fewer tracks leave more room, and both pictures need the same size.
+        QTest::qWait(50);
+        window->resize(frameSize.width(), frameSize.height() - qRound(preview->height() - viewHeight));
+        wait([&] { return preview->height() == viewHeight; });
         goTo(2);
         const QImage written = part(window->grabWindow());
+        window->resize(frameSize);
         CHECK(written.size() == seen.size() && std::abs(count(written, QColor(255, 0, 255)) - count(seen, QColor(255, 0, 255))) * 20 < count(seen, QColor(255, 0, 255)));
         // A cover over the white blocks 1 and 3 of picture 10.
         {
@@ -1717,7 +1723,7 @@ int main(int argc, char** argv) {
             auto* list = named(window->contentItem(), QStringLiteral("media"));
             CHECK(list && !list->isVisible());
             const QSize size = window->size();
-            window->resize(1000, 600);
+            window->resize(1000, 660);
             wait([&] { return list->isVisible(); });
             const auto names = [&] { QStringList all; for (const auto& entry : editor.media()) all.push_back(entry.toMap()[QStringLiteral("name")].toString()); return all; };
             CHECK(names() == QStringList({"picture.mkv", "noise.wav", "both.mkv"}));
@@ -2196,7 +2202,7 @@ int main(int argc, char** argv) {
             auto* reset = named(window->contentItem(), QStringLiteral("opacityReset"));
             CHECK(slider && reset && !reset->isEnabled() && slider->property("value") == 1.);
             const QSize small = window->size();
-            window->resize(1100, 680);
+            window->resize(1100, 740);
             QTest::qWait(200);
             const auto along = [&](double part) { return slider->mapToScene({6 + part * (slider->width() - 12), slider->height() / 2}).toPoint(); };
             QTest::mousePress(window, Qt::LeftButton, {}, along(1));
@@ -2685,7 +2691,7 @@ int main(int argc, char** argv) {
             CHECK(place.mkdir(QStringLiteral("talking")) && ProjectStore::create(files, file("talking"), talking));
             CHECK(editor.openProject(url("talking")));
             const QSize small = window->size();
-            window->resize(1100, 680);
+            window->resize(1100, 740);
             QTest::qWait(100);
             auto* dialog = window->findChild<QObject*>(QStringLiteral("silenceOptions"));
             auto* cut = window->findChild<QQuickItem*>(QStringLiteral("cutSilences"));
@@ -2928,7 +2934,7 @@ int main(int argc, char** argv) {
     QTemporaryDir third;
     CHECK(ProjectStore::create(files, third.path().toStdWString(), large));
     CHECK(editor.openProject(QUrl::fromLocalFile(third.path())));
-    window->resize(1100, 640);
+    window->resize(1100, 700);
     for (const int notches : {-40, 24}) {
         const QPointF corner = timeline->mapToScene({0, 10});
         QWheelEvent turn(corner, window->mapToGlobal(corner), {}, {0, notches * 120}, Qt::NoButton,
@@ -3397,10 +3403,10 @@ int main(int argc, char** argv) {
         QTest::mouseMove(window, along(bar->height()));
         QTest::mouseRelease(window, Qt::LeftButton, {}, along(bar->height()));
         CHECK(std::abs(timeline->scroll() - most) < 1);
-        window->resize(1100, 1200);
+        window->resize(1100, 1260);
         wait([&] { return timeline->height() >= 14 * line && timeline->scroll() == 0; });
         CHECK(!bar->isVisible());
-        window->resize(1100, 640);
+        window->resize(1100, 700);
         wait([&] { return bar->isVisible(); });
         // Another project starts at the top.
         roll(timeline, -40, Qt::ShiftModifier);
@@ -3443,20 +3449,20 @@ int main(int argc, char** argv) {
         save("window-panels.png");
         // The picture keeps its room, and the tracks theirs.
         drag("mediaGrip", {900, 0});
-        CHECK(size("media").width() == 1100 - 330 - 320);
+        CHECK(size("media").width() == 1100 - 350 - 320);
         drag("tracksGrip", {0, 400});
         const double below = timeline->mapToScene({0, static_cast<double>(timeline->trackNames().size()) * timeline->rowHeight()}).y();
         CHECK(timeline->height() < high + 50 && below <= window->findChild<QQuickItem*>(QStringLiteral("soundDevice"))->mapToScene({0, 0}).y());
         // A smaller window shows less without forgetting the size.
-        window->resize(1000, 640);
-        wait([&] { return size("media").width() == 350; });
-        window->resize(1100, 640);
-        wait([&] { return size("media").width() == 450; });
+        window->resize(1000, 700);
+        wait([&] { return size("media").width() == 330; });
+        window->resize(1100, 700);
+        wait([&] { return size("media").width() == 430; });
         item("mediaGrip")->forceActiveFocus();
         QTest::keyClick(window, Qt::Key_Left);
-        CHECK(size("media").width() == 430);
+        CHECK(size("media").width() == 410);
         // They are there again at the next start.
-        wait([&] { return QSettings().value(QStringLiteral("panels/media")).toDouble() == 430; });
+        wait([&] { return QSettings().value(QStringLiteral("panels/media")).toDouble() == 410; });
         {
             Editor other(files);
             QQmlApplicationEngine again;
@@ -3466,7 +3472,7 @@ int main(int argc, char** argv) {
             auto* reopened = qobject_cast<QQuickWindow*>(again.rootObjects().constFirst());
             CHECK(QTest::qWaitForWindowExposed(reopened) && other.openProject(QUrl::fromLocalFile(third.path())));
             QTest::qWait(50);
-            CHECK(named(reopened->contentItem(), QStringLiteral("media"))->width() == 430);
+            CHECK(named(reopened->contentItem(), QStringLiteral("media"))->width() == 410);
         }
         for (const char* name : {"mediaGrip", "fieldsGrip", "tracksGrip"}) twice(name);
         CHECK(size("media").width() == 200 && view->size() == seen && timeline->height() == high);

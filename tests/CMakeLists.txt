@@ -69,8 +69,13 @@ if(LIBRESTORY_DESKTOP)
     target_link_libraries(test_desktop PRIVATE librestory_desktop FFmpeg::libraries Qt6::Test)
     target_compile_definitions(test_desktop PRIVATE MAIN_QML="${CMAKE_SOURCE_DIR}/apps/desktop/Main.qml"
         MEDIA_PROGRAM="$<TARGET_FILE:faulty_worker>")
+    add_executable(test_window desktop/window.cpp media/fixture.cpp)
+    target_link_libraries(test_window PRIVATE librestory_desktop FFmpeg::libraries Qt6::Test)
+    target_compile_definitions(test_window PRIVATE MAIN_QML="${CMAKE_SOURCE_DIR}/apps/desktop/Main.qml"
+        MEDIA_PROGRAM="$<TARGET_FILE:faulty_worker>")
     add_test(NAME desktop.editor COMMAND test_desktop)
-    set_tests_properties(desktop.editor PROPERTIES TIMEOUT 240
+    add_test(NAME desktop.window COMMAND test_window)
+    set_tests_properties(desktop.editor desktop.window PROPERTIES TIMEOUT 240
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QPA_FONTDIR=C:/Windows/Fonts"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;PATH=path_list_prepend:${FFMPEG_ROOT}/bin")
 endif()

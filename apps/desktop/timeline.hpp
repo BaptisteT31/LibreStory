@@ -20,6 +20,7 @@ class Timeline : public QQuickItem {
     Q_PROPERTY(qreal scroll READ scroll WRITE setScroll NOTIFY scrollChanged)
     Q_PROPERTY(qint64 playhead READ playhead NOTIFY viewChanged)
     Q_PROPERTY(qreal seconds READ seconds NOTIFY viewChanged)
+    Q_PROPERTY(qreal length READ length NOTIFY tracksChanged) // in seconds
     Q_PROPERTY(qreal framesPerSecond READ framesPerSecond NOTIFY viewChanged)
     // The part to export: the first frame and the one after the last. -1 if not set.
     Q_PROPERTY(qint64 markIn READ markIn NOTIFY viewChanged)
@@ -82,6 +83,7 @@ public:
     qint64 snapped() const { return snapped_.value_or(-1); }
     const Waveforms& waveforms() const { return waveforms_; }
     Thumbnails& thumbnails() { return thumbnails_; }
+    qreal length() const;
     // The moment that stands for a whole file of the project, if it is there.
     std::optional<Thumbnails::Key> thumbnailOf(const QString& file) const;
     bool playing() const { return playing_; }
@@ -366,6 +368,8 @@ private:
     void film(const Sequence&, const Clip&, const QRectF& frame, qreal shift, std::vector<Tile>&, std::vector<Thumbnails::Key>& wanted) const;
     std::optional<Clip> partner() const;
     std::optional<std::uint64_t> adjusted_; // the revision after the last step of adjust()
+    void poster(); // gives the editor a picture for the list of projects
+    bool posted_ = false;
     bool playing_ = false;
     Thumbnails thumbnails_;
 };

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <QImage>
 #include <QObject>
 #include <QStringList>
 #include <QSize>
@@ -48,6 +49,9 @@ public:
     bool isOpen() const { return session_.has_value(); }
     bool readOnly() const { return store_ && store_->readOnly(); }
     bool saved() const { return session_ && store_ && store_->storedRevision() == session_->revision(); }
+    // Where a small picture of each recent project is kept. Empty for none.
+    static std::filesystem::path& posters();
+    void keepPoster(const QImage&);
     std::uint64_t revision() const { return session_ ? session_->revision() : 0; }
     bool canUndo() const { return session_ && !readOnly() && session_->canUndo(); }
     bool canRedo() const { return session_ && !readOnly() && session_->canRedo(); }
