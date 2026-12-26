@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "core/edit/session.hpp"
 
+#include <set>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -993,6 +994,19 @@ void colorsBelongToPictures() {
     CHECK(!f.apply(SetCrossing{f.clips(1)[1].id, Crossing::WipeLeft}) && !f.apply(SetCrossing{{999}, Crossing::WipeLeft}));
     CHECK(f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *uncut));
     CHECK(f.apply(MirrorClips{{second}, true}) && digest(*f.session.snapshot()) != digest(*uncut) && f.session.undo(f.session.revision()));
+    // An edge only fits a picture from a file, and both parts of a cut keep it.
+    const Edge round{Rational(1, 2), Rational(1, 50), 0xff8800};
+    CHECK(f.apply(SetEdge{{second}, round}) && f.clips(0)[1].edge == round && f.clips(0)[0].edge == Edge{});
+    std::set<std::uint64_t> digests{digest(*uncut), digest(*f.session.snapshot())};
+    CHECK(f.apply(SplitClip{second, inside}) && f.clips(0)[1].edge == round && f.clips(0)[2].edge == round && f.session.undo(f.session.revision()));
+    for (const Edge& other : {Edge{Rational(1, 3), Rational(1, 50), 0xff8800}, Edge{Rational(1, 2), Rational(1, 51), 0xff8800}, Edge{Rational(1, 2), Rational(1, 50), 0xff8801}}) {
+        CHECK(f.apply(SetEdge{{second}, other}));
+        digests.insert(digest(*f.session.snapshot()));
+        CHECK(f.session.undo(f.session.revision()));
+    }
+    CHECK(digests.size() == 5);
+    for (const Edge& bad : {Edge{Rational{-1}}, Edge{Rational(11, 10)}, Edge{Rational{0}, Rational{-1}}, Edge{Rational{0}, Rational(3, 5)}, Edge{Rational{0}, Rational{0}, 0x1000000}}) CHECK(!f.apply(SetEdge{{second}, bad}));
+    CHECK(!f.apply(SetEdge{{f.clips(1)[1].id}, round}) && f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *uncut));
     // Left and right change places, and the same part of the picture stays visible.
     {
         const auto old = f.session.snapshot();

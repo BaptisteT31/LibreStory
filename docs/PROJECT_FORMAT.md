@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 29 · Not stable yet.** Schema 1 to 28 projects still open. The first edit or save writes them as schema 29. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 30 · Not stable yet.** Schema 1 to 29 projects still open. The first edit or save writes them as schema 30. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -86,6 +86,8 @@ A picture clip from a file with other colors has a `grade`, which schema 1 to 15
 A picture clip from a file can have a `look`, which schema 1 to 24 did not have: `file`, the name of a `.cube` file in the folder `looks` of the project, and `strength`, above 0 and up to 1. It changes the colors after the `grade`. The name has no folder in it. [cube.hpp](../engine/video/cube.hpp) defines what it does.
 
 With `"mirrored": true`, left and right of a picture from a file change places. The crop keeps its sides of the canvas. Schema 1 to 28 did not have it.
+
+A picture from a file can have an `edge`, which schema 1 to 29 did not have. `round` is the radius of its corners as a share of half the shorter side of what the crop leaves, `border` the width of a line inside the edge as a share of the height of the canvas, up to 1/2, and `color` the color of that line, 0xRRGGBB as an integer.
 
 A picture clip can have a `crossing`, which schema 1 to 27 did not have: `"wipe-right"`, `"wipe-left"`, `"wipe-down"`, `"wipe-up"`, `"push-right"`, `"push-left"`, `"push-down"` or `"push-up"`. It says how its `crossfade` looks. Without it, the two pictures mix.
 

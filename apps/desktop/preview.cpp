@@ -76,6 +76,10 @@ QSizeF Preview::fitted() const {
     return found == sizes_.end() ? QSizeF() : QSizeF(found->second).scaled(canvas().size(), Qt::KeepAspectRatio);
 }
 
+void Preview::square() {
+    if (const QSizeF size = fitted(); !size.isEmpty()) timeline_->square(size.width(), size.height());
+}
+
 void Preview::fit(bool fill) {
     if (!timeline_ || !editor_ || !editor_->sequence()) return;
     const auto found = std::ranges::find_if(sizes_, [&](const auto& entry) { return entry.first == timeline_->selected(); });

@@ -2562,6 +2562,28 @@ int main(int argc, char** argv) {
             CHECK(clips(editor, 1)[0].placement.x > Rational{0} && clips(editor, 1)[0].placement.y == Rational{0} && clips(editor, 1)[0].placement.turn == Rational{30});
             timeline->resetSelected();
             CHECK(clips(editor, 1)[0].placement == Placement{} && goTo(10) == 50);
+            // A round camera with a border. The picture below shows at its corners.
+            auto* square = named(window->contentItem(), QStringLiteral("square"));
+            QMetaObject::invokeMethod(square, "clicked");
+            const Placement cropped = clips(editor, 1)[0].placement;
+            CHECK(cropped.left == Rational(9, 40) && cropped.right == cropped.left && cropped.top == Rational{0}); // 176 of 320 stay
+            preview->square();
+            CHECK(clips(editor, 1)[0].placement == cropped);
+            type("round", "100");
+            type("border", "5");
+            timeline->setEdge(QStringLiteral("borderColor"), QColor(255, 0, 0));
+            CHECK(clips(editor, 1)[0].edge == (Edge{Rational{1}, Rational(1, 20), 0xff0000}));
+            onScreen();
+            const auto red = [&](double x, double y) {
+                const QImage grabbed = window->grabWindow();
+                const double zoom = QSizeF(fixtureWidth, fixtureHeight).scaled(preview->size(), Qt::KeepAspectRatio).width() / fixtureWidth;
+                const QColor spot = grabbed.pixelColor(((preview->mapToScene({preview->width() / 2, preview->height() / 2}) + QPointF(x, y) * zoom) * grabbed.devicePixelRatio()).toPoint());
+                return spot.red() > 200 && spot.green() < 60;
+            };
+            CHECK(red(-84, 0) && red(84, 0) && red(0, -84) && red(59, 59) && !red(75, 75) && !red(-70, 0) && !red(-95, 0));
+            save("window-round.png");
+            for (int i = 0; i < 4; ++i) CHECK(editor.undo());
+            CHECK(clips(editor, 1)[0].edge == Edge{} && clips(editor, 1)[0].placement == Placement{} && goTo(10) == 50);
         }
         // A crossfade between two places of one file. Both show at once.
         CHECK(editor.apply(SplitClip{id, 20}));

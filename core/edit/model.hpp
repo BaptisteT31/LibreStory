@@ -135,6 +135,16 @@ struct Look {
     friend bool operator==(const Look&, const Look&) = default;
 };
 
+// The edge of what a crop leaves of a picture.
+struct Edge {
+    Rational round{0};  // radius of the corners, as a share of half the shorter side. 1 makes a circle of a square
+    Rational border{0}; // width of a line inside the edge, as a share of the height of the canvas
+    std::uint32_t color = 0xffffff; // of the line, 0xRRGGBB
+    // What can be seen of it.
+    explicit operator bool() const { return round != Rational{0} || border != Rational{0}; }
+    friend bool operator==(const Edge&, const Edge&) = default;
+};
+
 // How a picture meets what lies below it. The names are those of other editors, and
 // blended() in compose.cpp defines them. What is below everything is black.
 enum class Blend { Normal, Screen, Add, Multiply, Overlay };
@@ -177,6 +187,7 @@ struct Clip {
     Rational ramp{0};
     Crossing crossing = Crossing::Mix; // pictures, texts and covers. Only seen with a crossfade
     bool mirrored = false; // pictures from a file only: left and right change places
+    Edge edge = {}; // the same
     friend bool operator==(const Clip&, const Clip&) = default;
 };
 
