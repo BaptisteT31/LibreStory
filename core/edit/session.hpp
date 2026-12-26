@@ -78,6 +78,7 @@ struct SetVolume { std::vector<ClipId> clips; Rational volume; };
 struct SetLowCut { std::vector<ClipId> clips; std::int64_t hz = 0; }; // 0, or 10 to 500
 struct SetDenoise { std::vector<ClipId> clips; std::int64_t decibels = 0; }; // 0 to 40
 struct SetTone { std::vector<ClipId> clips; Tone tone; };
+struct SetSpace { std::vector<ClipId> clips; Space space; };
 struct SetEven { std::vector<ClipId> clips; Rational even, usual; };
 struct SetUnder { std::vector<ClipId> clips; std::int64_t decibels = 0; }; // 0 to 40
 // Of a clip that already shows text, and only of that one.
@@ -107,7 +108,7 @@ struct SetCrossing { ClipId clip; Crossing crossing; };
 // Of pictures and texts.
 struct SetBlend { std::vector<ClipId> clips; Blend blend; };
 using Command = std::variant<std::vector<InsertClip>, RemoveClip, CutParts, CloseGap, MoveClip, LinkClips, SplitClip,
-                             TrimHead, TrimTail, RollTail, SlideClip, SlipClip, SpeedClip, RampClip, FreezeFrame, HoldClip, PlaceClip, SetVolume, SetLowCut, SetDenoise, SetTone, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip, SetGrade, SetLook, SetBlend, SetCrossing, MirrorClips, SetEdge, PlaceLike, StyleClips>;
+                             TrimHead, TrimTail, RollTail, SlideClip, SlipClip, SpeedClip, RampClip, FreezeFrame, HoldClip, PlaceClip, SetVolume, SetLowCut, SetDenoise, SetTone, SetSpace, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip, SetGrade, SetLook, SetBlend, SetCrossing, MirrorClips, SetEdge, PlaceLike, StyleClips>;
 
 // Both sides even and from 16 to 16384 pixels.
 bool possibleCanvas(std::int32_t width, std::int32_t height);

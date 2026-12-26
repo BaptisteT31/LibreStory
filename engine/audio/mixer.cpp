@@ -97,6 +97,16 @@ void Mixer::load(std::shared_ptr<const Sequence> sequence, Paths paths) {
     ducks_ = sequence_ && std::ranges::any_of(sequence_->tracks, [](const auto& track) {
         return std::ranges::any_of(track->clips, [](const Clip& clip) { return clip.levels.under != 0; });
     });
+    inside_.clear();
+    reverbs_.clear();
+    if (sequence_)
+        for (const auto& track : sequence_->tracks)
+            for (const Clip& clip : track->clips)
+                if (const Space& space = clip.levels.space; space != Space{}) {
+                    inside_.try_emplace(space);
+                    reverbs_.try_emplace(space.room, sequence_->sampleRate, space.room);
+                }
+    far_ = inside_.empty() ? 0 : Reverb::reach(sequence_->sampleRate);
     sources_.remove_if([&](const Source& source) {
         return std::none_of(paths_.begin(), paths_.end(), [&](const auto& entry) { return entry.second == source.file; });
     });
@@ -123,6 +133,7 @@ Mixer::Source* Mixer::open(TrackId track, bool side, const Asset& asset, const s
 
 void Mixer::prepare(std::int64_t first, std::stop_token stop) {
     if (!sequence_) return;
+    first -= far_;
     struct Use {
         const Clip* clip;
         TrackId track;
@@ -431,9 +442,9 @@ void Mixer::mix(const Layer& layer, Range samples, std::int64_t first, std::vect
 }
 
 // Fills a bus for a range that may begin before the sequence. Requests overlap by the
-// reach of the limiter, and the overlap is not mixed again. `others` leaves out the
-// clips that go lower under the rest.
-std::optional<Error> Mixer::fill(Bus& bus, Range range, bool others, std::stop_token stop) {
+// reach of the limiter, and the overlap is not mixed again. The others are all clips but
+// those that go lower under them.
+std::optional<Error> Mixer::fill(Bus& bus, Range range, Part part, Space space, std::stop_token stop) {
     std::vector<float> out(static_cast<std::size_t>(range.end - range.start) * 2);
     std::int64_t first = range.start;
     const std::int64_t known = bus.first + static_cast<std::int64_t>(bus.samples.size() / 2);
@@ -446,14 +457,16 @@ std::optional<Error> Mixer::fill(Bus& bus, Range range, bool others, std::stop_t
     first = std::max<std::int64_t>(0, first);
     const std::int64_t last = range.end;
     if (first < last) {
-        const bool rest = ducks_ && !others;
-        if (rest) {
+        if (ducks_ && part != Part::Others) {
             const Ducker ducker(sequence_->sampleRate);
-            const Range wider{first - ducker.before(), checkedAdd(last, ducker.after())};
-            if (const auto error = fill(others_, wider, true, stop)) return error;
-            low_ = ducker.shares(first, last - first, others_.samples);
+            // From the same place for every bus, so that nothing is mixed again.
+            const std::int64_t from = part == Part::Inside ? range.start : first - far_;
+            const Range wider{from - ducker.before(), checkedAdd(last, ducker.after())};
+            if (const auto error = fill(others_, wider, Part::Others, {}, stop)) return error;
+            const auto beginning = others_.samples.begin() + (first - from) * 2;
+            low_ = ducker.shares(first, last - first, {beginning, others_.samples.end()});
             lowFirst_ = first;
-            std::copy_n(others_.samples.begin() + (first - wider.start) * 2, (last - first) * 2, out.begin() + (first - range.start) * 2);
+            if (part == Part::All) std::copy_n(beginning + ducker.before() * 2, (last - first) * 2, out.begin() + (first - range.start) * 2);
         }
         // One frame more on each side covers the rounding of the boundaries.
         const Rational perSample = sequence_->rate / Rational{sequence_->sampleRate};
@@ -466,8 +479,17 @@ std::optional<Error> Mixer::fill(Bus& bus, Range range, bool others, std::stop_t
                                 std::min(last, boundary(span.frames.end, *sequence_))};
             if (samples.empty()) continue;
             for (const Layer& layer : span.audio)
-                if (!ducks_ || (layer.clip.levels.under != 0) == rest) mix(layer, samples, range.start, out, stop);
+                if (part == Part::Inside ? layer.clip.levels.space == space : !ducks_ || (layer.clip.levels.under == 0) == (part == Part::Others))
+                    mix(layer, samples, range.start, out, stop);
         }
+        if (part == Part::All)
+            for (auto& [where, heard] : inside_) {
+                if (const auto error = fill(heard, {first - far_, last}, Part::Inside, where, stop)) return error;
+                const auto back = reverbs_.at(where.room).apply(heard.samples.data(), last - first);
+                const float share = static_cast<float>(where.amount) / 100;
+                float* to = out.data() + (first - range.start) * 2;
+                for (const float value : back) *to++ += share * value;
+            }
     }
     if (stop.stop_requested()) return Error::Cancelled;
     // A damaged file can contain values that are not numbers.
@@ -481,7 +503,7 @@ Result<std::vector<float>> Mixer::read(std::int64_t first, int count, std::stop_
     if (!sequence_ || first < 0 || count <= 0 || count > sequence_->sampleRate * 10) return Error::InvalidArgument;
     try {
         const std::int64_t reach = std::max(1, sequence_->sampleRate / 100), last = checkedAdd(first, count);
-        if (const auto error = fill(sum_, {first - 2 * reach, checkedAdd(last, 2 * reach)}, false, stop)) return *error;
+        if (const auto error = fill(sum_, {first - 2 * reach, checkedAdd(last, 2 * reach)}, Part::All, {}, stop)) return *error;
         const std::vector<float>& sum = sum_.samples;
         std::vector<float> out(sum.begin() + 4 * reach, sum.end() - 4 * reach);
         if (gain_ != 1)

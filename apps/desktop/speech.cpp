@@ -186,6 +186,7 @@ std::optional<QString> Speech::hear(const Job& job, std::vector<Cue>& cues, std:
         if (track->kind != TrackKind::Audio) continue;
         auto voices = std::make_shared<Track>(*track);
         std::erase_if(voices->clips, [](const Clip& clip) { return clip.levels.under != 0; });
+        for (Clip& clip : voices->clips) clip.levels.space = {}; // words are clearer without it
         track = std::move(voices);
     }
     const auto first = sampleBoundary(job.frames.start, sequence->rate, sequence->sampleRate);

@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 30 · Not stable yet.** Schema 1 to 29 projects still open. The first edit or save writes them as schema 30. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 31 · Not stable yet.** Schema 1 to 30 projects still open. The first edit or save writes them as schema 31. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -43,6 +43,7 @@ A clip with another volume or balance, with fades or with a sound effect, has `l
 | `keepPitch` | Whether a `speed` other than 1 keeps the pitch. `false` for a picture. Schema 1 to 16 did not have it, and their sounds change their pitch |
 | `denoise` | By how many decibels a steady noise gets lower, from 0 to 40. 0 for a picture. Schema 1 to 19 did not have it |
 | `tone` | Optional. `bass`, `clarity` and `treble`, each from -12 to 12 decibels. [equalizer.hpp](../engine/audio/equalizer.hpp) defines what they do. Schema 1 to 20 did not have it |
+| `space` | Optional. `room` is `small`, `hall` or `echo`, and `amount` from 1 to 100 says how much comes back from there. [reverb.hpp](../engine/audio/reverb.hpp) defines it. Schema 1 to 30 did not have it |
 | `line` | Optional. Points with a time `at` in the file and a `volume` from 0 to 10, which multiplies that of the clip. It changes evenly between two points and stands still outside them. Schema 1 to 17 did not have it |
 
 A crossfade is shorter, or a plain cut, if the clip before it does not end there, has a fade out or has too little left in its file.

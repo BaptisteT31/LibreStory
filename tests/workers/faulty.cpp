@@ -3,7 +3,9 @@
 #include <winsock2.h>
 #include <windows.h>
 
+#include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -17,6 +19,18 @@
 namespace {
 
 std::filesystem::path decoded(const std::string& path) { return std::u8string(path.begin(), path.end()); }
+
+// True for a process in a container that has no right at all, so none to use a network.
+bool confined() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+    DWORD inside = 0, size = 0;
+    alignas(TOKEN_GROUPS) std::array<std::byte, 4096> rights{};
+    const bool known = GetTokenInformation(token, TokenIsAppContainer, &inside, sizeof inside, &size) &&
+                       GetTokenInformation(token, TokenCapabilities, rights.data(), static_cast<DWORD>(rights.size()), &size);
+    CloseHandle(token);
+    return known && inside && reinterpret_cast<const TOKEN_GROUPS*>(rights.data())->GroupCount == 0;
+}
 
 // True if Windows lets this process do anything that it must not.
 bool escapes(const std::string& path) {
@@ -49,6 +63,9 @@ bool escapes(const std::string& path) {
     int error = 0, size = sizeof error;
     select(0, nullptr, nullptr, &failed, &wait);
     getsockopt(out, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &size);
+    // Without a connection there is no way to that address, and Windows says so before it
+    // looks at the sandbox. Then what this process may do has to answer.
+    if (error == WSAENETUNREACH || error == WSAEHOSTUNREACH) return !confined();
     return error != WSAEACCES;
 }
 

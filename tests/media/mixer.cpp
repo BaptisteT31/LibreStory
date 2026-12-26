@@ -756,6 +756,122 @@ int main() {
         }
     }
 
+    { // A sound in a room, a hall or with an echo.
+        for (const int hz : {48000, 44100}) {
+            // A click of one sample at 1 s, and one at 3 s on the left only.
+            AudioFixture clicks;
+            clicks.codec = "pcm_f32le";
+            clicks.rate = hz;
+            clicks.samples.resize(static_cast<std::size_t>(hz) * 12);
+            const auto second = static_cast<std::size_t>(hz);
+            clicks.samples[2 * second] = clicks.samples[2 * second + 1] = .5f;
+            clicks.samples[6 * second] = .5f;
+            const fs::path clicked = folder / "clicks.wav";
+            write(clicked, clicks);
+            for (const Room room : {Room::Small, Room::Hall, Room::Echo}) {
+                Edit e = edit(Rational{25}, hz, Rational{6});
+                Clip clip{{}, {}, e.asset, {0, 26}, Rational{0}, Rational{1}, false};
+                clip.levels.space = {room, 50};
+                CHECK(e.apply(InsertClip{e.track, clip}));
+                const TrackId other = e.session.addTrack(TrackKind::Audio);
+                CHECK(e.apply(InsertClip{other, {{}, {}, e.asset, {0, 150}, Rational{0}, Rational{1}, false}}));
+                const auto listen = [&](int count) {
+                    Mixer m = mixer(e, clicked);
+                    std::vector<float> all;
+                    for (int at = 0; at < 6 * hz; at += count) {
+                        const auto part = m.read(at, std::min(count, 6 * hz - at));
+                        CHECK(part);
+                        all.insert(all.end(), part->begin(), part->end());
+                    }
+                    return all;
+                };
+                const auto sound = listen(hz);
+                CHECK(listen(1777) == sound);
+                // The power that comes back, from the start of a click.
+                const auto power = [&](const std::vector<float>& from, double start, double stop, std::size_t side) {
+                    double all = 0;
+                    for (auto i = static_cast<std::size_t>(start * hz); i < static_cast<std::size_t>(stop * hz); ++i) all += static_cast<double>(from[i * 2 + side]) * static_cast<double>(from[i * 2 + side]);
+                    return all;
+                };
+                const double lasts = room == Room::Small ? .31 : 1.51;
+                for (const std::size_t side : {0U, 1U}) {
+                    CHECK(power(sound, 0, 1, side) == 0 && std::abs(static_cast<double>(sound[2 * second + side]) - 1) < 1e-6); // the click itself, on both tracks
+                    // It sounds on after the clip, which ends 40 ms behind the click, and then ends.
+                    CHECK(power(sound, 1.05, 1 + lasts, side) > 0 && power(sound, 1 + lasts, 3, side) == 0);
+                    CHECK(power(sound, 3.001, 6, side) == 0); // the other track is not in the room
+                }
+                const double back = power(sound, 1.0001, 3, 0) / .25; // half of the click, squared
+                if (room == Room::Echo) {
+                    for (int k = 1; k <= 5; ++k) {
+                        double sum = 0; // a dull repeat is as loud, but longer
+                        const auto at = second + second * 3 * static_cast<std::size_t>(k) / 10;
+                        for (std::size_t i = at; i < at + 8; ++i) sum += static_cast<double>(sound[i * 2]);
+                        CHECK(std::abs(sum - .25 * std::pow(.5, k)) < 1e-6);
+                    }
+                } else {
+                    CHECK(back > .1 && back < .25); // at most a quarter at 50, less what is dull
+                    CHECK(power(sound, 1.0001, 1 + lasts / 4, 0) > 20 * power(sound, 1 + lasts / 2, 1 + lasts, 0));
+                    // 60 dB lower at the end, so 15 dB from each quarter to the next, and a little more as it gets duller.
+                    const auto quarter = [&](int i) { return power(sound, 1.0001 + lasts * i / 4, 1 + lasts * (i + 1) / 4, 0); };
+                    for (const int i : {0, 1, 2}) CHECK(10 * std::log10(quarter(i) / quarter(i + 1)) > 13 && 10 * std::log10(quarter(i) / quarter(i + 1)) < 24);
+                    double both = 0; // the two sides differ, which makes it wide
+                    for (std::size_t i = second + 1; i < 3 * second; ++i) both += static_cast<double>(sound[i * 2]) * static_cast<double>(sound[i * 2 + 1]);
+                    CHECK(std::abs(both) / .25 < back / 4);
+                }
+                // However it is read, and twice the amount gives twice as much.
+                Mixer m = mixer(e, clicked);
+                for (int i = 0; i < 30; ++i) {
+                    const auto at = static_cast<std::int64_t>(random() % static_cast<unsigned>(5 * hz));
+                    const int count = static_cast<int>(1 + random() % 5000);
+                    const auto part = m.read(at, count);
+                    CHECK(part && std::equal(part->begin(), part->end(), sound.begin() + at * 2));
+                }
+                const ClipId inside = e.session.snapshot()->tracks[0]->clips[0].id;
+                CHECK(e.apply(SetSpace{{inside}, {room, 100}}));
+                const auto more = listen(hz);
+                CHECK(std::abs(power(more, 1.0001, 3, 0) / .25 / back - 4) < 1e-3);
+                // Without the click, nothing comes back from it.
+                CHECK(e.apply(TrimTail{inside, -1}));
+                CHECK(power(listen(hz), 1.0001, 3, 0) == 0);
+                CHECK(m.read(hz + hz / 10, 960)); // the same mixer notices the edit
+                m.load(e.session.snapshot(), {{e.asset, clicked}});
+                const auto edited = m.read(hz + hz / 10 + 960, 960);
+                CHECK(edited && std::ranges::all_of(*edited, [](float value) { return value == 0; }));
+                m = mixer(e, clicked);
+                CHECK(e.session.undo(e.session.revision()));
+                // One place for each track, and one that goes under the other in its place.
+                const ClipId dry = e.session.snapshot()->tracks[1]->clips[0].id;
+                CHECK(e.apply(SetSpace{{dry}, {Room::Echo, 80}}));
+                const auto two = listen(hz);
+                CHECK(e.apply(SetSpace{{inside}, {}}));
+                const auto other_ = listen(hz);
+                CHECK(e.apply(SetSpace{{dry}, {}}));
+                const auto none = listen(hz);
+                for (std::size_t i = 0; i < two.size(); ++i) CHECK(std::abs((two[i] - none[i]) - (more[i] - none[i]) - (other_[i] - none[i])) < 1e-6f);
+                for (int i = 0; i < 3; ++i) CHECK(e.session.undo(e.session.revision()));
+                CHECK(e.apply(SetSpace{{dry}, {Room::Echo, 100}}) && e.apply(SetUnder{{inside}, 12}));
+                const auto both = listen(hz);
+                CHECK(listen(1777) == both);
+                CHECK(power(both, 3.29, 3.31, 0) > .06 && power(both, 3.29, 3.31, 1) == 0); // the left click stays left
+                CHECK(e.apply(SetSpace{{dry}, {}}));
+                const auto low = listen(hz);
+                CHECK(listen(1777) == low);
+                CHECK(std::abs(10 * std::log10(power(more, 1.0001, 3, 0) / power(low, 1.0001, 3, 0)) - 12) < .1);
+                if (hz == 48000) {
+                    CHECK(e.session.undo(e.session.revision()));
+                    Mixer fast = mixer(e, clicked);
+                    CHECK(fast.read(0, 960));
+                    const auto start = std::chrono::steady_clock::now();
+                    CHECK(fast.read(4 * hz, 960));
+                    const auto begun = std::chrono::steady_clock::now();
+                    for (int at = 960; at < hz; at += 960) CHECK(fast.read(4 * hz + at, 960));
+                    std::printf("Space %d and an echo: %.1f ms for the first 20 ms after a jump, %.1f ms for 1 s\n", static_cast<int>(room), std::chrono::duration<double, std::milli>(begun - start).count(),
+                                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count());
+                }
+            }
+        }
+    }
+
     { // A crossfade between two places of one file, forward and backward, however it is read.
         for (const bool reversed : {false, true}) {
             Edit e = edit(Rational{25}, 48000);

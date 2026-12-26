@@ -2726,6 +2726,24 @@ int main(int argc, char** argv) {
             CHECK(std::ranges::all_of(clips(editor, 2), [](const Clip& c) { return c.levels.tone == Tone{-12, 3, 2}; }));
             CHECK(named(window->contentItem(), QStringLiteral("bass"))->property("value") == -120 && named(window->contentItem(), QStringLiteral("treble"))->isVisible());
             CHECK(editor.undo() && editor.undo() && editor.undo() && clips(editor, 2)[0].levels.tone == Tone{});
+            // So does the place where it seems to be. Its amount is only offered with one.
+            {
+                auto* room = named(window->contentItem(), QStringLiteral("room"));
+                auto* amount = named(window->contentItem(), QStringLiteral("space"));
+                const auto there = [&](Space space) { return std::ranges::all_of(clips(editor, 2), [&](const Clip& c) { return c.levels.space == space; }); };
+                CHECK(room && amount && room->isVisible() && !amount->isVisible() && room->property("currentIndex") == 0);
+                CHECK(QMetaObject::invokeMethod(room, "activated", Q_ARG(int, 2)) && there({Room::Hall, 30}));
+                CHECK(amount->isVisible() && amount->property("value") == 300 && room->property("currentIndex") == 2);
+                timeline->setLevel(QStringLiteral("space"), 55);
+                timeline->setLevel(QStringLiteral("room"), 3);
+                CHECK(there({Room::Echo, 55}) && room->property("currentIndex") == 3);
+                timeline->setLevel(QStringLiteral("space"), 0);
+                CHECK(there({Room::Echo, 1}));
+                timeline->setLevel(QStringLiteral("room"), 0);
+                CHECK(there({}) && !amount->isVisible());
+                for (int i = 0; i < 5; ++i) CHECK(editor.undo());
+                CHECK(there({}) && room->property("currentIndex") == 0);
+            }
             // So does the way music goes under a voice.
             auto* under = named(window->contentItem(), QStringLiteral("under"));
             timeline->setLevel(QStringLiteral("under"), 12);

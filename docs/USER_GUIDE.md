@@ -55,6 +55,7 @@ Drag a slider, or type a number in the box beside it. A value that you changed i
 - **Rumble:** set **Low cut** to 80 to remove hum from fans and knocks on the desk. Use less for a very deep voice.
 - **Fan or hiss:** set **Less noise** to 12. It lowers what is always there and keeps the voice. Do not use it on music, because a long tone counts as noise.
 - **Sound of a voice:** **Bass**, **Clarity** and **Treble** raise or lower a part of it. Raise the clarity by 3 for a dull voice.
+- **Room, hall or echo:** choose a **Place** under **Space**. 30 is enough for a voice. The sound goes on after the end of a clip, up to the end of the video.
 - **Quiet and loud words:** set **Even level** to 50, for a voice that moves away from the microphone. Do this before the loudness.
 - **Speed at the end:** the speed changes evenly from **Speed** to this one, for a slow motion that sets in gently. Cut the clip where the change begins and ends (`S`), so that only this part changes. The part after it can then go on at the new speed.
 - **Speed:** a faster or slower voice keeps its pitch. Uncheck **Keep the pitch** to hear it change.

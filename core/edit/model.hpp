@@ -59,6 +59,14 @@ struct Tone {
     friend auto operator<=>(const Tone&, const Tone&) = default;
 };
 
+// Where a sound seems to be, and how much comes back from there, in percent. See Reverb.
+enum class Room { Small, Hall, Echo };
+struct Space {
+    Room room = Room::Small; // Small without an amount
+    std::int64_t amount = 0;
+    friend auto operator<=>(const Space&, const Space&) = default;
+};
+
 // How loud a sound is, and how a clip appears and disappears. A picture fades
 // through its opacity.
 struct Levels {
@@ -84,6 +92,7 @@ struct Levels {
     // Sounds only. By how many decibels a noise that is always there gets lower.
     std::int64_t denoise = 0;
     Tone tone = {}; // sounds only
+    Space space = {}; // sounds only
     friend bool operator==(const Levels&, const Levels&) = default;
 };
 

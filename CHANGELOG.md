@@ -120,3 +120,4 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - A file with several pictures, such as a screen and a camera, brings all of them.
 - A picture or text can be turned by any angle, also over time, and a picture can be mirrored.
 - A picture can have round corners, up to a circle, and a border.
+- A sound can be placed in a small room or a large hall, or get an echo.
