@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 
 #include "engine/video/rows.hpp"
@@ -64,6 +65,18 @@ Area area(const Drawing& drawing, int width, int height) {
     return {{picture.width, width, picture.width * scale, real(place.x), real(place.left), real(place.right)},
             {picture.height, height, picture.height * scale, real(place.y), real(place.top), real(place.bottom)}};
 }
+
+// Of a turn in degrees.
+struct Turn {
+    double cosine, sine;
+
+    explicit Turn(const Rational& degrees) {
+        const double angle = std::remainder(real(degrees), 360.) * std::numbers::pi / 180;
+        cosine = std::cos(angle);
+        sine = std::sin(angle);
+    }
+    explicit operator bool() const { return cosine != 1; }
+};
 
 // The two picture pixels around a canvas pixel, and the share of the second in 256ths.
 struct Tap {
@@ -131,17 +144,78 @@ struct Ready {
     std::uint32_t opacity;
     Blend blend;
     std::vector<Tap> columns, rows;
+    bool mirrored;
+    Turn turn;
+    int last = 0, bottom = 0;  // of a turned picture, half-open
+    double middleX = 0, middleY = 0, scale = 1;
+    double left = 0, right = 0, up = 0, down = 0; // its visible part from its middle, in canvas pixels
 
     Ready(const Drawing& drawing, int width, int height)
         : picture(drawing.picture), opacity(static_cast<std::uint32_t>(real(drawing.placement.opacity) * 65536 + 0.5)),
-          blend(drawing.blend) {
+          blend(drawing.blend), mirrored(drawing.mirrored), turn(drawing.placement.turn) {
+        if (turn) {
+            prepare(drawing.placement, width, height);
+            return;
+        }
         const auto [x, y] = area(drawing, width, height);
         if (opacity == 0 || x.first >= x.last || y.first >= y.last) return;
         first = x.first;
         top = y.first;
         exact = x.exact && y.exact;
         columns = taps(x, picture->width);
+        if (mirrored)
+            for (Tap& tap : columns) {
+                tap.a = static_cast<std::size_t>(picture->width) - 1 - tap.a;
+                tap.b = static_cast<std::size_t>(picture->width) - 1 - tap.b;
+            }
         rows = taps(y, picture->height);
+    }
+
+    void prepare(const Placement& place, int width, int height) {
+        scale = real(place.scale) * std::min(double(width) / picture->width, double(height) / picture->height);
+        middleX = width * (.5 + real(place.x));
+        middleY = height * (.5 + real(place.y));
+        const double wide = picture->width * scale, tall = picture->height * scale;
+        left = wide * (real(place.left) - .5);
+        right = wide * (.5 - real(place.right));
+        up = tall * (real(place.top) - .5);
+        down = tall * (.5 - real(place.bottom));
+        if (opacity == 0) return;
+        const auto [low, high] = std::minmax({left * turn.cosine - up * turn.sine, right * turn.cosine - up * turn.sine,
+                                              left * turn.cosine - down * turn.sine, right * turn.cosine - down * turn.sine});
+        const auto [least, most] = std::minmax({left * turn.sine + up * turn.cosine, right * turn.sine + up * turn.cosine,
+                                                left * turn.sine + down * turn.cosine, right * turn.sine + down * turn.cosine});
+        const auto pixel = [](double at, int canvas) { return static_cast<int>(std::clamp(at, 0., double(canvas))); };
+        first = pixel(middleX + low - 1, width);
+        last = pixel(middleX + high + 2, width);
+        top = pixel(middleY + least - 1, height);
+        bottom = pixel(middleY + most + 2, height);
+    }
+
+    // A pixel at an edge is covered in part, which smooths the edge.
+    template <Blend how>
+    void drawTurned(const Curve& curve, int y, std::uint32_t* row) const {
+        if (y < top || y >= bottom) return;
+        const double dy = y + .5 - middleY;
+        const auto stride = static_cast<std::size_t>(picture->width);
+        for (int x = first; x < last; ++x) {
+            const double dx = x + .5 - middleX;
+            const double u = dx * turn.cosine + dy * turn.sine, v = dy * turn.cosine - dx * turn.sine;
+            const double covered = std::clamp(std::min(u - left, right - u) + .5, 0., 1.) * std::clamp(std::min(v - up, down - v) + .5, 0., 1.);
+            if (covered == 0) continue;
+            const double across = std::clamp((mirrored ? -u : u) / scale + (picture->width - 1) / 2., 0., picture->width - 1.);
+            const double along = std::clamp(v / scale + (picture->height - 1) / 2., 0., picture->height - 1.);
+            const auto column = static_cast<std::size_t>(across), line = static_cast<std::size_t>(along);
+            const std::size_t next = std::min(column + 1, stride - 1), below = std::min(line + 1, static_cast<std::size_t>(picture->height) - 1);
+            const auto share = static_cast<std::uint32_t>((across - static_cast<double>(column)) * 256 + .5);
+            const std::uint32_t *a = picture->pixels.data() + line * stride, *b = picture->pixels.data() + below * stride;
+            const std::uint32_t pixel = blended<how>(row[x], between(between(a[column], a[next], share), between(b[column], b[next], share),
+                                                                     static_cast<std::uint32_t>((along - static_cast<double>(line)) * 256 + .5)));
+            const double alpha = picture->transparent ? (pixel >> 24) / 255. : 1.;
+            const auto part = static_cast<std::uint32_t>(opacity * covered * alpha + .5);
+            if (part == 65536) row[x] = pixel | 0xff000000;
+            else if (part) row[x] = mixed(curve, row[x], pixel, part);
+        }
     }
 
     // Draws over one row of the canvas.
@@ -157,6 +231,7 @@ struct Ready {
 
     template <Blend how>
     void draw(const Curve& curve, int y, std::uint32_t* row) const {
+        if (turn) return drawTurned<how>(curve, y, row);
         if (y < top || y - top >= static_cast<int>(rows.size())) return;
         const auto stride = static_cast<std::size_t>(picture->width);
         const Tap& r = rows[static_cast<std::size_t>(y - top)];
@@ -302,7 +377,7 @@ void hide(const Curve& curve, Image& canvas, const Drawing& drawing) {
 } // namespace
 
 bool covers(const Drawing& drawing, int width, int height) {
-    if (drawing.cover || drawing.blend != Blend::Normal) return false;
+    if (drawing.cover || drawing.blend != Blend::Normal || Turn(drawing.placement.turn)) return false;
     const auto [x, y] = area(drawing, width, height);
     return !drawing.picture->transparent && drawing.placement.opacity == Rational{1} && x.first == 0 && y.first == 0 && x.last == width && y.last == height;
 }

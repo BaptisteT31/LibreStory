@@ -992,6 +992,35 @@ void colorsBelongToPictures() {
     CHECK(!f.apply(SetCrossing{second, Crossing::PushUp}) && !f.apply(SetCrossing{second, static_cast<Crossing>(9)}) && !f.apply(SetCrossing{second, static_cast<Crossing>(-1)}));
     CHECK(!f.apply(SetCrossing{f.clips(1)[1].id, Crossing::WipeLeft}) && !f.apply(SetCrossing{{999}, Crossing::WipeLeft}));
     CHECK(f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *uncut));
+    CHECK(f.apply(MirrorClips{{second}, true}) && digest(*f.session.snapshot()) != digest(*uncut) && f.session.undo(f.session.revision()));
+    // Left and right change places, and the same part of the picture stays visible.
+    {
+        const auto old = f.session.snapshot();
+        Placement place;
+        place.left = Rational(1, 4);
+        place.turn = Rational(451, 10);
+        Placement later = place;
+        later.right = Rational(1, 5);
+        later.turn = Rational{0};
+        const Clip still = f.clips(0)[1];
+        CHECK(f.apply(PlaceClip{second, place, {}, {{still.sourceIn, place}, {still.sourceIn + Rational{1}, later}}}));
+        const auto placed = f.session.snapshot();
+        CHECK(f.apply(MirrorClips{{second}, true}));
+        const Clip swapped = f.clips(0)[1];
+        CHECK(swapped.mirrored && swapped.placement.left == Rational{0} && swapped.placement.right == Rational(1, 4) && swapped.placement.turn == place.turn);
+        CHECK(swapped.path.size() == 2 && swapped.path[1].placement.left == Rational(1, 5) && swapped.path[1].placement.right == Rational(1, 4) && digest(*f.session.snapshot()) != digest(*placed));
+        CHECK(!f.apply(MirrorClips{{second}, true}) && !f.apply(MirrorClips{{f.clips(1)[1].id}, true}));
+        CHECK(f.apply(MirrorClips{{second}, false}) && equal(*f.session.snapshot(), *placed));
+        for (int i = 0; i < 2; ++i) CHECK(f.session.undo(f.session.revision()));
+        // A turn also moves between two points.
+        const Clip moving = posed(*placed, f.clips(0)[1], f.clips(0)[1].frames.start + 5);
+        CHECK(moving.placement.turn > Rational{0} && moving.placement.turn < place.turn);
+        place.turn = Rational{3601};
+        CHECK(!f.apply(PlaceClip{second, place}));
+        place.turn = Rational{-3601};
+        CHECK(!f.apply(PlaceClip{second, place}));
+        CHECK(f.session.undo(f.session.revision()) && equal(*f.session.snapshot(), *old));
+    }
     // A blend also fits a text, but not a sound or a cover.
     const auto plain = f.session.snapshot();
     CHECK(f.apply(SetBlend{{first, second}, Blend::Screen}) && f.clips(0)[1].blend == Blend::Screen && digest(*f.session.snapshot()) != digest(*plain));

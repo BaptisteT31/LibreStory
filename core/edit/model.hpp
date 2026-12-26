@@ -42,6 +42,7 @@ struct Placement {
     // Hidden part on each side, as a fraction of the picture. The rest stays in place.
     Rational left, top, right, bottom;
     Rational opacity{1};
+    Rational turn{0}; // clockwise around the centre of the whole picture, in degrees
     friend bool operator==(const Placement&, const Placement&) = default;
 };
 
@@ -175,6 +176,7 @@ struct Clip {
     // evenly, and both parts of a cut clip go on as before. Also below zero.
     Rational ramp{0};
     Crossing crossing = Crossing::Mix; // pictures, texts and covers. Only seen with a crossfade
+    bool mirrored = false; // pictures from a file only: left and right change places
     friend bool operator==(const Clip&, const Clip&) = default;
 };
 

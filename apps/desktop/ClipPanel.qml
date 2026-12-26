@@ -443,6 +443,26 @@ Item {
                 Field { tab: "image"; field: "scale"; label: qsTr("Size"); from: .1; to: 10000; low: 10; high: 1000; even: false; usual: 100 }
                 Field { tab: "image"; field: "x"; label: qsTr("Horizontal"); from: -10000; to: 10000; low: -100; high: 100; usual: panel.file ? 0 : undefined }
                 Field { tab: "image"; field: "y"; label: qsTr("Vertical"); from: -10000; to: 10000; low: -100; high: 100; usual: panel.file ? 0 : undefined }
+                Field { tab: "image"; field: "turn"; label: qsTr("Rotation"); unit: "°"; from: -3600; to: 3600; low: -180; high: 180; hint: qsTr("In degrees, clockwise. With movement over time, more than 360 makes several turns") }
+                RowLayout {
+                    visible: panel.tab === "image" && panel.values.turn !== undefined
+                    Action {
+                        tab: "image"
+                        objectName: "quarter"
+                        text: qsTr("Turn by 90°")
+                        // Stays between -180 and 180.
+                        onClicked: panel.timeline.set("turn", panel.values.turn > 90 && panel.values.turn <= 180 ? panel.values.turn - 270 : panel.values.turn + 90)
+                    }
+                    Check {
+                        tab: "image"
+                        objectName: "mirrored"
+                        text: qsTr("Mirror")
+                        hint: qsTr("Left and right change places. This goes for the whole recording on this track")
+                        offered: panel.timeline.mirrored >= 0
+                        checked: panel.timeline.mirrored > 0
+                        onClicked: panel.timeline.mirrored = checked ? 0 : 1
+                    }
+                }
                 Field { tab: "image"; field: "opacity"; label: qsTr("Opacity"); from: 0; to: 100; usual: 100 }
                 Choice {
                     tab: "image"

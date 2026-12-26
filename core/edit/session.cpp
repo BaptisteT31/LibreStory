@@ -653,6 +653,15 @@ struct Builder {
         each(command.clips, [&](Clip& clip) { clip = styled(pictures.contains(clip.id) ? TrackKind::Video : TrackKind::Audio, clip, command.like); });
     }
 
+    void operator()(const MirrorClips& command) {
+        each(command.clips, [&](Clip& clip) {
+            if (clip.mirrored == command.mirrored) return;
+            clip.mirrored = command.mirrored;
+            std::swap(clip.placement.left, clip.placement.right);
+            for (Pose& pose : clip.path) std::swap(pose.placement.left, pose.placement.right);
+        });
+    }
+
     void operator()(const SetCrossing& command) {
         each({command.clip}, [&](Clip& clip) { clip.crossing = command.crossing; });
     }
@@ -697,6 +706,7 @@ void validate(const Placement& place) {
     for (const Rational& side : {place.left, place.top, place.right, place.bottom})
         if (side < none || side >= whole) throw Rejected{Error::InvalidArgument};
     if (place.left >= whole - place.right || place.top >= whole - place.bottom) throw Rejected{Error::InvalidArgument};
+    if (place.turn < Rational{-3600} || place.turn > Rational{3600}) throw Rejected{Error::InvalidArgument};
     if (place.opacity < none || place.opacity > whole) throw Rejected{Error::InvalidArgument};
 }
 
@@ -738,6 +748,7 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
         const auto forbidden = [](char c) { return static_cast<unsigned char>(c) < 32 || std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos; };
         if (look.file.empty() || look.file.size() > 255 || look.file.front() == '.' || std::ranges::any_of(look.file, forbidden)) throw Rejected{Error::InvalidArgument};
     }
+    if (clip.mirrored && (kind != TrackKind::Video || !clip.text.content.empty() || clip.cover)) throw Rejected{Error::InvalidArgument};
     if (clip.crossing != Crossing::Mix && (kind != TrackKind::Video || clip.crossing < Crossing::Mix || clip.crossing > Crossing::PushUp)) throw Rejected{Error::InvalidArgument};
     if (clip.blend != Blend::Normal && (kind != TrackKind::Video || clip.cover || clip.blend < Blend::Normal || clip.blend > Blend::Overlay)) throw Rejected{Error::InvalidArgument};
     if (clip.smooth && clip.path.empty()) throw Rejected{Error::InvalidArgument};
@@ -885,7 +896,7 @@ public:
         add(value.den());
     }
     void add(const Placement& place) {
-        for (const Rational& value : {place.x, place.y, place.scale, place.left, place.top, place.right, place.bottom, place.opacity})
+        for (const Rational& value : {place.x, place.y, place.scale, place.left, place.top, place.right, place.bottom, place.opacity, place.turn})
             add(value);
     }
     std::uint64_t value() const { return state_; }
@@ -922,6 +933,7 @@ Clip styled(TrackKind kind, Clip clip, const std::vector<std::pair<TrackKind, Cl
     clip.grade = from.grade;
     clip.look = from.look;
     clip.blend = from.blend;
+    clip.mirrored = from.mirrored;
     clip.cover = from.cover;
     const std::string content = std::move(clip.text.content);
     clip.text = from.text;
@@ -1020,7 +1032,7 @@ std::pair<Rational, Rational> shownAt(const Sequence& sequence, const Clip& clip
 
 constexpr std::pair<Rational Pose::*, Rational Placement::*> moving[] = {
     {nullptr, &Placement::x}, {nullptr, &Placement::y}, {nullptr, &Placement::scale}, {nullptr, &Placement::opacity},
-    {nullptr, &Placement::left}, {nullptr, &Placement::top}, {nullptr, &Placement::right}, {nullptr, &Placement::bottom},
+    {nullptr, &Placement::left}, {nullptr, &Placement::top}, {nullptr, &Placement::right}, {nullptr, &Placement::bottom}, {nullptr, &Placement::turn},
     {&Pose::width, nullptr}, {&Pose::height, nullptr}};
 
 } // namespace
@@ -1201,6 +1213,7 @@ std::uint64_t digest(const Sequence& sequence) {
             }
             hash.add(static_cast<std::uint64_t>(clip.blend));
             hash.add(static_cast<std::uint64_t>(clip.crossing));
+            hash.add(static_cast<std::uint64_t>(clip.mirrored));
             hash.add(std::uint64_t{clip.look.file.size()});
             for (const char c : clip.look.file) hash.add(std::uint64_t{static_cast<unsigned char>(c)});
             hash.add(clip.look.strength);

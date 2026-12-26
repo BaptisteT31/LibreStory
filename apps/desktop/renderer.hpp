@@ -44,6 +44,7 @@ public:
         Grade grade = {};  // of a file
         Blend blend = Blend::Normal;
         Drawing::Wipe wipe = {}; // see Drawing
+        bool mirrored = false;
         std::filesystem::path look = {}; // of a file, empty for none
         double strength = 0;             // of the look
         bool drawn() const { return cover || !text.content.empty(); }
@@ -60,6 +61,7 @@ public:
             Cover cover = {}; // instead of the image
             Blend blend = Blend::Normal;
             Drawing::Wipe wipe = {};
+            bool mirrored = false;
         };
         std::vector<Picture> pictures; // top to bottom
         QString problem;               // why others are missing, or nothing

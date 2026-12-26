@@ -4,6 +4,8 @@
 #include <QQuickWindow>
 #include <QSGImageNode>
 #include <algorithm>
+#include <cmath>
+#include <numbers>
 #include <utility>
 
 namespace librestory {
@@ -85,12 +87,19 @@ void Preview::fit(bool fill) {
     const double width = across / std::max(across, down), height = down / std::max(across, down);
     const auto part = [&](const char* name) { return place[QLatin1String(name)].toDouble() / 100; };
     const double left = part("left"), right = part("right"), top = part("top"), bottom = part("bottom");
-    const double wide = 1 / (width * (1 - left - right)), tall = 1 / (height * (1 - top - bottom));
-    double scale = fill ? std::max(wide, tall) : std::min(wide, tall);
+    // The visible part and the canvas, each with the sides of the other if it is turned.
+    const double turn = place[QStringLiteral("turn")].toDouble() * std::numbers::pi / 180, cosine = std::cos(turn), sine = std::sin(turn);
+    const double canvasWide = editor_->sequence()->width, canvasTall = editor_->sequence()->height;
+    const auto around = [&](double w, double h) { return std::pair{w * std::abs(cosine) + h * std::abs(sine), w * std::abs(sine) + h * std::abs(cosine)}; };
+    const double partWide = width * canvasWide * (1 - left - right), partTall = height * canvasTall * (1 - top - bottom);
+    const auto [boxWide, boxTall] = around(partWide, partTall);
+    const auto [needWide, needTall] = around(canvasWide, canvasTall);
+    double scale = fill ? std::max(needWide / partWide, needTall / partTall) : std::min(canvasWide / boxWide, canvasTall / boxTall);
     // Places are stored in thousandths and pictures have whole pixels. Never leave a gap.
     if (fill && scale > 1) scale *= 1.001;
     scale = std::min(100., (fill ? std::ceil(scale * 1000 - 1e-6) : std::floor(scale * 1000 + 1e-6)) / 1000);
-    timeline_->placeAt(-50 * scale * width * (left - right), -50 * scale * height * (top - bottom), 100 * scale);
+    const double x = width * canvasWide * (left - right), y = height * canvasTall * (top - bottom); // twice the middle of the part
+    timeline_->placeAt(-50 * scale * (x * cosine - y * sine) / canvasWide, -50 * scale * (x * sine + y * cosine) / canvasTall, 100 * scale);
 }
 
 void Preview::geometryChange(const QRectF& now, const QRectF& before) {
