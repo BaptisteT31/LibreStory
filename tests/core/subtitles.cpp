@@ -2,6 +2,7 @@
 #include "core/edit/subtitles.hpp"
 
 #include <random>
+#include <sstream>
 
 #include "core/edit/session.hpp"
 #include "tests/check.hpp"
@@ -101,9 +102,84 @@ void namesChapters() {
     CHECK(!now().complete);
 }
 
+// Words of a fifth of a second for each, with a tenth in between. A number is a pause before the next one.
+std::vector<Word> said(const std::string& text) {
+    std::vector<Word> words;
+    std::int64_t at = 0;
+    std::istringstream in(text);
+    for (std::string word; in >> word;) {
+        if (word[0] >= '0' && word[0] <= '9') {
+            at += std::stoi(word);
+            continue;
+        }
+        words.push_back({at, at + 200, word});
+        at += 300;
+    }
+    return words;
+}
+
+void groupsWords() {
+    CHECK(phrases({}, 42).empty());
+    const auto texts = [](const std::string& text, std::size_t most) {
+        std::vector<std::string> result;
+        for (const Cue& cue : phrases(said(text), most)) result.push_back(cue.text);
+        return result;
+    };
+    using Texts = std::vector<std::string>;
+    CHECK(texts("Hello. How are you today, my friend? Fine.", 42) == (Texts{"Hello. How are you today, my friend? Fine."}));
+    CHECK(texts("Hello. How are you today, my friend? Fine.", 30) == (Texts{"Hello.", "How are you today, my friend?", "Fine."}));
+    // A pause ends a cue, and a short one the end of a sentence.
+    CHECK(texts("one two 700 three", 42) == (Texts{"one two", "three"}) && texts("one two 500 three", 42) == (Texts{"one two three"}));
+    CHECK(texts("one two. 300 three", 42) == (Texts{"one two.", "three"}) && texts("one two. 200 three", 42) == (Texts{"one two. three"}));
+    // Two lines, rather behind a comma.
+    CHECK(texts("we go up, and then we go down", 20) == (Texts{"we go up,\nand then we go down"}));
+    CHECK(texts("we go up and then we go down", 20) == (Texts{"we go up and\nthen we go down"}));
+    // Letters count and not bytes.
+    CHECK(texts("\u00e9\u00e9\u00e9\u00e9\u00e9 \u00e9\u00e9\u00e9\u00e9", 10) == (Texts{"\u00e9\u00e9\u00e9\u00e9\u00e9 \u00e9\u00e9\u00e9\u00e9"}));
+    CHECK(texts("incomprehensibilities", 12) == (Texts{"incomprehensibilities"}));
+
+    // Shown long enough, but never into the next one.
+    CHECK(phrases(said("Yes. 5000 No."), 42) == (std::vector<Cue>{{0, 1000, "Yes."}, {5300, 6300, "No."}}));
+    CHECK(phrases(said("Yes. 700 No."), 42).front() == (Cue{0, 1000, "Yes."}));
+    CHECK(phrases(std::vector<Word>{{0, 100, "Yes."}, {600, 900, "No."}}, 42).front() == (Cue{0, 600, "Yes."}));
+
+    std::mt19937 random(3);
+    for (int round = 0; round < 2000; ++round) {
+        std::vector<Word> words;
+        std::int64_t at = 0;
+        for (auto count = random() % 60; count; --count) {
+            Word word{at, 0, std::string(1 + random() % 11, static_cast<char>('a' + random() % 26))};
+            if (random() % 6 == 0) word.text += ",.?!"[random() % 4];
+            word.end = at += random() % 600;
+            at += random() % 10 ? random() % 100 : random() % 3000;
+            words.push_back(std::move(word));
+        }
+        const std::size_t most = 12 + random() % 31;
+        std::string all, shown;
+        for (const Word& word : words) all += word.text + ' ';
+        const auto cues = phrases(words, most);
+        for (std::size_t i = 0; i < cues.size(); ++i) {
+            const Cue& cue = cues[i];
+            CHECK(cue.end >= cue.start && (i == 0 || cues[i - 1].end <= std::max(cue.start, cues[i - 1].start)));
+            const auto line = cue.text.find('\n');
+            CHECK(std::min(line, cue.text.size()) <= most && (line == cue.text.npos || (cue.text.size() - line - 1 <= most && cue.text.find('\n', line + 1) == cue.text.npos)));
+            // Six seconds, and what stays to be read.
+            CHECK(cue.end - cue.start <= 6200);
+            for (const char c : cue.text) shown += c == '\n' ? ' ' : c;
+            shown += ' ';
+        }
+        CHECK(shown == all);
+    }
+    Sequence shape;
+    CHECK(lettersInLine(shape) == 42);
+    std::swap(shape.width, shape.height);
+    CHECK(lettersInLine(shape) == 18);
+}
+
 } // namespace
 
 int main() {
+    groupsWords();
     namesChapters();
     reads();
     survivesAnything();

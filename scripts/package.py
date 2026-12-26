@@ -36,6 +36,11 @@ LibreStory is under the GNU GPL version 3, in licenses/LibreStory.txt.
 The folder licenses has the terms of the libraries.
 """
 
+MODEL = """Parakeet TDT 0.6B v3 by NVIDIA, https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
+License: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+Changed by ggml-org to 8 bits for whisper.cpp, https://huggingface.co/ggml-org/parakeet-GGUF
+"""
+
 
 def imports(path, compiler):
     text = subprocess.run([compiler / "objdump.exe", "-p", path], capture_output=True, text=True, errors="replace", check=True).stdout
@@ -62,6 +67,16 @@ def stage(folder, build, qt, compiler):
     vendor = ROOT / "build" / "vendor" / "ffmpeg"
     for name in ("librestory.exe", "librestory-media.exe"):
         shutil.copy2(build / "apps" / "desktop" / name, folder)
+    speech = ROOT / "build" / "vendor" / "speech"
+    if (build / "apps" / "desktop" / "librestory-speech.exe").exists():
+        shutil.copy2(build / "apps" / "desktop" / "librestory-speech.exe", folder)
+        for model in (speech / "models").glob("ggml-parakeet-tdt-0.6b-v3-q8_0.bin"):
+            (folder / "speech").mkdir()
+            try:
+                os.link(model, folder / "speech" / model.name) # takes no room
+            except OSError:
+                shutil.copy2(model, folder / "speech")
+            (folder / "speech" / "LICENSE.txt").write_text(MODEL, encoding="utf-8")
     path = os.pathsep.join(map(str, (qt / "bin", compiler, WINDOWS / "System32")))
     subprocess.run([qt / "bin" / "windeployqt.exe", "--release", "--no-translations", "--compiler-runtime", "--no-opengl-sw",
                     "--skip-plugin-types", "generic,networkinformation,qmltooling,tls",
@@ -79,6 +94,8 @@ def stage(folder, build, qt, compiler):
     shutil.copy2(ROOT / "LICENSE", licenses / "LibreStory.txt")
     shutil.copy2(vendor / "COPYING.LGPLv2.1", licenses / "FFmpeg.txt")
     shutil.copy2(vendor / "configuration.txt", licenses / "FFmpeg-configuration.txt")
+    if (folder / "librestory-speech.exe").exists():
+        shutil.copy2(speech / "install" / "LICENSE", licenses / "whisper.cpp.txt")
     shutil.copy2(qt.parents[1] / "Licenses" / "LICENSE", licenses / "Qt.txt")
     for part in ("gcc", "mingw-w64", "winpthreads"):
         shutil.copytree(compiler.parent / "licenses" / part, licenses / part)

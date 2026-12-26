@@ -6,8 +6,10 @@
 #include <QUrl>
 #include <QVariantList>
 #include <optional>
+#include <span>
 #include <thread>
 
+#include "core/edit/subtitles.hpp"
 #include "core/project/store.hpp"
 #include "engine/media/media.hpp"
 
@@ -109,6 +111,8 @@ public:
     // The shorter side keeps its length, and so every clip its place. Cannot be undone, but
     // the shape that the edit had when it was opened stays in the list.
     Q_INVOKABLE bool setShape(int position);
+    // Texts near the lower edge on a new track. How many, or nothing if it was refused.
+    std::optional<int> addCues(std::span<const Cue>);
     // Every text that is shown, as an .srt file. Replaces the file.
     Q_INVOKABLE bool exportSubtitles(const QUrl& file);
     // Cannot be undone either.
@@ -137,6 +141,8 @@ private:
     void listMedia();
     void remember();
     bool insertSubtitles(const std::filesystem::path& file, const std::string& content);
+    // Nothing if they were refused, and otherwise those that were too long.
+    std::optional<int> insertCues(std::span<const Cue>, int& skipped);
     bool finish(const Result<ChangeSet>&);
     bool say(const QString& message, bool success);
 
