@@ -42,6 +42,51 @@ double real(const Rational& value) { return static_cast<double>(value.num()) / s
 double toLight(double code) { return code <= 0.04045 ? code / 12.92 : std::pow((code + 0.055) / 1.055, 2.4); }
 double toCode(double light) { return light <= 0.0031308 ? light * 12.92 : 1.055 * std::pow(light, 1 / 2.4) - 0.055; }
 
+// Round corners and a border.
+void edges(std::mt19937& random) {
+    const Image square = plain(20, 20, white), picture = noise(200, 200, random);
+    Placement half;
+    half.scale = Rational(1, 2);
+    const auto drawn = [&](const Image& image, const Placement& place, const Edge& edge, Blend blend = Blend::Normal, std::uint32_t ground = black) {
+        const Image below = plain(200, 200, ground);
+        return compose(std::array{Drawing{&below, {}}, Drawing{.picture = &image, .placement = place, .blend = blend, .edge = edge}}, 200, 200);
+    };
+    const auto light = [](const Image& image) {
+        double sum = 0;
+        for (const std::uint32_t pixel : image.pixels) sum += toLight((pixel & 255) / 255.);
+        return sum;
+    };
+    const double pi = std::acos(-1);
+    // A square of 100 by 100 as a circle, with corners of 25, and turned.
+    const Image circle = drawn(square, half, {Rational{1}});
+    CHECK(std::abs(light(circle) - pi * 2500) < 10 && std::abs(light(drawn(square, half, {Rational(1, 2)})) - (10000 - (4 - pi) * 625)) < 10);
+    CHECK(at(circle, 51, 100) == white && at(circle, 48, 100) == black && at(circle, 63, 63) == black && at(circle, 66, 66) == white);
+    half.turn = Rational{33};
+    CHECK(std::abs(light(drawn(square, half, {Rational{1}})) - pi * 2500) < 10 && std::abs(light(drawn(square, half, {Rational(1, 2)})) - (10000 - (4 - pi) * 625)) < 10);
+    half.turn = Rational{0};
+    // The border lies inside: 20 of 200 pixels are 5 percent twice.
+    const Edge red{Rational{0}, Rational(1, 20), 0xff0000};
+    const Image framed = drawn(square, half, red);
+    for (const auto& [x, color] : {std::pair{49, black}, std::pair{50, 0xffff0000}, std::pair{59, 0xffff0000}, std::pair{60, white}, std::pair{139, white}, std::pair{140, 0xffff0000}, std::pair{149, 0xffff0000}, std::pair{150, black}})
+        CHECK(at(framed, x, 100) == color && at(framed, 100, x) == color);
+    const Image ring = drawn(square, half, {Rational{1}, Rational(1, 20), 0x000000});
+    CHECK(std::abs(light(ring) - pi * 1600) < 10);
+    Image clear = plain(20, 20, 0x00ffffff);
+    clear.transparent = true;
+    CHECK(std::abs(light(drawn(clear, half, {Rational{1}, Rational(1, 20), 0xffffff})) - pi * 900) < 30); // only the ring
+    // After a crop, the corners are those of what is left: 50 by 100 with 25 at both ends.
+    half.left = Rational(1, 2);
+    CHECK(std::abs(light(drawn(square, half, {Rational{1}})) - (2500 + pi * 625)) < 10);
+    std::swap(half.left, half.top);
+    CHECK(std::abs(light(drawn(square, half, {Rational{1}})) - (2500 + pi * 625)) < 10);
+    // Inside, the picture is what it is without an edge, also in a mirror and below a blend.
+    const Image rounded = drawn(picture, {}, {Rational(1, 10)});
+    for (int i = 0; i < 200; ++i) CHECK(at(rounded, i, 100) == at(picture, i, 100) && at(rounded, 100, i) == at(picture, 100, i));
+    CHECK(at(rounded, 0, 0) == black);
+    CHECK(at(drawn(square, {}, red, Blend::Multiply, 0xff808080), 3, 100) == 0xff800000 && at(drawn(square, {}, red, Blend::Multiply, 0xff808080), 100, 100) == 0xff808080);
+    CHECK(!covers({.picture = &picture, .placement = {}, .edge = {Rational(1, 10)}}, 200, 200) && covers({.picture = &picture, .placement = {}, .edge = {Rational{0}, Rational{0}, 0}}, 200, 200));
+}
+
 // The same definition in floating point, one pixel at a time and without the
 // shortcuts. Valid for pictures that are clearly enlarged, away from their edges.
 int compareWithDefinition() {
@@ -537,6 +582,7 @@ int main() {
     }
 
     turned(random);
+    edges(random);
 
     // A wipe is one side of its soft edge the first result, and on the other side the second.
     for (const auto& [width, height] : {std::pair{64, 36}, std::pair{1300, 900}})

@@ -638,6 +638,10 @@ struct Builder {
         each(command.clips, [&](Clip& clip) { clip.grade = command.grade; });
     }
 
+    void operator()(const SetEdge& command) {
+        each(command.clips, [&](Clip& clip) { clip.edge = command.edge; });
+    }
+
     void operator()(const SetLook& command) {
         each(command.clips, [&](Clip& clip) { clip.look = command.look; });
     }
@@ -747,6 +751,11 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
         // Only a name, so that a project from someone else cannot point to another folder.
         const auto forbidden = [](char c) { return static_cast<unsigned char>(c) < 32 || std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos; };
         if (look.file.empty() || look.file.size() > 255 || look.file.front() == '.' || std::ranges::any_of(look.file, forbidden)) throw Rejected{Error::InvalidArgument};
+    }
+    if (clip.edge != Edge{}) {
+        if (kind != TrackKind::Video || !clip.text.content.empty() || clip.cover) throw Rejected{Error::InvalidArgument};
+        if (clip.edge.round < Rational{0} || clip.edge.round > Rational{1} || clip.edge.border < Rational{0} || clip.edge.border > Rational(1, 2) || clip.edge.color > 0xffffff)
+            throw Rejected{Error::InvalidArgument};
     }
     if (clip.mirrored && (kind != TrackKind::Video || !clip.text.content.empty() || clip.cover)) throw Rejected{Error::InvalidArgument};
     if (clip.crossing != Crossing::Mix && (kind != TrackKind::Video || clip.crossing < Crossing::Mix || clip.crossing > Crossing::PushUp)) throw Rejected{Error::InvalidArgument};
@@ -934,6 +943,7 @@ Clip styled(TrackKind kind, Clip clip, const std::vector<std::pair<TrackKind, Cl
     clip.look = from.look;
     clip.blend = from.blend;
     clip.mirrored = from.mirrored;
+    clip.edge = from.edge;
     clip.cover = from.cover;
     const std::string content = std::move(clip.text.content);
     clip.text = from.text;
@@ -1214,6 +1224,9 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(static_cast<std::uint64_t>(clip.blend));
             hash.add(static_cast<std::uint64_t>(clip.crossing));
             hash.add(static_cast<std::uint64_t>(clip.mirrored));
+            hash.add(clip.edge.round);
+            hash.add(clip.edge.border);
+            hash.add(std::uint64_t{clip.edge.color});
             hash.add(std::uint64_t{clip.look.file.size()});
             for (const char c : clip.look.file) hash.add(std::uint64_t{static_cast<unsigned char>(c)});
             hash.add(clip.look.strength);

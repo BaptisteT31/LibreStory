@@ -256,12 +256,17 @@ std::string text(const Look& look) {
     return ",\"look\":{\"file\":" + quoted(look.file) + ",\"strength\":" + text(look.strength) + "}";
 }
 
+std::string text(const Edge& edge) {
+    if (edge == Edge{}) return {};
+    return ",\"edge\":{\"round\":" + text(edge.round) + ",\"border\":" + text(edge.border) + ",\"color\":" + std::to_string(edge.color) + "}";
+}
+
 std::string text(const Clip& clip) {
     return "{\"id\":" + std::to_string(clip.id.value) + ",\"link\":" + std::to_string(clip.link.value) +
            ",\"asset\":" + std::to_string(clip.asset.value) + ",\"start\":" + std::to_string(clip.frames.start) +
            ",\"end\":" + std::to_string(clip.frames.end) + ",\"in\":" + text(clip.sourceIn) +
            ",\"speed\":" + text(clip.speed) + (clip.ramp == Rational{0} ? "" : ",\"ramp\":" + text(clip.ramp)) + ",\"reversed\":" + (clip.reversed ? "true" : "false") +
-           text(clip.placement) + text(clip.levels) + text(clip.text) + text(clip.cover) + text(clip.path) + (clip.smooth ? ",\"smooth\":true" : "") + text(clip.grade) + text(clip.blend) + text(clip.crossing) + (clip.mirrored ? ",\"mirrored\":true" : "") + text(clip.look) + "}";
+           text(clip.placement) + text(clip.levels) + text(clip.text) + text(clip.cover) + text(clip.path) + (clip.smooth ? ",\"smooth\":true" : "") + text(clip.grade) + text(clip.blend) + text(clip.crossing) + (clip.mirrored ? ",\"mirrored\":true" : "") + text(clip.edge) + text(clip.look) + "}";
 }
 
 std::string text(const std::optional<Clip>& clip) { return clip ? text(*clip) : "null"; }
@@ -372,6 +377,14 @@ Look look(const Json& json) {
     return {json["look"]["file"].as<std::string>(), json["look"]["strength"].rational()};
 }
 
+Edge edge(const Json& json) {
+    if (!json.has("edge")) return {};
+    const Json& found = json["edge"];
+    const auto color = found["color"].as<std::int64_t>();
+    if (!std::in_range<std::uint32_t>(color)) throw Malformed();
+    return {found["round"].rational(), found["border"].rational(), static_cast<std::uint32_t>(color)};
+}
+
 Clip clip(const Json& json) {
     return {{json["id"].id()},
             {json["link"].id()},
@@ -390,7 +403,7 @@ Clip clip(const Json& json) {
             blend(json),
             look(json),
             json.has("ramp") ? json["ramp"].rational() : Rational{0},
-            crossing(json), json.has("mirrored") && json["mirrored"].as<bool>()};
+            crossing(json), json.has("mirrored") && json["mirrored"].as<bool>(), edge(json)};
 }
 
 std::optional<Clip> optionalClip(const Json& json) {

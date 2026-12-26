@@ -919,6 +919,41 @@ void Timeline::setBlend(int blend) {
     if (same || !editor_->apply(SetBlend{ids, wanted})) Q_EMIT selectionChanged(); // shows what is stored
 }
 
+QVariantMap Timeline::edge() const {
+    if (mirrored() < 0) return {};
+    const librestory::Edge edge = chosen()->clip.edge;
+    return {{QStringLiteral("round"), 100 * real(edge.round)}, {QStringLiteral("border"), 100 * real(edge.border)}, {QStringLiteral("borderColor"), QColor::fromRgb(edge.color).name()}};
+}
+
+void Timeline::setEdge(const QString& field, const QVariant& value) {
+    if (mirrored() < 0) return;
+    librestory::Edge wanted = chosen()->clip.edge;
+    const auto part = [&](double most) { return Rational(std::llround(std::clamp(value.toDouble(), 0., most) * 10), 1000); };
+    if (field == QStringLiteral("round")) wanted.round = part(100);
+    else if (field == QStringLiteral("border")) wanted.border = part(50);
+    else if (field == QStringLiteral("borderColor")) wanted.color = QColor(value.toString()).rgb() & 0xffffff;
+    std::vector<ClipId> ids;
+    bool same = true;
+    for (const Clip& clip : recording()) {
+        ids.push_back(clip.id);
+        same = same && clip.edge == wanted;
+    }
+    if (same || !editor_->apply(SetEdge{ids, wanted})) Q_EMIT selectionChanged(); // shows what is stored
+}
+
+void Timeline::square(double width, double height) {
+    const auto current = look();
+    if (!current || width <= 0 || height <= 0) return;
+    Placement placement = current->placement;
+    const double wide = width * (1 - real(placement.left) - real(placement.right)), tall = height * (1 - real(placement.top) - real(placement.bottom));
+    const auto hide = [](Rational& one, Rational& other, double more) {
+        for (Rational* side : {&one, &other}) *side = Rational(std::llround((real(*side) + more / 2) * 10000), 10000);
+    };
+    if (wide > tall) hide(placement.left, placement.right, (wide - tall) / width);
+    else hide(placement.top, placement.bottom, (tall - wide) / height);
+    if (placement != current->placement) shape(placement, current->cover);
+}
+
 int Timeline::mirrored() const {
     return blend() < 0 || !chosen()->clip.text.content.empty() ? -1 : chosen()->clip.mirrored;
 }
@@ -1102,6 +1137,7 @@ void Timeline::set(const QString& name, double value) {
     if (text().contains(name)) setText(name, value);
     else if (levels().contains(name)) setLevel(name, value);
     else if (grade().contains(name)) setGrade(name, value);
+    else if (edge().contains(name)) setEdge(name, value);
     else if (name == QStringLiteral("strength")) setLook(value);
     else if (cover().contains(name)) setCover(name, value);
     else place(name, value);

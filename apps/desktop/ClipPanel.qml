@@ -17,7 +17,7 @@ Item {
     signal silencesAsked
 
     readonly property var lists: [target] // see speak in Main.qml
-    readonly property var values: Object.assign({}, timeline.placement, timeline.levels, timeline.cover, timeline.grade, look !== "" ? { strength: timeline.cube.strength } : {})
+    readonly property var values: Object.assign({}, timeline.placement, timeline.levels, timeline.cover, timeline.grade, timeline.edge, look !== "" ? { strength: timeline.cube.strength } : {})
     readonly property string look: timeline.cube.name ?? "" // the file of it
     readonly property bool some: values.fadeIn !== undefined // a clip is selected
     readonly property bool text: timeline.text.clip !== undefined
@@ -260,11 +260,13 @@ Item {
         RowLayout { id: place; Layout.fillWidth: true; Layout.preferredWidth: 158; Layout.rightMargin: 24 }
     }
 
-    // One color of the selected text.
+    // One color of the selected text, or of another part of the clip.
     component Shade: Choice {
         id: shade
         property string field
         property string hint
+        property var values: panel.timeline.text
+        property var set: color => panel.timeline.setText(field, color)
         tab: "text"
         Button {
             Layout.fillWidth: true
@@ -272,9 +274,9 @@ Item {
             opacity: enabled ? 1 : .5
             focusPolicy: Qt.TabFocus
             Accessible.name: shade.hint
-            background: Rectangle { radius: 3; color: panel.timeline.text[shade.field] ?? "white"; border { color: parent.visualFocus ? "#65c7ff" : "#aebacd"; width: parent.visualFocus ? 2 : 1 } }
-            onClicked: { picker.selectedColor = panel.timeline.text[shade.field]; picker.open(); }
-            ColorDialog { id: picker; title: shade.hint; onAccepted: panel.timeline.setText(shade.field, selectedColor) }
+            background: Rectangle { radius: 3; color: shade.values[shade.field] ?? "white"; border { color: parent.visualFocus ? "#65c7ff" : "#aebacd"; width: parent.visualFocus ? 2 : 1 } }
+            onClicked: { picker.selectedColor = shade.values[shade.field]; picker.open(); }
+            ColorDialog { id: picker; title: shade.hint; onAccepted: shade.set(selectedColor) }
         }
     }
 
@@ -496,6 +498,29 @@ Item {
                 Field { tab: "image"; field: "right"; label: qsTr("Right"); from: 0; to: 99.9; high: 90 }
                 Field { tab: "image"; field: "top"; label: qsTr("Top"); from: 0; to: 99.9; high: 90 }
                 Field { tab: "image"; field: "bottom"; label: qsTr("Bottom"); from: 0; to: 99.9; high: 90 }
+                Action {
+                    tab: "image"
+                    objectName: "square"
+                    offered: panel.file
+                    enabled: panel.preview.fitted.width > 0 // the playhead is on the clip
+                    text: qsTr("Square")
+                    hint: qsTr("Crop the longer side until a square is left. With round corners at 100, it is a circle")
+                    onClicked: panel.preview.square()
+                }
+                Heading { tab: "image"; text: qsTr("Edge"); offered: panel.file }
+                Field { tab: "image"; field: "round"; label: qsTr("Round corners"); from: 0; to: 100; step: 5; hint: qsTr("For a camera over a recording. This goes for the whole recording on this track") }
+                Field { tab: "image"; field: "border"; label: qsTr("Border"); from: 0; to: 50; high: 5; step: .1; hint: qsTr("Width of a line around the picture, in percent of the height of the canvas") }
+                Shade {
+                    tab: "image"
+                    objectName: "borderColor"
+                    field: "borderColor"
+                    label: qsTr("Border color")
+                    hint: qsTr("Color of the border")
+                    offered: panel.values.borderColor !== undefined
+                    enabled: (panel.values.border ?? 0) > 0
+                    values: panel.values
+                    set: color => panel.timeline.setEdge("borderColor", color)
+                }
                 Heading { tab: "image"; text: qsTr("Movement") }
                 Check {
                     tab: "image"

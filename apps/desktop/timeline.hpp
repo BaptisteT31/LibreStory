@@ -49,6 +49,9 @@ class Timeline : public QQuickItem {
     // Name of the file and strength in percent of the look of the selected picture. The
     // name is empty without a look, and the map for other clips.
     Q_PROPERTY(QVariantMap cube READ cube NOTIFY selectionChanged)
+    // Percent for "round" and "border", and "borderColor". Empty for other clips than a
+    // picture from a file.
+    Q_PROPERTY(QVariantMap edge READ edge NOTIFY selectionChanged)
     // 1 if left and right of the selected picture from a file are swapped, else 0. -1 for
     // other clips.
     Q_PROPERTY(int mirrored READ mirrored WRITE setMirrored NOTIFY selectionChanged)
@@ -211,6 +214,11 @@ public:
     Q_INVOKABLE void addCover();
     Q_INVOKABLE void setCover(const QString& field, double percent);
     // One value of grade(), for every part of this recording on the track.
+    QVariantMap edge() const;
+    Q_INVOKABLE void setEdge(const QString& field, const QVariant& value);
+    // Hides more on the longer side until what is left is a square. The size is that of
+    // the whole picture, in any unit.
+    void square(double width, double height);
     int mirrored() const;
     void setMirrored(int);
     int crossing() const;

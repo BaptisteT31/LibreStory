@@ -635,6 +635,42 @@
         <source>Left and right change places. This goes for the whole recording on this track</source>
         <translation>La izquierda y la derecha se intercambian. Vale para toda la grabación en esta pista</translation>
     </message>
+    <message>
+        <source>Square</source>
+        <translation>Cuadrado</translation>
+    </message>
+    <message>
+        <source>Crop the longer side until a square is left. With round corners at 100, it is a circle</source>
+        <translation>Recorta el lado más largo hasta dejar un cuadrado. Con las esquinas redondeadas a 100, es un círculo</translation>
+    </message>
+    <message>
+        <source>Edge</source>
+        <translation>Borde exterior</translation>
+    </message>
+    <message>
+        <source>Round corners</source>
+        <translation>Esquinas</translation>
+    </message>
+    <message>
+        <source>For a camera over a recording. This goes for the whole recording on this track</source>
+        <translation>Para una cámara sobre una grabación. Vale para toda la grabación en esta pista</translation>
+    </message>
+    <message>
+        <source>Border</source>
+        <translation>Borde</translation>
+    </message>
+    <message>
+        <source>Width of a line around the picture, in percent of the height of the canvas</source>
+        <translation>Ancho de una línea alrededor de la imagen, en porcentaje de la altura del lienzo</translation>
+    </message>
+    <message>
+        <source>Border color</source>
+        <translation>Color</translation>
+    </message>
+    <message>
+        <source>Color of the border</source>
+        <translation>Color del borde</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>

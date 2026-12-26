@@ -45,6 +45,8 @@ public:
     // Centres the part of the selected picture that is left after its crop, and makes
     // it as large as possible inside the canvas, or large enough to leave no gap.
     Q_INVOKABLE void fit(bool fill);
+    // Crops the selected picture to a square.
+    Q_INVOKABLE void square();
     void setPlaying(bool);
     // Why there is no picture, or nothing.
     QString message() const { return message_; }
