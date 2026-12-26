@@ -111,3 +111,4 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Markers no longer hide the times of the timeline, a drag over the times moves the playhead, and the menu of a clip is shorter.
 - The interface speaks English, French, German, Italian and Spanish. It starts in the language of the computer, and the name at the bottom of the window changes it at once. A new language is one file.
 - `librestory.exe --settings FOLDER` keeps the settings and the cache in another folder. The trial of a new package uses it, so it no longer fills the list of recent projects.
+- A recording can have a look from a `.cube` file (LUT), with a strength.

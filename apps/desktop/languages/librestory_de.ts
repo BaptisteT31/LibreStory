@@ -495,6 +495,36 @@
         <source>Removes its place, size, crop, movement, volume and fades</source>
         <translation>Entfernt Position, Größe, Zuschnitt, Bewegung, Lautstärke und Blenden</translation>
     </message>
+    <message>
+        <source>Choose a look</source>
+        <translation>Look wählen</translation>
+    </message>
+    <message>
+        <source>Looks</source>
+        <translation>Looks</translation>
+    </message>
+    <message>
+        <source>Look</source>
+        <comment>colors from a file</comment>
+        <translation>Look</translation>
+    </message>
+    <message>
+        <source>Choose a .cube file…</source>
+        <translation>.cube-Datei wählen…</translation>
+    </message>
+    <message>
+        <source>Gives every part of this recording on the track the colors of a .cube file, also called a LUT. The project keeps a copy of it</source>
+        <translation>Gibt allen Teilen dieser Aufnahme auf der Spur die Farben einer .cube-Datei, auch LUT genannt. Das Projekt behält eine Kopie davon</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <comment>the look</comment>
+        <translation>Entfernen</translation>
+    </message>
+    <message>
+        <source>How much of the look is used. 100 is all of it</source>
+        <translation>Wie stark der Look wirkt. 100 ist die volle Wirkung</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
@@ -1467,6 +1497,10 @@
         <source>The media file is on a network path, which is not supported</source>
         <translation>Die Mediendatei liegt auf einem Netzwerkpfad, was nicht unterstützt wird</translation>
     </message>
+    <message>
+        <source>The look %1 is missing or cannot be read</source>
+        <translation>Der Look %1 fehlt oder ist nicht lesbar</translation>
+    </message>
 </context>
 <context>
     <name>SpeechDialog</name>
@@ -1785,6 +1819,10 @@
             <numerusform>%n Untertitel hinzugefügt</numerusform>
             <numerusform>%n Untertitel hinzugefügt</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>%1 is not a look that can be read. Choose a .cube file</source>
+        <translation>%1 ist kein lesbarer Look. Bitte eine .cube-Datei wählen</translation>
     </message>
 </context>
 <context>

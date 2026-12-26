@@ -16,6 +16,7 @@
 
 #include "apps/desktop/media_service.hpp"
 #include "core/edit/subtitles.hpp"
+#include "engine/video/cube.hpp"
 
 namespace librestory {
 namespace {
@@ -614,6 +615,38 @@ std::optional<int> Editor::insertCues(std::span<const Cue> cues, int& skipped) {
     if (!finish(change)) return std::nullopt;
     Q_EMIT imported(first);
     return static_cast<int>(inserts.size());
+}
+
+std::filesystem::path Editor::looks() const { return folder_ / "looks"; }
+
+std::optional<std::string> Editor::addLook(const QUrl& url) {
+    if (!session_) return std::nullopt;
+    const std::filesystem::path file = path(url);
+    const QString name = QString::fromStdWString(file.filename().wstring());
+    const auto content = url.isLocalFile() && isLocal(file) ? files_->read(file, largestCube) : std::nullopt;
+    if (!content || !readCube(*content)) {
+        say(tr("%1 is not a look that can be read. Choose a .cube file").arg(name), false);
+        return std::nullopt;
+    }
+    std::error_code error;
+    std::filesystem::create_directories(looks(), error);
+    QString base = QFileInfo(name).completeBaseName().left(60);
+    if (base.isEmpty() || base.startsWith(u'.')) base = QStringLiteral("Look");
+    for (int number = 1; number < 1000; ++number) {
+        const QString kept = (number == 1 ? base : QStringLiteral("%1 %2").arg(base).arg(number)) + QStringLiteral(".cube");
+        const std::filesystem::path place = looks() / kept.toStdWString();
+        if (files_->exists(place)) {
+            if (files_->read(place, largestCube) == content) return kept.toStdString();
+            continue;
+        }
+        std::filesystem::path partial = place;
+        partial += ".librestory-partial";
+        if (files_->write(partial, *content) && files_->replace(partial, place)) return kept.toStdString();
+        files_->remove(partial);
+        break;
+    }
+    say(explain(Error::WriteFailed), false);
+    return std::nullopt;
 }
 
 bool Editor::exportSubtitles(const QUrl& url) {

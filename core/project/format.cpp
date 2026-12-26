@@ -230,12 +230,17 @@ std::string text(Blend blend) {
     return ",\"blend\":" + quoted(blends.at(static_cast<std::size_t>(blend)));
 }
 
+std::string text(const Look& look) {
+    if (look == Look{}) return {};
+    return ",\"look\":{\"file\":" + quoted(look.file) + ",\"strength\":" + text(look.strength) + "}";
+}
+
 std::string text(const Clip& clip) {
     return "{\"id\":" + std::to_string(clip.id.value) + ",\"link\":" + std::to_string(clip.link.value) +
            ",\"asset\":" + std::to_string(clip.asset.value) + ",\"start\":" + std::to_string(clip.frames.start) +
            ",\"end\":" + std::to_string(clip.frames.end) + ",\"in\":" + text(clip.sourceIn) +
            ",\"speed\":" + text(clip.speed) + ",\"reversed\":" + (clip.reversed ? "true" : "false") +
-           text(clip.placement) + text(clip.levels) + text(clip.text) + text(clip.cover) + text(clip.path) + (clip.smooth ? ",\"smooth\":true" : "") + text(clip.grade) + text(clip.blend) + "}";
+           text(clip.placement) + text(clip.levels) + text(clip.text) + text(clip.cover) + text(clip.path) + (clip.smooth ? ",\"smooth\":true" : "") + text(clip.grade) + text(clip.blend) + text(clip.look) + "}";
 }
 
 std::string text(const std::optional<Clip>& clip) { return clip ? text(*clip) : "null"; }
@@ -318,6 +323,11 @@ Blend blend(const Json& json) {
     return static_cast<Blend>(found - blends.begin());
 }
 
+Look look(const Json& json) {
+    if (!json.has("look")) return {};
+    return {json["look"]["file"].as<std::string>(), json["look"]["strength"].rational()};
+}
+
 Clip clip(const Json& json) {
     return {{json["id"].id()},
             {json["link"].id()},
@@ -333,7 +343,8 @@ Clip clip(const Json& json) {
             path(json),
             json.has("smooth") && json["smooth"].as<bool>(),
             grade(json),
-            blend(json)};
+            blend(json),
+            look(json)};
 }
 
 std::optional<Clip> optionalClip(const Json& json) {

@@ -42,6 +42,9 @@ class Timeline : public QQuickItem {
     Q_PROPERTY(QVariantMap text READ text NOTIFY selectionChanged)
     // Colors of the selected picture in percent. Empty for other clips.
     Q_PROPERTY(QVariantMap grade READ grade NOTIFY selectionChanged)
+    // Name of the file and strength in percent of the look of the selected picture. The
+    // name is empty without a look, and the map for other clips.
+    Q_PROPERTY(QVariantMap cube READ cube NOTIFY selectionChanged)
     // The position in Blend of the selected picture or text, -1 for other clips.
     Q_PROPERTY(int blend READ blend WRITE setBlend NOTIFY selectionChanged)
     // Width, height and blur of the selected cover in percent of the canvas. The blur
@@ -201,6 +204,10 @@ public:
     // One value of grade(), for every part of this recording on the track.
     int blend() const;
     void setBlend(int);
+    // Colors from a .cube file, for the same parts. Zero percent takes the look away.
+    QVariantMap cube() const;
+    Q_INVOKABLE void addLook(const QUrl& file);
+    Q_INVOKABLE void setLook(double percent);
     Q_INVOKABLE void setGrade(const QString& field, double percent);
     // Place and size of the selected cover in one edit, for the mouse.
     Q_INVOKABLE void coverAt(double x, double y, double width, double height);
@@ -247,6 +254,7 @@ protected:
 
 private:
     void select(ClipId);
+    void wear(const Look&); // for every part of the selected recording on the track
     static constexpr qreal row = 44;
     static constexpr qreal grip = 6; // pixels at the edge of a clip that trim it
     static constexpr qreal pull = 8; // pixels from which a dragged edge jumps to another one

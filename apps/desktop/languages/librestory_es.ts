@@ -495,6 +495,36 @@
         <source>Removes its place, size, crop, movement, volume and fades</source>
         <translation>Quita su posición, tamaño, recorte, movimiento, volumen y fundidos</translation>
     </message>
+    <message>
+        <source>Choose a look</source>
+        <translation>Elegir un look</translation>
+    </message>
+    <message>
+        <source>Looks</source>
+        <translation>Looks</translation>
+    </message>
+    <message>
+        <source>Look</source>
+        <comment>colors from a file</comment>
+        <translation>Look</translation>
+    </message>
+    <message>
+        <source>Choose a .cube file…</source>
+        <translation>Elegir un archivo .cube…</translation>
+    </message>
+    <message>
+        <source>Gives every part of this recording on the track the colors of a .cube file, also called a LUT. The project keeps a copy of it</source>
+        <translation>Da a todas las partes de esta grabación en la pista los colores de un archivo .cube, también llamado LUT. El proyecto guarda una copia</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <comment>the look</comment>
+        <translation>Quitar</translation>
+    </message>
+    <message>
+        <source>How much of the look is used. 100 is all of it</source>
+        <translation>Cuánto se aplica del look. 100 lo aplica por completo</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
@@ -1467,6 +1497,10 @@
         <source>The media file is on a network path, which is not supported</source>
         <translation>El archivo está en una ruta de red, lo que no se admite</translation>
     </message>
+    <message>
+        <source>The look %1 is missing or cannot be read</source>
+        <translation>El look %1 falta o no se puede leer</translation>
+    </message>
 </context>
 <context>
     <name>SpeechDialog</name>
@@ -1785,6 +1819,10 @@
             <numerusform>%n subtítulo añadido</numerusform>
             <numerusform>%n subtítulos añadidos</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>%1 is not a look that can be read. Choose a .cube file</source>
+        <translation>%1 no es un look legible. Elige un archivo .cube</translation>
     </message>
 </context>
 <context>

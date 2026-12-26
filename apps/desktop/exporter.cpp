@@ -173,6 +173,7 @@ bool Exporter::start(const QUrl& url, int side, double quality, qint64 first, qi
     if (last == 0) return refuse(tr("There is nothing to export yet"));
     job.partial = job.file;
     job.partial += L".librestory-partial";
+    job.looks = editor_->looks();
     for (const auto& [id, asset] : job.sequence->assets) {
         const auto path = editor_->mediaPath(asset);
         if (!path.empty() && (same(path, job.file) || same(path, job.partial)))
@@ -315,7 +316,7 @@ Exporter::Made Exporter::compose(Renderer& renderer, const Job& job, std::int64_
     };
     const auto plan = Plan::compile(sequence, {frame, frame + 1});
     if (!plan) return {nullptr, tr("this edit cannot be written to a file")};
-    const auto targets = Renderer::targets(sequence, **plan, frame, job.size, pathOf);
+    const auto targets = Renderer::targets(sequence, **plan, frame, job.size, pathOf, job.looks);
     const auto layers = renderer.visible(targets, job.size, stop);
     if (!layers.problem.isEmpty()) return {nullptr, layers.problem};
     return {Renderer::draw(layers, job.size), {}};

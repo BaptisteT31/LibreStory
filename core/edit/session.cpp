@@ -596,6 +596,10 @@ struct Builder {
         each(command.clips, [&](Clip& clip) { clip.grade = command.grade; });
     }
 
+    void operator()(const SetLook& command) {
+        each(command.clips, [&](Clip& clip) { clip.look = command.look; });
+    }
+
     void operator()(const StyleClips& command) {
         const std::set<ClipId> pictures = [&] {
             std::set<ClipId> ids;
@@ -673,6 +677,13 @@ void validate(const Sequence& sequence, TrackKind kind, const Clip& clip) {
         for (const Rational& value : {clip.grade.brightness, clip.grade.contrast, clip.grade.saturation, clip.grade.warmth, clip.grade.noGreen, clip.grade.noBlue, clip.grade.shadows, clip.grade.highlights})
             if (value < Rational{-1} || value > Rational{1}) throw Rejected{Error::InvalidArgument};
         if (clip.grade.noGreen < Rational{0} || clip.grade.noBlue < Rational{0}) throw Rejected{Error::InvalidArgument};
+    }
+    if (const Look& look = clip.look; look != Look{}) {
+        if (kind != TrackKind::Video || !clip.text.content.empty() || clip.cover) throw Rejected{Error::InvalidArgument};
+        if (look.strength <= Rational{0} || look.strength > Rational{1}) throw Rejected{Error::InvalidArgument};
+        // Only a name, so that a project from someone else cannot point to another folder.
+        const auto forbidden = [](char c) { return static_cast<unsigned char>(c) < 32 || std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos; };
+        if (look.file.empty() || look.file.size() > 255 || look.file.front() == '.' || std::ranges::any_of(look.file, forbidden)) throw Rejected{Error::InvalidArgument};
     }
     if (clip.blend != Blend::Normal && (kind != TrackKind::Video || clip.cover || clip.blend < Blend::Normal || clip.blend > Blend::Overlay)) throw Rejected{Error::InvalidArgument};
     if (clip.smooth && clip.path.empty()) throw Rejected{Error::InvalidArgument};
@@ -855,6 +866,7 @@ Clip styled(TrackKind kind, Clip clip, const std::vector<std::pair<TrackKind, Cl
     clip.path = same ? from.path : std::vector<Pose>{};
     clip.smooth = same && from.smooth;
     clip.grade = from.grade;
+    clip.look = from.look;
     clip.blend = from.blend;
     clip.cover = from.cover;
     const std::string content = std::move(clip.text.content);
@@ -1088,6 +1100,9 @@ std::uint64_t digest(const Sequence& sequence) {
             hash.add(std::uint64_t{clip.smooth});
             for (const Rational& value : {clip.grade.brightness, clip.grade.contrast, clip.grade.saturation, clip.grade.warmth, clip.grade.noGreen, clip.grade.noBlue, clip.grade.shadows, clip.grade.highlights}) hash.add(value);
             hash.add(static_cast<std::uint64_t>(clip.blend));
+            hash.add(std::uint64_t{clip.look.file.size()});
+            for (const char c : clip.look.file) hash.add(std::uint64_t{static_cast<unsigned char>(c)});
+            hash.add(clip.look.strength);
             hash.add(std::uint64_t{clip.path.size()});
             for (const Pose& pose : clip.path) {
                 hash.add(pose.at);

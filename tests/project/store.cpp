@@ -248,7 +248,7 @@ void refusals() {
     CHECK(format::readManifest(sealed(body)));
     // A newer project is never replaced by its older generation.
     std::string newer = body;
-    newer.replace(newer.find("\"schema\":24"), 11, "\"schema\":25");
+    newer.replace(newer.find("\"schema\":25"), 11, "\"schema\":26");
     CHECK(real->write(path / "project.json", sealed(newer)));
     CHECK(ProjectStore::open(real, path).error() == Error::NewerVersion);
 
@@ -268,7 +268,7 @@ void refusals() {
         const auto again = format::readManifest(now);
         CHECK(again && equal(*again->snapshot(), *session.snapshot()) && again->snapshot()->tracks[0]->clips[0].levels == clip.levels);
         std::string twelfth = now.substr(0, now.rfind(",\n\"checksum\""));
-        twelfth.replace(twelfth.find("\"schema\":24"), 11, "\"schema\":12");
+        twelfth.replace(twelfth.find("\"schema\":25"), 11, "\"schema\":12");
         const std::string field = ",\"even\":[2,3],\"usual\":[-187,10],\"under\":12,\"keepPitch\":true,\"denoise\":15,\"line\":[{\"at\":[0,1],\"volume\":[1,3]},{\"at\":[1,7],\"volume\":[2,1]}],\"tone\":{\"bass\":-12,\"clarity\":3,\"treble\":5}";
         CHECK(twelfth.find(field) != std::string::npos);
         twelfth.erase(twelfth.find(field), field.size());
@@ -288,7 +288,7 @@ void refusals() {
         const auto again = format::readManifest(now);
         CHECK(again && equal(*again->snapshot(), *session.snapshot()) && again->snapshot()->tracks[0]->clips[0].levels == clip.levels);
         std::string eleventh = now.substr(0, now.rfind(",\n\"checksum\""));
-        eleventh.replace(eleventh.find("\"schema\":24"), 11, "\"schema\":11");
+        eleventh.replace(eleventh.find("\"schema\":25"), 11, "\"schema\":11");
         const std::string field = ",\"lowCut\":80,\"even\":[0,1],\"usual\":[0,1],\"under\":0,\"keepPitch\":false,\"denoise\":0";
         CHECK(eleventh.find(field) != std::string::npos);
         eleventh.erase(eleventh.find(field), field.size());
@@ -298,7 +298,7 @@ void refusals() {
 
     { // Schema 10 had no path. The same project without one is the same file.
         std::string tenth = body;
-        tenth.replace(tenth.find("\"schema\":24"), 11, "\"schema\":10");
+        tenth.replace(tenth.find("\"schema\":25"), 11, "\"schema\":10");
         const auto read = format::readManifest(sealed(tenth));
         CHECK(body.find("path") == std::string::npos && read && digest(*read->snapshot()) == digest(*run.session.snapshot()) && !format::isCurrent(tenth));
         Session moving = *Session::create({25}, 48000);
@@ -338,6 +338,15 @@ void refusals() {
         CHECK(odd.find("\"overlay\"") != std::string::npos && format::readManifest(sealed(odd)));
         odd.replace(odd.find("\"overlay\""), 9, "\"overlap\"");
         CHECK(!format::readManifest(sealed(odd)));
+        // A look has the name of its file, and never a way to another folder.
+        CHECK(now.find("look") == std::string::npos);
+        CHECK(moving.apply(moving.revision(), SetLook{{top}, {"Caf\xc3\xa9.cube", Rational(2, 3)}}));
+        std::string dressed = format::manifest(moving);
+        const auto worn = format::readManifest(dressed);
+        CHECK(worn && equal(*worn->snapshot(), *moving.snapshot()) && worn->snapshot()->tracks[0]->clips[1].look == (Look{"Caf\xc3\xa9.cube", Rational(2, 3)}));
+        dressed = dressed.substr(0, dressed.rfind(",\n\"checksum\""));
+        dressed.replace(dressed.find("Caf\xc3\xa9.cube"), 10, "../../cube");
+        CHECK(!format::readManifest(sealed(dressed)));
         // Points out of order, or a first one that differs from the clip, are damage.
         const std::string inside = now.substr(0, now.rfind(",\n\"checksum\""));
         for (const auto& [good, bad] : {std::pair{"\"at\":[3,7]", "\"at\":[-3,7]"}, {"\"at\":[-1,7],\"width\":[1,3]", "\"at\":[-1,7],\"width\":[1,4]"}, {"\"path\":[", "\"path\":[7,"}}) {
@@ -358,7 +367,7 @@ void refusals() {
         const auto again = format::readManifest(now);
         CHECK(again && equal(*again->snapshot(), *session.snapshot()) && again->snapshot()->tracks[0]->clips[0].levels == clip.levels);
         std::string ninth = now.substr(0, now.rfind(",\n\"checksum\""));
-        ninth.replace(ninth.find("\"schema\":24"), 11, "\"schema\":9");
+        ninth.replace(ninth.find("\"schema\":25"), 11, "\"schema\":9");
         const std::string field = ",\"balance\":[-2,7]";
         CHECK(ninth.find(field) != std::string::npos);
         ninth.erase(ninth.find(field), field.size());
@@ -368,7 +377,7 @@ void refusals() {
 
     { // Schema 8 had no covers.
         std::string eighth = body;
-        eighth.replace(eighth.find("\"schema\":24"), 11, "\"schema\":8");
+        eighth.replace(eighth.find("\"schema\":25"), 11, "\"schema\":8");
         const auto read = format::readManifest(sealed(eighth));
         CHECK(body.find("cover") == std::string::npos && read && digest(*read->snapshot()) == digest(*run.session.snapshot()) && !format::isCurrent(eighth));
         Session hidden = *Session::create({25}, 48000);
@@ -381,7 +390,7 @@ void refusals() {
 
     { // Schema 7 had no markers. An edit without any has no field for them.
         std::string seventh = body;
-        seventh.replace(seventh.find("\"schema\":24"), 11, "\"schema\":7");
+        seventh.replace(seventh.find("\"schema\":25"), 11, "\"schema\":7");
         const auto read = format::readManifest(sealed(seventh));
         CHECK(body.find("markers") == std::string::npos && read && digest(*read->snapshot()) == digest(*run.session.snapshot()) && !format::isCurrent(seventh));
         Session marked = run.session;
@@ -396,7 +405,7 @@ void refusals() {
 
     { // Schema 6 had no text. The same project without one is the same file.
         std::string sixth = body;
-        sixth.replace(sixth.find("\"schema\":24"), 11, "\"schema\":6");
+        sixth.replace(sixth.find("\"schema\":25"), 11, "\"schema\":6");
         const auto read = format::readManifest(sealed(sixth));
         CHECK(read && digest(*read->snapshot()) == digest(*run.session.snapshot()) && !format::isCurrent(sixth));
         Session words = *Session::create({25}, 48000);
@@ -421,7 +430,7 @@ void refusals() {
         const auto again = format::readManifest(now);
         CHECK(again && again->snapshot()->tracks[0]->clips[0].text == clip.text && digest(*again->snapshot()) == digest(*words.snapshot()));
         std::string former = now.substr(0, now.rfind(",\n\"checksum\""));
-        former.replace(former.find("\"schema\":24"), 11, "\"schema\":23");
+        former.replace(former.find("\"schema\":25"), 11, "\"schema\":23");
         const std::string field = ",\"font\":\"Caf\xc3\xa9 \\\"Sans\\\"\",\"bold\":true,\"outline\":[3,25],\"outlineColor\":66051";
         CHECK(former.find(field) != std::string::npos);
         former.erase(former.find(field), field.size());
@@ -431,7 +440,7 @@ void refusals() {
 
     { // Schema 5 had tracks without mute and solo.
         std::string fifth = body;
-        fifth.replace(fifth.find("\"schema\":24"), 11, "\"schema\":5");
+        fifth.replace(fifth.find("\"schema\":25"), 11, "\"schema\":5");
         const std::string field = ",\"muted\":false,\"solo\":false";
         CHECK(fifth.find(field) != std::string::npos);
         for (auto at = fifth.find(field); at != std::string::npos; at = fifth.find(field)) fifth.erase(at, field.size());
@@ -447,7 +456,7 @@ void refusals() {
 
     { // Schema 4 had levels without a crossfade.
         std::string fourth = body;
-        fourth.replace(fourth.find("\"schema\":24"), 11, "\"schema\":4");
+        fourth.replace(fourth.find("\"schema\":25"), 11, "\"schema\":4");
         const std::string field = ",\"crossfade\":0";
         CHECK(fourth.find(field) != std::string::npos);
         for (auto at = fourth.find(field); at != std::string::npos; at = fourth.find(field)) fourth.erase(at, field.size());
@@ -467,12 +476,12 @@ void refusals() {
     CHECK(older.find("levels") == std::string::npos);
     { // Schema 3 had no levels.
         std::string third = older;
-        third.replace(third.find("\"schema\":24"), 11, "\"schema\":3");
+        third.replace(third.find("\"schema\":25"), 11, "\"schema\":3");
         const auto read = format::readManifest(sealed(third));
         CHECK(read && digest(*read->snapshot()) == digest(*plain.snapshot()) && !format::isCurrent(third));
     }
     CHECK(older.find("placement") == std::string::npos);
-    older.replace(older.find("\"schema\":24"), 11, "\"schema\":2");
+    older.replace(older.find("\"schema\":25"), 11, "\"schema\":2");
     const std::string canvas = ",\n\"canvas\":[1920,1080]";
     CHECK(older.find(canvas) != std::string::npos);
     older.erase(older.find(canvas), canvas.size());
@@ -489,7 +498,7 @@ void refusals() {
         const auto change = opened.session.apply(opened.session.revision(),
                                                  PlaceClip{plain.snapshot()->tracks[0]->clips[0].id, half});
         CHECK(change && opened.store.record(opened.session, *change));
-        CHECK(real->read(old / "project.json", 1u << 20)->starts_with("{\"schema\":24,"));
+        CHECK(real->read(old / "project.json", 1u << 20)->starts_with("{\"schema\":25,"));
         const auto next = opened.session.undo(opened.session.revision());
         const std::string kept = *real->read(old / "project.json", 1u << 20);
         CHECK(next && opened.store.record(opened.session, *next)); // the journal again

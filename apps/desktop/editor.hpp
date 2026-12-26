@@ -115,6 +115,11 @@ public:
     // The shorter side keeps its length, and so every clip its place. Cannot be undone, but
     // the shape that the edit had when it was opened stays in the list.
     Q_INVOKABLE bool setShape(int position);
+    // Where the project keeps its looks.
+    std::filesystem::path looks() const;
+    // Copies a .cube file there and returns its name. A file with the same content is not
+    // copied again, and none is replaced. Nothing if it is no such file.
+    std::optional<std::string> addLook(const QUrl& file);
     // Texts near the lower edge on a new track. How many, or nothing if it was refused.
     std::optional<int> addCues(std::span<const Cue>);
     // Every text that is shown, as an .srt file. Replaces the file.

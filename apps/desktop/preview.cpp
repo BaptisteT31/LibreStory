@@ -125,14 +125,15 @@ void Preview::request() {
                            ? canvas : canvas.scaled(box, Qt::KeepAspectRatio).expandedTo({1, 1});
     if (!plan || (*plan)->spans().front().video.empty()) return publish(number, frame_, {}, {}, {});
     const auto pathOf = [this](const Asset& asset) { return editor_->mediaPath(asset); };
-    Job job{number, {frame_, Renderer::targets(*sequence, **plan, frame_, size, pathOf)}, {}, {}, size, reading_.get_token(), sequence};
+    const auto looks = editor_->looks();
+    Job job{number, {frame_, Renderer::targets(*sequence, **plan, frame_, size, pathOf, looks)}, {}, {}, size, reading_.get_token(), sequence};
     if (std::ranges::all_of(job.now.layers, [](const Renderer::Target& target) { return target.empty(); }))
         return publish(number, frame_, {}, job.now.layers.empty() ? QString() : job.now.layers.front().problem, {});
     if (playing_) {
         // Half of the cache, so that pictures stay until they are shown.
         std::int64_t room = Renderer::cacheBytes / 2;
         for (std::int64_t i = 1; i <= lookahead; ++i) {
-            Renderer::Targets next = Renderer::targets(*sequence, **plan, frame_ + i, size, pathOf);
+            Renderer::Targets next = Renderer::targets(*sequence, **plan, frame_ + i, size, pathOf, looks);
             for (const Renderer::Target& target : next) room -= Renderer::bytes(target.box);
             if (next.size() > 1) room -= Renderer::bytes(size); // the composed picture
             if (room < 0) break;
@@ -140,7 +141,7 @@ void Preview::request() {
         }
         for (const Span& span : (*plan)->spans()) {
             if (span.frames.start <= frame_ || std::ranges::none_of(span.video, [](const Layer& layer) { return bool(layer.partner); })) continue;
-            for (Renderer::Target& target : Renderer::targets(*sequence, **plan, span.frames.start, size, pathOf))
+            for (Renderer::Target& target : Renderer::targets(*sequence, **plan, span.frames.start, size, pathOf, looks))
                 if (target.entering) job.soon.push_back(std::move(target));
             break;
         }
