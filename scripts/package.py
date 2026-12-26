@@ -125,8 +125,8 @@ def try_out(folder):
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as settings:
         project(Path(settings))
         environment = {name: os.environ[name] for name in kept if name in os.environ}
-        environment.update(APPDATA=settings, PATH=f"{WINDOWS / 'System32'};{WINDOWS}", QT_FORCE_STDERR_LOGGING="1")
-        program = subprocess.Popen([folder / "librestory.exe", settings], cwd=settings, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        environment.update(PATH=f"{WINDOWS / 'System32'};{WINDOWS}", QT_FORCE_STDERR_LOGGING="1")
+        program = subprocess.Popen([folder / "librestory.exe", "--settings", settings, settings], cwd=settings, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:
             time.sleep(5)
             if program.poll() is not None:
@@ -139,7 +139,10 @@ def try_out(folder):
         finally:
             program.kill()
             said = program.communicate()[1].decode(errors="replace").split("\n")
+        apart = (Path(settings) / "LibreStory" / "LibreStory.ini").exists()
     problems = [line.strip() for line in said if ".qml:" in line]
+    if not apart: # the project of this trial would push a real one off the first page
+        problems.append("The trial used the settings of the user")
     if "LibreStory" not in window:
         problems.append(f"No window, only: {window}")
     if readers == "0":
