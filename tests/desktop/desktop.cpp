@@ -1982,6 +1982,49 @@ int main(int argc, char** argv) {
             wait([&] { return !editor.importing(); });
             CHECK(states() == "VAmmVAm" && clips(editor, 5)[0].frames == (Range{130, 220}) && clips(editor, 2)[2].frames == (Range{130, 160}));
         }
+        // A screen and two cameras in one file. The cameras are small, above the screen.
+        {
+            mux(file("cameras.mkv"), {file("picture.mkv"), file("picture.mkv"), file("noise.wav"), file("picture.mkv")});
+            CHECK(place.mkdir(QStringLiteral("cameras")) && editor.createProject(url("cameras")));
+            const auto take = [&](std::int64_t frame) {
+                CHECK(frame < 0 ? editor.importMedia({url("cameras.mkv")}) : editor.addMedia(editor.media()[0].toMap()[QStringLiteral("file")].toString(), frame));
+                wait([&] { return !editor.importing(); });
+            };
+            const auto kinds = [&] { std::string all; for (const auto& track : editor.sequence()->tracks) all += track->kind == TrackKind::Video ? 'V' : 'A'; return all; };
+            take(-1);
+            CHECK(editor.message().contains(QStringLiteral("2 more picture")) && kinds() == "VVVA");
+            for (const auto& [track, stream] : {std::pair{0u, 0}, std::pair{1u, 1}, std::pair{2u, 3}, std::pair{3u, 2}}) {
+                const Clip& clip = clips(editor, track)[0];
+                CHECK(clip.link && clip.link == clips(editor, 0)[0].link && editor.sequence()->assets.at(clip.asset).stream == stream && clip.frames == (Range{0, 90}));
+            }
+            CHECK(clips(editor, 0)[0].placement == Placement{} && editor.sequence()->width == fixtureWidth);
+            const Placement right = clips(editor, 1)[0].placement, left = clips(editor, 2)[0].placement;
+            CHECK(right.scale == Rational(3, 10) && right.x == Rational(8, 25) && right.y == Rational(8, 25) && left.x == Rational(-8, 25) && left.y == right.y);
+            goTo(5);
+            save("window-cameras.png");
+            // The same tracks again after the end. In between, new ones above everything.
+            take(-1);
+            CHECK(kinds() == "VVVA" && clips(editor, 2).size() == 2 && clips(editor, 2)[1].frames == (Range{90, 180}));
+            take(50);
+            CHECK(kinds() == "VVVAVVVA" && clips(editor, 4)[0].placement == Placement{} && clips(editor, 6)[0].placement == left);
+            // Never below the screen, although the lowest track has room.
+            CHECK(editor.apply(std::vector<InsertClip>{{editor.sequence()->tracks[1]->id, {{}, {}, clips(editor, 1)[0].asset, {300, 310}, Rational{0}, Rational{1}, false}}}));
+            take(290);
+            CHECK(kinds() == "VVVAVVVAVV" && clips(editor, 0).size() == 2 && clips(editor, 6)[1].placement == Placement{} && clips(editor, 8)[0].placement == right && clips(editor, 9)[0].placement == left);
+            // Another file has to bring all three.
+            const auto swap = [&](const char* name) {
+                CHECK(editor.openProject(folder)); // closes the files, a moment later
+                wait([&] { return QFile::rename(place.filePath(QStringLiteral("cameras.mkv")), place.filePath(QStringLiteral("hidden-cameras.mkv"))); });
+                CHECK(editor.openProject(url("cameras")));
+                CHECK(editor.missing().size() == 1 && editor.replaceMedia(url(name)));
+                wait([&] { return !editor.importing(); });
+                CHECK(QFile::rename(place.filePath(QStringLiteral("hidden-cameras.mkv")), place.filePath(QStringLiteral("cameras.mkv"))));
+                return editor.missing().isEmpty();
+            };
+            CHECK(!swap("play/both.mkv") && editor.message().contains(QStringLiteral("does not fit")));
+            CHECK(QFile::copy(place.filePath(QStringLiteral("cameras.mkv")), place.filePath(QStringLiteral("cameras2.mkv"))) && swap("cameras2.mkv"));
+            CHECK(editor.sequence()->assets.at(clips(editor, 1)[0].asset).stream == 1 && editor.sequence()->assets.at(clips(editor, 2)[0].asset).stream == 3);
+        }
         // Subtitles, read after the picture that sets the frame rate.
         const auto put = [&](const char* name, const QByteArray& content) {
             QFile target(place.filePath(QLatin1String(name)));

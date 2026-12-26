@@ -117,3 +117,4 @@ Notable changes to LibreStory. The format follows [Keep a Changelog](https://kee
 - Curves change the light of some parts of a picture, for all colors together or for red, green and blue apart.
 - The speed of a clip can change evenly from its start to its end.
 - A crossfade can also uncover the next picture from one side, or push the last one away.
+- A file with several pictures, such as a screen and a camera, brings all of them.

@@ -77,20 +77,21 @@ struct MediaFile {
     std::shared_ptr<ByteSource> bytes;
 };
 
-// What an import needs: the first picture stream and the first sound stream.
+// What an import needs. The size and the frame rate are those of the first picture.
 struct MediaSource {
-    std::optional<StreamExtent> video;
+    std::optional<StreamExtent> video;  // the first one
+    std::vector<StreamExtent> pictures; // more of them, for example a camera apart from the screen
     std::optional<StreamExtent> audio;  // the first one
     std::vector<StreamExtent> others;   // more sounds, for example a microphone apart from a game
     Rational frameRate{0};
     int width = 0; // of the picture as displayed, upright and with square pixels
     int height = 0;
     bool still = false; // a PNG or JPEG file. Its picture lasts for a day before and after 0
-    int skippedStreams = 0; // other pictures, and sounds that cannot be read or are too many
+    int skippedStreams = 0; // that cannot be read or are too many
 };
 
 inline constexpr std::int64_t stillSeconds = 86400;
-inline constexpr std::size_t mostSounds = 8; // of one file
+inline constexpr std::size_t mostSounds = 8, mostPictures = 4; // of one file
 
 Result<MediaSource> inspect(const MediaFile&, std::stop_token = {}, const ReadLimits& = {});
 Result<MediaInfo> probe(const MediaFile&, std::stop_token = {}, const ReadLimits& = {});

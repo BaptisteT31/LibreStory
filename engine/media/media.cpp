@@ -96,14 +96,19 @@ Result<MediaSource> inspect(const MediaFile& media, std::stop_token stop, const 
     for (const auto& stream : info->streams) {
         if (stream.kind == StreamKind::Other) continue;
         const bool picture = stream.kind == StreamKind::Video;
-        if (!stream.decodable || (picture ? source.video.has_value() : source.others.size() + 1 >= mostSounds)) {
+        if (!stream.decodable || (picture ? source.pictures.size() + 1 >= mostPictures : source.others.size() + 1 >= mostSounds)) {
             ++source.skippedStreams;
             continue;
         }
         if (picture) {
             const auto reader = VideoReader::open(media, stream.index, stop, limits);
             if (!reader) return reader.error();
-            source.video = {stream.index, reader->start(), reader->end()};
+            const StreamExtent extent{stream.index, reader->start(), reader->end()};
+            if (source.video) {
+                source.pictures.push_back(extent);
+                continue;
+            }
+            source.video = extent;
             source.frameRate = stream.frameRate;
             source.still = reader->still();
             std::tie(source.width, source.height) = displaySize(stream);
