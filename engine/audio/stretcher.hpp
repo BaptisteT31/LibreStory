@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <cstdint>
-#include <functional>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -19,6 +19,14 @@ namespace librestory {
 class Stretcher {
 public:
     Stretcher(int rate, const Rational& speed) : hop_(rate / 50), search_(rate / 100), speed_(speed) {}
+    // A speed that changes evenly. At second t of the result, which is never on the other
+    // side of zero, the file is at `still` + `gain` * t * t / 2. So zero is where it would
+    // stand still, and the result does not depend on where a clip was cut.
+    struct Ramp {
+        double still = 0, gain = 0;
+        friend bool operator==(const Ramp&, const Ramp&) = default;
+    };
+    Stretcher(int rate, const Ramp& ramp) : hop_(rate / 50), search_(rate / 100), ramp_(ramp), rate_(rate) {}
     // Samples of a block of the result. Sample n of the result plays about n * speed of the file.
     std::int64_t length() const { return each * hop_; }
     // Samples of the file that a block needs.
@@ -31,7 +39,9 @@ private:
     static constexpr std::int64_t approach = 8; // pieces before a new chain
     std::int64_t centre(std::int64_t piece) const; // before it is moved
     std::int64_t hop_, search_;
-    Rational speed_;
+    Rational speed_{1};
+    std::optional<Ramp> ramp_;
+    int rate_ = 0;
 };
 
 } // namespace librestory

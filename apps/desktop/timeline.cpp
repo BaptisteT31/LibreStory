@@ -176,11 +176,10 @@ void Timeline::listen() {
 double Timeline::loudness(const Sequence& sequence, const Clip& clip, double from, double to, double factor) const {
     const auto shape = shapes_.find(clip.asset);
     if (shape == shapes_.end() || !shape->second) return 0;
-    const double step = real(clip.speed) / real(sequence.rate), start = real(clip.sourceIn);
-    const auto head = static_cast<double>(clip.frames.start), tail = static_cast<double>(clip.frames.end);
-    const double low = start + (clip.reversed ? tail - to : from - head) * step;
+    const auto head = static_cast<double>(clip.frames.start);
+    const double one = sourceAt(sequence, clip, from - head), other = sourceAt(sequence, clip, to - head);
     // The shape holds square roots, which leave quiet sounds visible.
-    return std::min(1., shape->second->peak(low, low + (to - from) * step) * std::sqrt(real(clip.levels.volume) * factor));
+    return std::min(1., shape->second->peak(std::min(one, other), std::max(one, other)) * std::sqrt(real(clip.levels.volume) * factor));
 }
 
 void Timeline::setPlaying(bool playing) {
@@ -211,7 +210,9 @@ QString Timeline::label(const Sequence& sequence, const Clip& clip) const {
     if (!clip.text.content.empty()) return QString::fromStdString(clip.text.content).simplified();
     QString name = QString::fromStdString(sequence.assets.at(clip.asset).file).section(QLatin1Char('/'), -1);
     if (name.isEmpty() || held(clip)) return name;
-    if (clip.speed != Rational{1}) name += QStringLiteral("  %1 %").arg(QLocale().toString(100 * real(clip.speed), 'g', 4));
+    const auto percent = [](const Rational& speed) { return QLocale().toString(100 * real(speed), 'g', 4); };
+    if (clip.ramp != Rational{0}) name += QStringLiteral("  %1 \u2192 %2 %").arg(percent(clip.speed), percent(endSpeed(clip)));
+    else if (clip.speed != Rational{1}) name += QStringLiteral("  %1 %").arg(percent(clip.speed));
     if (clip.reversed) name += QStringLiteral("  \u25c0");
     return name;
 }
@@ -222,7 +223,7 @@ void Timeline::film(const Sequence& sequence, const Clip& clip, const QRectF& fr
     const auto file = editor_->mediaPath(asset);
     if (file.empty()) return;
     const qreal wide = std::clamp(frame.height() * thumbnails_.shape(file, asset.stream).value_or(16. / 9), 12., 4 * frame.height());
-    const double step = real(clip.speed) / real(sequence.rate), start = real(clip.sourceIn);
+    const double step = real(std::max(clip.speed, endSpeed(clip))) / real(sequence.rate);
     const auto head = static_cast<double>(clip.frames.start), length = static_cast<double>(clip.frames.end) - head;
     // The moments lie on a grid that changes only with every second doubling of the zoom, so
     // most of them are known after a small change of the view.
@@ -235,7 +236,7 @@ void Timeline::film(const Sequence& sequence, const Clip& clip, const QRectF& fr
         const QRectF shown = tile.intersected(QRectF(QPointF(low, frame.top()), QPointF(high, frame.bottom())));
         if (shown.isEmpty()) continue;
         const double frames = std::clamp(static_cast<double>(i) * wide / zoom_, 0., std::max(0., length - 1));
-        const double moment = (start + (clip.reversed ? length - 1 - frames : frames) * step) * Thumbnails::perSecond;
+        const double moment = sourceAt(sequence, clip, clip.reversed ? frames + 1 : frames) * Thumbnails::perSecond;
         Thumbnails::Key key{file, asset.stream, 0};
         if (asset.start != Rational{-stillSeconds}) key.moment = std::max(first, static_cast<std::int64_t>(std::floor(moment / static_cast<double>(grid))) * grid);
         if (const QImage image = thumbnails_.nearest(key); !image.isNull()) {
@@ -396,7 +397,11 @@ void Timeline::movePoint(std::int64_t delta) {
     const auto current = chosen();
     if (!current || point_ >= moments(current->clip).size()) return;
     const Clip& clip = current->clip;
-    const Rational by = Rational{clip.reversed ? -delta : delta} * clip.speed / editor_->sequence()->rate;
+    // From one frame to the other, whatever the speeds between them are.
+    const std::int64_t length = clip.frames.end - clip.frames.start;
+    const auto into = [&](std::int64_t frame) { return sourceSpan(*editor_->sequence(), clip, clip.reversed ? length - (frame - clip.frames.start) : frame - clip.frames.start); };
+    const std::int64_t here = frameOf(*editor_->sequence(), clip, moments(clip)[point_]);
+    const Rational by = into(here + delta) - into(here);
     if (clip.path.empty()) {
         auto line = clip.levels.line;
         line[point_].at = line[point_].at + by;
@@ -425,12 +430,11 @@ std::int64_t Timeline::trimmable(const Hit& target, std::int64_t delta, Edge edg
     const Asset& asset = sequence->assets.at(clip.asset);
     try {
         const Rational before = clip.sourceIn - asset.start, after = asset.end - clip.sourceIn - sourceSpan(*sequence, clip, length);
-        const auto frames = [&](const Rational& seconds) { return floor(seconds * sequence->rate / clip.speed); };
         if (edge == Edge::Head) {
             const std::int64_t room = clip.frames.start - (roll || self == clips.begin() ? 0 : std::prev(self)->frames.end);
-            return std::clamp(delta, -std::min(room, frames(clip.reversed ? after : before)), length - 1);
+            return std::clamp(delta, -std::min(room, longer(*sequence, clip, false, clip.reversed ? after : before)), length - 1);
         }
-        std::int64_t room = frames(clip.reversed ? before : after);
+        std::int64_t room = longer(*sequence, clip, true, clip.reversed ? before : after);
         if (!roll && std::next(self) != clips.end()) room = std::min(room, std::next(self)->frames.start - clip.frames.end);
         return std::clamp(delta, 1 - length, room);
     } catch (const std::overflow_error&) {
@@ -735,7 +739,7 @@ QVariantMap Timeline::levels() const {
         if (!levels.line.empty()) {
             const Range& frames = current->clip.frames;
             const auto frame = std::clamp(playhead_, frames.start, frames.end - 1) - frames.start;
-            values.insert(QStringLiteral("here"), 100. * along(volumeLine(*editor_->sequence(), current->clip), static_cast<double>(frame) + .5));
+            values.insert(QStringLiteral("here"), 100. * along(volumeLine(current->clip), sourceAt(*editor_->sequence(), current->clip, static_cast<double>(frame) + .5)));
         }
         values.insert(QStringLiteral("balance"), 100. * static_cast<double>(levels.balance.num()) / static_cast<double>(levels.balance.den()));
         values.insert(QStringLiteral("under"), static_cast<double>(levels.under));
@@ -750,8 +754,11 @@ QVariantMap Timeline::levels() const {
         values.insert(QStringLiteral("loudness"), *measured + 20 * std::log10(static_cast<double>(levels.volume.num()) / static_cast<double>(levels.volume.den())));
     const Rational& speed = current->clip.speed;
     if (held(current->clip)) values.insert(QStringLiteral("held"), static_cast<double>(current->clip.frames.end - current->clip.frames.start) / framesPerSecond());
-    else values.insert(QStringLiteral("speed"), 100. * static_cast<double>(speed.num()) / static_cast<double>(speed.den()));
-    if (values.contains(QStringLiteral("volume")) && speed != Rational{1}) values.insert(QStringLiteral("keepPitch"), levels.keepPitch);
+    else {
+        values.insert(QStringLiteral("speed"), 100 * real(speed));
+        values.insert(QStringLiteral("endSpeed"), 100 * real(endSpeed(current->clip)));
+    }
+    if (values.contains(QStringLiteral("volume")) && (speed != Rational{1} || current->clip.ramp != Rational{0})) values.insert(QStringLiteral("keepPitch"), levels.keepPitch);
     if (!held(current->clip)) values.insert(QStringLiteral("reversed"), current->clip.reversed);
     values.insert(QStringLiteral("fadeIn"), static_cast<double>(levels.fadeIn) / framesPerSecond());
     values.insert(QStringLiteral("crossfade"), static_cast<double>(levels.crossfade) / framesPerSecond());
@@ -910,7 +917,7 @@ std::optional<double> Timeline::takesLoudness(bool leveled) const {
     for (const Clip& clip : sequence->tracks[current->track]->clips) {
         if (clip.asset != current->clip.asset) continue;
         // The tenths whose middle is inside the clip.
-        const double start = real(clip.sourceIn), end = start + static_cast<double>(clip.frames.end - clip.frames.start) * real(clip.speed) / real(sequence->rate);
+        const double start = real(clip.sourceIn), end = start + real(sourceSpan(*sequence, clip, clip.frames.end - clip.frames.start));
         const auto place = [&](double seconds) {
             return static_cast<std::size_t>(std::clamp(std::ceil(seconds * 10 - .5) - static_cast<double>(shape.firstTenth), 0., static_cast<double>(shape.tenths.size())));
         };
@@ -961,7 +968,15 @@ void Timeline::setLevel(const QString& name, double value) {
     const Clip& clip = current->clip;
     if (name == QStringLiteral("speed")) {
         const Rational speed(std::llround(value * 10), 1000);
-        if (speed == clip.speed || !editor_->apply(SpeedClip{selected_, speed, clip.reversed, clip.speed == Rational{1} ? std::optional(true) : std::nullopt})) Q_EMIT selectionChanged();
+        const auto pitch = clip.speed == Rational{1} && clip.ramp == Rational{0} ? std::optional(true) : std::nullopt;
+        // The start of a ramp, which goes on to the same speed as before.
+        if (speed == clip.speed || !(clip.ramp == Rational{0} ? editor_->apply(SpeedClip{selected_, speed, clip.reversed, pitch}) : ramp(speed, endSpeed(clip), pitch))) Q_EMIT selectionChanged();
+        return;
+    }
+    if (name == QStringLiteral("endSpeed")) {
+        const Rational speed(std::llround(value * 10), 1000);
+        const auto pitch = clip.speed == Rational{1} && clip.ramp == Rational{0} ? std::optional(true) : std::nullopt;
+        if (speed == endSpeed(clip) || !ramp(clip.speed, speed, pitch)) Q_EMIT selectionChanged();
         return;
     }
     if (name == QStringLiteral("held")) {
@@ -1314,6 +1329,20 @@ void Timeline::write(qlonglong id, const QString& content) {
             if (text != clip.text) editor_->apply(WriteText{clip.id, text});
             return; // the edit replaced the clips
         }
+}
+
+bool Timeline::ramp(const Rational& from, const Rational& to, std::optional<bool> pitch) {
+    const auto current = chosen();
+    // Linked clips with other edges would need their own part of the ramp.
+    for (const auto& track : editor_->sequence()->tracks)
+        for (const Clip& clip : track->clips)
+            if (linked(clip) && (clip.frames != current->clip.frames || clip.speed != current->clip.speed || clip.ramp != current->clip.ramp || clip.reversed != current->clip.reversed)) {
+                editor_->tell(tr("The picture and its sound need the same start and end for this. Cut both at the same place first, or unlink them"));
+                return false;
+            }
+    // At a cut, a speed has more digits than anybody typed.
+    const auto near = [](const Rational& speed) { return speed.den() > 1000 ? Rational(std::max<std::int64_t>(1, std::llround(real(speed) * 1000)), 1000) : speed; };
+    return editor_->apply(RampClip{selected_, near(from), near(to), pitch});
 }
 
 void Timeline::setReversed(bool reversed) {
@@ -1894,10 +1923,10 @@ QSGNode* Timeline::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
             if (track.kind == TrackKind::Audio) {
                 // The sound stays in place when an edge is dragged.
                 const qreal moved = edge_ == Edge::None ? shift : 0;
-                const auto volumes = volumeLine(*sequence, *clip);
+                const auto volumes = volumeLine(*clip);
                 for (qreal x = std::floor(std::max(left, 0.) / 2) * 2 + 2; x + 2 <= std::min(right - 2, width()); x += 2) {
                     const qreal frames = origin_ + x / zoom_ - moved;
-                    const qreal height = std::round(15 * loudness(*sequence, *clip, frames, frames + 2 / zoom_, along(volumes, frames + 1 / zoom_ - static_cast<qreal>(clip->frames.start))));
+                    const qreal height = std::round(15 * loudness(*sequence, *clip, frames, frames + 2 / zoom_, along(volumes, sourceAt(*sequence, *clip, frames + 1 / zoom_ - static_cast<qreal>(clip->frames.start)))));
                     if (height > 0) boxes.push_back({{x, top + row / 2 - height, 2, 2 * height}, heard ? QColor(0x4f, 0xb3, 0xa6) : QColor(0x6a, 0x72, 0x7c)});
                 }
             }

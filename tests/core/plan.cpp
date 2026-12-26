@@ -118,6 +118,37 @@ int main() {
             CHECK(late->spans().size() == 1 && late->at(27)->video.size() == 2 && late->at(27)->video[0].clip == both[0].clip && late->at(27)->video[1].side);
         }
     }
+    // It goes on getting slower there, frame after frame.
+    for (const bool backward : {false, true}) {
+        Session cut = *Session::create({25}, 48000);
+        const AssetId film = *cut.addAsset({Rational{0}, Rational{10}});
+        const TrackId line = cut.addTrack(TrackKind::Video);
+        Clip slower{{}, {}, film, {0, 20}, Rational{5}, Rational{2}, backward};
+        slower.ramp = Rational(-1, 20);
+        CHECK(cut.apply(cut.revision(), std::vector<InsertClip>{{line, slower}, {line, {{}, {}, film, {20, 50}, Rational{6}, Rational{1}, false, {}, {Rational{1}, 0, 0, 10}}}}));
+        const auto plan = *Plan::compile(*cut.snapshot(), {0, 50});
+        CHECK(plan->at(29)->video.size() == 2 && plan->at(30)->video.size() == 1);
+        for (std::int64_t frame = 0; frame < 30; ++frame) {
+            const auto shown = plan->source(plan->at(frame)->video[0].clip, frame);
+            CHECK(shown.end - shown.start == (Rational{2} - Rational(2 * frame + 1, 40)) / Rational{25});
+            if (frame == 0) continue;
+            const auto before = plan->source(plan->at(frame - 1)->video[0].clip, frame - 1);
+            CHECK(backward ? shown.end == before.start : shown.start == before.end);
+        }
+    }
+    // Only as long as its file goes on, which is longer the slower it gets.
+    for (const bool backward : {false, true}) {
+        Sequence little;
+        little.rate = Rational{25};
+        Clip slower{{1}, {}, {1}, {0, 20}, Rational{1}, Rational{2}, backward};
+        slower.ramp = Rational(-1, 20);
+        const Clip next{{2}, {}, {1}, {20, 50}, Rational{0}, Rational{1}, false, {}, {Rational{1}, 0, 0, 10}};
+        const Rational used = sourceSpan(little, slower, 20), more = (Rational{1} - Rational(3, 40)) * Rational{3} / Rational{25}; // three frames
+        for (const auto& [rest, frames] : {std::pair{more, 3}, {more - Rational(1, 1000), 2}, {Rational{0}, 0}, {Rational{1}, 10}}) {
+            little.assets[{1}] = backward ? Asset{Rational{1} - rest, Rational{9}} : Asset{Rational{0}, Rational{1} + used + rest};
+            CHECK(crossfade(little, &slower, next) == frames);
+        }
+    }
     CHECK(Plan::compile(*snapshot, {5, 5}).error() == Error::InvalidArgument);
     CHECK(Plan::compile(*snapshot, {-1, 5}).error() == Error::InvalidArgument);
     CHECK(Plan::compile(*snapshot, {0, std::numeric_limits<std::int64_t>::max()}).error() == Error::Overflow);

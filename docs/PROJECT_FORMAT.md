@@ -1,6 +1,6 @@
 # LibreStory | Project format
 
-**Schema 26 · Not stable yet.** Schema 1 to 25 projects still open. The first edit or save writes them as schema 26. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
+**Schema 27 · Not stable yet.** Schema 1 to 26 projects still open. The first edit or save writes them as schema 27. There is no release, so a later change may come without a migration. It implements [ADR 005](adr/005-project-storage.md).
 
 A project is one folder. Everything in it is UTF-8 text.
 
@@ -13,7 +13,7 @@ A project is one folder. Everything in it is UTF-8 text.
 
 ## Manifest
 
-One JSON object with `schema`, `revision`, `nextId`, `rate`, `sampleRate`, `canvas`, `assets`, `tracks` and `checksum`. Numbers are integers. Exact times and rates are `[numerator, denominator]`. A clip stores its frame range in the sequence, the lowest source time it uses in seconds, its speed and its direction.
+One JSON object with `schema`, `revision`, `nextId`, `rate`, `sampleRate`, `canvas`, `assets`, `tracks` and `checksum`. Numbers are integers. Exact times and rates are `[numerator, denominator]`. A clip stores its frame range in the sequence, the lowest source time it uses in seconds, its speed and its direction. `ramp` is what each frame adds to `speed`, which then is the speed at the start. It can be below zero, but the speed after the last frame is not. Without it, the speed stays. Schema 1 to 26 did not have it.
 
 `canvas` is the picture size of the sequence in pixels, `[width, height]`. Both are even. Schema 1 and 2 had none and use 1920 by 1080.
 

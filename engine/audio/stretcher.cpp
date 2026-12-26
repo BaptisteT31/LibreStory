@@ -9,7 +9,12 @@
 
 namespace librestory {
 
-std::int64_t Stretcher::centre(std::int64_t piece) const { return floor(Rational{piece * hop_} * speed_); }
+std::int64_t Stretcher::centre(std::int64_t piece) const {
+    if (!ramp_) return floor(Rational{piece * hop_} * speed_);
+    double seconds = static_cast<double>(piece * hop_) / rate_;
+    if (seconds * ramp_->gain < 0) seconds = 0; // before it began to move
+    return static_cast<std::int64_t>(std::floor((ramp_->still + ramp_->gain * seconds * seconds / 2) * rate_));
+}
 
 std::pair<std::int64_t, std::int64_t> Stretcher::needs(std::int64_t block) const {
     return {centre((block - 1) * each) - hop_ - 2 * search_, centre((block + 1) * each) + hop_ + 2 * search_};

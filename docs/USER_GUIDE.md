@@ -56,6 +56,7 @@ Drag a slider, or type a number in the box beside it. A value that you changed i
 - **Fan or hiss:** set **Less noise** to 12. It lowers what is always there and keeps the voice. Do not use it on music, because a long tone counts as noise.
 - **Sound of a voice:** **Bass**, **Clarity** and **Treble** raise or lower a part of it. Raise the clarity by 3 for a dull voice.
 - **Quiet and loud words:** set **Even level** to 50, for a voice that moves away from the microphone. Do this before the loudness.
+- **Speed at the end:** the speed changes evenly from **Speed** to this one, for a slow motion that sets in gently. Cut the clip where the change begins and ends (`S`), so that only this part changes. The part after it can then go on at the new speed.
 - **Speed:** a faster or slower voice keeps its pitch. Uncheck **Keep the pitch** to hear it change.
 - **Volume over time:** check it on a sound, then set **At playhead** at each moment that needs another volume. It changes evenly from one point to the next. The points stay with the file when you cut the clip. Drag a point on the clip to another moment.
 - **Music under a voice:** click the music and set **Lower under** to 12. It then goes down whenever another sound is heard, and comes back in longer pauses.

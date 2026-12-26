@@ -562,6 +562,14 @@
         <source>Straight again</source>
         <translation>Remettre droite</translation>
     </message>
+    <message>
+        <source>Speed at the end</source>
+        <translation>Vitesse à la fin</translation>
+    </message>
+    <message>
+        <source>The speed changes evenly from the start to the end of the clip. Cut the clip first to change only a part of it</source>
+        <translation>La vitesse change régulièrement du début à la fin du clip. Coupez d&apos;abord le clip pour n&apos;en changer qu&apos;une partie</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
@@ -2243,6 +2251,10 @@
     <message>
         <source>The playhead is on the other side of the clip</source>
         <translation>La tête de lecture est de l’autre côté du clip</translation>
+    </message>
+    <message>
+        <source>The picture and its sound need the same start and end for this. Cut both at the same place first, or unlink them</source>
+        <translation>L&apos;image et le son doivent avoir le même début et la même fin pour cela. Coupez d&apos;abord les deux au même endroit, ou déliez-les</translation>
     </message>
 </context>
 </TS>

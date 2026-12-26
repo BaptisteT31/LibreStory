@@ -536,6 +536,107 @@ int main() {
         }
     }
 
+    { // A speed that changes evenly. The pitch follows it, and each sample is the one of its moment.
+        AudioFixture ticks, pure;
+        ticks.codec = pure.codec = "pcm_f32le";
+        for (int i = 0; i < 480000; ++i)
+            for (int c = 0; c < 2; ++c) {
+                pure.samples.push_back(static_cast<float>(tone(i / 48000., 440)));
+                ticks.samples.push_back(static_cast<float>(i % 48000 >= 40800 && i % 48000 < 40848 ? .8 : tone(i / 48000., 440) / 5));
+            }
+        const fs::path steady = folder / "ramp.wav", ticking = folder / "ticks.wav";
+        write(steady, pure);
+        write(ticking, ticks);
+        for (const auto& [from, to, reversed] : {std::tuple{Rational{1}, Rational(1, 2), false}, {Rational(1, 2), Rational{2}, false}, {Rational{2}, Rational(1, 2), true}, {Rational(1, 10), Rational{2}, false}}) {
+            Edit e = edit(Rational{25}, 48000, Rational{10});
+            CHECK(e.apply(InsertClip{e.track, {{}, {}, e.asset, {3, 203}, Rational{1}, Rational{1}, reversed}}));
+            const ClipId id = e.session.snapshot()->tracks[0]->clips[0].id;
+            CHECK(e.apply(RampClip{id, from, to, false}));
+            const Clip clip = e.session.snapshot()->tracks[0]->clips[0];
+            const std::int64_t first = 3 * 1920, last = clip.frames.end * 1920;
+            const auto listen = [&](const fs::path& path, int count) {
+                Mixer m = mixer(e, path);
+                std::vector<float> all;
+                for (std::int64_t at = 0; at < last; at += count) {
+                    const auto part = m.read(at, static_cast<int>(std::min<std::int64_t>(count, last - at)));
+                    CHECK(part);
+                    all.insert(all.end(), part->begin(), part->end());
+                }
+                return all;
+            };
+            const double seconds = static_cast<double>(last - first) / 48000, slow = static_cast<double>(from.num()) / static_cast<double>(from.den()), fast = static_cast<double>(to.num()) / static_cast<double>(to.den());
+            const auto gone = [&](double time) { return time * (slow + (fast - slow) * time / seconds / 2); }; // in the file since the start of the clip
+            const auto all = listen(steady, 48000);
+            double worst = 0;
+            for (std::int64_t n = first; n < last; ++n) {
+                const double inside = static_cast<double>(n + (reversed ? 1 : 0) - first) / 48000;
+                const double want = tone(reversed ? 9 - gone(inside) : 1 + gone(inside), 440) * edge(n - first, last - 1 - n);
+                worst = std::max(worst, std::abs(static_cast<double>(all[static_cast<std::size_t>(n * 2)]) - want));
+            }
+            std::printf("Speed from %.2f to %.2f: samples are off by at most %.6f\n", slow, fast, worst);
+            CHECK(worst < 1e-3);
+            // However it is read, and across cuts, which nobody hears.
+            CHECK(listen(steady, 960) == all);
+            const auto close = [](const std::vector<float>& one, const std::vector<float>& other, float most) {
+                CHECK(one.size() == other.size());
+                for (std::size_t i = 0; i < one.size(); ++i)
+                    if (std::abs(one[i] - other[i]) > most) return false;
+                return true;
+            };
+            CHECK(e.apply(SplitClip{id, 40}) && e.apply(SplitClip{id, 17}) && close(listen(steady, 48000), all, 1e-5f));
+            CHECK(e.session.undo(e.session.revision()) && e.session.undo(e.session.revision()));
+            // What goes on at another speed from the same place is not a cut either.
+            Clip beyond = clip;
+            beyond.id = {};
+            beyond.ramp = Rational{0};
+            beyond.speed = to * Rational(5, 4);
+            beyond.frames = {clip.frames.end, clip.frames.end + 10};
+            if (!reversed) beyond.sourceIn = clip.sourceIn + sourceSpan(*e.session.snapshot(), clip, clip.frames.end - clip.frames.start);
+            else beyond.sourceIn = clip.sourceIn - Rational{10} / Rational{25} * beyond.speed;
+            CHECK(e.apply(InsertClip{e.track, beyond}));
+            const auto joined = *mixer(e, steady).read(last - 480, 960);
+            for (int n = 0; n < 960; ++n) {
+                const double past = (n - 480 + (reversed ? 1 : 0)) / 48000., begun = seconds + std::min(0., past);
+                const double at = gone(begun) + std::max(0., past) * fast * 1.25;
+                CHECK(std::abs(static_cast<double>(joined[static_cast<std::size_t>(n * 2)]) - tone(reversed ? 9 - at : 1 + at, 440)) < 1e-3);
+            }
+            CHECK(e.session.undo(e.session.revision()));
+            // With the pitch kept, the tone stays where it was, and the ticks are where the speed puts them.
+            CHECK(e.apply(RampClip{id, from, to, true}));
+            const auto kept = listen(steady, 48000), ticked = listen(ticking, 48000);
+            const auto strength = [&](std::size_t at) {
+                double a = 0, b = 0;
+                for (std::size_t i = 0; i < 4800; ++i) {
+                    const double turn = 2 * std::numbers::pi * 440 * static_cast<double>(i) / 48000;
+                    a += static_cast<double>(kept[(at + i) * 2]) * std::cos(turn);
+                    b += static_cast<double>(kept[(at + i) * 2]) * std::sin(turn);
+                }
+                return 2 * std::hypot(a, b) / 4800;
+            };
+            double weakest = 1, latest = 0;
+            for (std::size_t at = static_cast<std::size_t>(first) + 4800; at + 9600 < static_cast<std::size_t>(last); at += 2400) weakest = std::min(weakest, strength(at));
+            for (int second = 1; second < 9; ++second) {
+                const double file_ = second + .8505, since = reversed ? 9 - file_ : file_ - 1;
+                double low = 0, high = seconds;
+                for (int i = 0; i < 60; ++i) (gone((low + high) / 2) < since ? low : high) = (low + high) / 2;
+                // Above that, a tick of 1 ms can fall between two pieces, as at any such speed.
+                if (slow + (fast - slow) * low / seconds > 1.5) continue;
+                // A piece of 40 ms and its search of 10 ms cover more of a very slow result.
+                const double sure = std::min(1., 2 * (slow + (fast - slow) * low / seconds)), reach = .03 / sure;
+                const auto begin = static_cast<std::size_t>(std::max(0., (low - reach) * 48000) + static_cast<double>(first));
+                std::size_t loudest = begin;
+                for (std::size_t i = begin; i < begin + static_cast<std::size_t>(2 * reach * 48000) && i < ticked.size() / 2; ++i)
+                    if (std::abs(ticked[i * 2]) > std::abs(ticked[loudest * 2])) loudest = i;
+                CHECK(std::abs(ticked[loudest * 2]) > .3f);
+                latest = std::max(latest, std::abs(static_cast<double>(loudest - static_cast<std::size_t>(first)) / 48000 - low) * sure);
+            }
+            std::printf("With the same pitch: a tone of .5 stays above %.3f, ticks are off by at most %.1f ms\n", weakest, latest * 1000);
+            CHECK(weakest > .42 && latest < .021);
+            CHECK(listen(ticking, 960) == ticked);
+            CHECK(e.apply(SplitClip{id, 40}) && close(listen(ticking, 48000), ticked, 1e-5f));
+        }
+    }
+
     { // Every sample follows the line of its moment in the file.
         for (const auto& [speed, reversed] : {std::pair{Rational{1}, false}, std::pair{Rational{2}, false}, std::pair{Rational(3, 2), true}}) {
             Edit e = edit(Rational{25}, 48000);

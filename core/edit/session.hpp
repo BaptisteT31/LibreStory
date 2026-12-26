@@ -50,9 +50,17 @@ struct SlipClip { ClipId clip; Rational delta; };         // moves the source, i
 // tracks, with its linked clips, as far as needed. Linked clips keep their sync.
 struct SpeedClip {
     ClipId clip;
-    Rational speed{1}; // of the named clip. Linked clips change by the same factor.
+    Rational speed{1}; // of the named clip. Linked clips change by the same factor. A ramp can only be turned around
     bool reversed = false;
     std::optional<bool> keepPitch = {}; // of the sounds, or as they are
+};
+// Plays the same part of the source with a speed that changes evenly from the start to the
+// end. The length and what follows change as with SpeedClip. All linked clips get the same,
+// so they must have the same frames, speeds and direction, else this is a BrokenLink.
+struct RampClip {
+    ClipId clip;
+    Rational from{1}, to{1};
+    std::optional<bool> keepPitch = {}; // as in SpeedClip
 };
 // Cuts a picture at a frame, with its linked clips, and shows the picture of that frame
 // for a while in between. What follows on the same tracks moves, with its linked clips.
@@ -94,7 +102,7 @@ struct SetLook { std::vector<ClipId> clips; Look look; };
 // Of pictures and texts.
 struct SetBlend { std::vector<ClipId> clips; Blend blend; };
 using Command = std::variant<std::vector<InsertClip>, RemoveClip, CutParts, CloseGap, MoveClip, LinkClips, SplitClip,
-                             TrimHead, TrimTail, RollTail, SlideClip, SlipClip, SpeedClip, FreezeFrame, HoldClip, PlaceClip, SetVolume, SetLowCut, SetDenoise, SetTone, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip, SetGrade, SetLook, SetBlend, PlaceLike, StyleClips>;
+                             TrimHead, TrimTail, RollTail, SlideClip, SlipClip, SpeedClip, RampClip, FreezeFrame, HoldClip, PlaceClip, SetVolume, SetLowCut, SetDenoise, SetTone, SetEven, SetUnder, WriteText, StyleTexts, CoverClip, SmoothClip, SetGrade, SetLook, SetBlend, PlaceLike, StyleClips>;
 
 // Both sides even and from 16 to 16384 pixels.
 bool possibleCanvas(std::int32_t width, std::int32_t height);

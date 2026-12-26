@@ -2262,6 +2262,27 @@ int main(int argc, char** argv) {
         CHECK(clips(editor, 0)[0].reversed && goTo(0) == 39 && goTo(5) == 29 && editor.undo());
         CHECK(QMetaObject::invokeMethod(backwards, "click") && !clips(editor, 0)[0].reversed && !backwards->property("checked").toBool());
         CHECK(goTo(5) == 5 && editor.undo() && backwards->property("checked").toBool() && editor.undo() && !editor.canUndo());
+        // From one speed to another. The number of the picture shows where it is in the file.
+        auto* slower = named(window->contentItem(), QStringLiteral("endSpeed"));
+        CHECK(slower && slower->isVisible() && slower->property("value") == 1000);
+        timeline->setLevel(QStringLiteral("endSpeed"), 300);
+        CHECK(clips(editor, 0)[0].frames == (Range{0, 20}) && speed->property("value") == 1000 && slower->property("value") == 3000 && editor.canUndo());
+        for (int frame = 0; frame < 10; ++frame) { // another picture lies above the rest
+            const double lowest = frame + .05 * frame * frame, highest = frame + 1 + .05 * (frame + 1) * (frame + 1);
+            const int shown = goTo(frame);
+            CHECK(shown >= static_cast<int>(std::floor(lowest)) && shown < highest);
+        }
+        timeline->setLevel(QStringLiteral("speed"), 50); // the end stays
+        save("window-ramp.png");
+        CHECK(speed->property("value") == 500 && slower->property("value") == 3000 && clips(editor, 0)[0].frames.end == 22);
+        CHECK(QMetaObject::invokeMethod(backwards, "click") && speed->property("value") == 3000 && slower->property("value") == 500);
+        for (int frame = 0; frame < 10; ++frame) { // back from 38.5, first three pictures at a time
+            const double highest = 38.5 - 3 * frame + 2.5 / 44 * frame * frame, lowest = highest - 3 + 2.5 / 44 * (2 * frame + 1);
+            const int shown = goTo(frame);
+            CHECK(shown < highest && shown >= static_cast<int>(std::floor(lowest)));
+        }
+        for (int i = 0; i < 3; ++i) CHECK(editor.undo());
+        CHECK(!editor.canUndo() && speed->property("value") == 1000 && slower->property("value") == 1000);
         // A picture that stands still, by key. It is selected, and its length moves the rest.
         CHECK(goTo(7) == 7);
         timeline->forceActiveFocus();

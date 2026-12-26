@@ -25,6 +25,10 @@ int shown(const Image& image) {
     return number(light.data(), image.width);
 }
 
+// Also when it was not refused, which error() alone answers with an exception.
+template <class T>
+bool refused(const Result<T>& result, Error error) { return !result && result.error() == error; }
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -61,7 +65,7 @@ int main(int argc, char** argv) {
             CHECK(many->others[i].stream == static_cast<int>(i) + 3 && many->others[i].start == many->audio->start && many->others[i].end == many->audio->end);
         auto remote = std::move(RemoteVideo::open(media, video, 0)).value();
         CHECK(remote.read(2, 10, 10)); // the shared memory grows after this
-        CHECK(remote.read(2, 0, 10).error() == Error::InvalidArgument && remote.read(2, 9000, 9000).error() == Error::LimitReached);
+        CHECK(refused(remote.read(2, 0, 10), Error::InvalidArgument) && refused(remote.read(2, 9000, 9000), Error::LimitReached));
         for (const std::size_t i : {0u, 59u, 20u, 21u, 47u, 48u}) {
             const auto index = remote.indexAt(Rational(static_cast<std::int64_t>(i) * 1001 + 500, 30000));
             CHECK(index && *index == i);
@@ -90,21 +94,21 @@ int main(int argc, char** argv) {
         }
         const auto small = remote.read(3, 100, 100);
         CHECK(small && small->width == 100 && small->height == 55);
-        CHECK(remote.indexAt(Rational{100}).error() == Error::NoPicture && remote.read(60, 100, 100).error() == Error::NoPicture);
+        CHECK(refused(remote.indexAt(Rational{100}), Error::NoPicture) && refused(remote.read(60, 100, 100), Error::NoPicture));
         auto audio = std::move(RemoteAudio::open(media, sound, 0)).value();
         CHECK(audio.rate() == 48000 && audio.channels() == 2 && audio.start() == 0 && audio.end() == 96000);
         const auto block = audio.read(4000, 50000);
         CHECK(block && std::equal(block->samples.begin(), block->samples.end(), noise.samples.begin() + 8000));
-        CHECK(audio.read(95999, 2).error() == Error::OutsideSource);
-        CHECK(media.inspect(folder / "none.mkv").error() == Error::NotFound);
-        CHECK(RemoteVideo::open(media, sound, 0).error() == Error::InvalidArgument);
+        CHECK(refused(audio.read(95999, 2), Error::OutsideSource));
+        CHECK(refused(media.inspect(folder / "none.mkv"), Error::NotFound));
+        CHECK(refused(RemoteVideo::open(media, sound, 0), Error::InvalidArgument));
         CHECK(media.failures() == 0);
 
         // Each request gives its file back, also after an error. An open file cannot be renamed.
         const fs::path brief = folder / "brief.mkv", other = folder / "other.mkv";
         fs::copy_file(both, brief);
         CHECK(media.inspect(brief) && RemoteVideo::open(media, brief, 0) && RemoteAudio::open(media, brief, 1));
-        CHECK(RemoteVideo::open(media, brief, 1).error() == Error::InvalidArgument);
+        CHECK(refused(RemoteVideo::open(media, brief, 1), Error::InvalidArgument));
         std::error_code busy;
         {
             const auto open = RemoteVideo::open(media, brief, 0);
@@ -113,12 +117,12 @@ int main(int argc, char** argv) {
         }
         fs::rename(brief, other);
         fs::resize_file(other, 0);
-        CHECK(media.inspect(other).error() == Error::UnsupportedMedia && fs::remove(other) && media.failures() == 0);
+        CHECK(refused(media.inspect(other), Error::UnsupportedMedia) && fs::remove(other) && media.failures() == 0);
 
         // A closed process releases the files, and readers come back by themselves.
         media.close();
         fs::rename(video, folder / "moved.mkv");
-        CHECK(remote.read(5, 400, 400).error() == Error::NotFound);
+        CHECK(refused(remote.read(5, 400, 400), Error::NotFound));
         fs::rename(folder / "moved.mkv", video);
         const auto again = remote.read(5, 400, 400);
         CHECK(again && shown(*again) == 5 && audio.read(0, 10) && media.failures() == 0);
@@ -143,19 +147,19 @@ int main(int argc, char** argv) {
     for (const char* fault : {"crash.mkv", "garbage.mkv", "partial.mkv"}) {
         const auto file = named(fault);
         const auto begun = Clock::now();
-        CHECK(media.inspect(file).error() == Error::WorkerStopped && media.failures() == ++failures);
+        CHECK(refused(media.inspect(file), Error::WorkerStopped) && media.failures() == ++failures);
         CHECK(since(begun) < 10000); // noticed, not timed out
         alive();
-        CHECK(RemoteVideo::open(media, file, 0).error() == Error::WorkerStopped && media.failures() == ++failures);
+        CHECK(refused(RemoteVideo::open(media, file, 0), Error::WorkerStopped) && media.failures() == ++failures);
         alive();
         const auto start = Clock::now();
-        CHECK(media.inspect(file).error() == Error::WorkerStopped && media.failures() == failures); // refused without a try
+        CHECK(refused(media.inspect(file), Error::WorkerStopped) && media.failures() == failures); // refused without a try
         CHECK(since(start) < 50);
         alive();
     }
     const auto once = named("once.mkv");
     CHECK(openMark(folder / "once.mkv.mark"));
-    CHECK(RemoteVideo::open(media, once, 0).error() == Error::WorkerStopped && media.failures() == ++failures);
+    CHECK(refused(RemoteVideo::open(media, once, 0), Error::WorkerStopped) && media.failures() == ++failures);
     CHECK(RemoteVideo::open(media, once, 0));
 
     // It can only read what it is given: no other file, no network, not this process.
@@ -163,14 +167,14 @@ int main(int argc, char** argv) {
     media.close();
     CHECK(media.inspect(named("escape.mkv")) && media.failures() == failures && !fs::exists(folder / "made.txt"));
 
-    CHECK(media.inspect(named("memory.mkv")).error() == Error::LimitReached && media.failures() == failures);
+    CHECK(refused(media.inspect(named("memory.mkv")), Error::LimitReached) && media.failures() == failures);
     alive();
 
     // A process that hangs is stopped after its limit, or soon after a cancel.
     const auto hang = named("hang.mkv");
     const ReadLimits brief{.open = std::chrono::milliseconds{200}};
     auto start = Clock::now();
-    CHECK(RemoteVideo::open(media, hang, 0, {}, brief).error() == Error::WorkerStopped && media.failures() == ++failures);
+    CHECK(refused(RemoteVideo::open(media, hang, 0, {}, brief), Error::WorkerStopped) && media.failures() == ++failures);
     std::printf("Hang noticed after %.0f ms\n", since(start));
     CHECK(since(start) < 8000);
     alive();
@@ -180,7 +184,7 @@ int main(int argc, char** argv) {
         stop.request_stop();
     });
     start = Clock::now();
-    CHECK(media.inspect(hang, stop.get_token()).error() == Error::Cancelled && media.failures() == ++failures);
+    CHECK(refused(media.inspect(hang, stop.get_token()), Error::Cancelled) && media.failures() == ++failures);
     CHECK(since(start) > 150 && since(start) < 8000);
     alive();
 
@@ -197,17 +201,18 @@ int main(int argc, char** argv) {
     // would open normally.
     const auto slow = named("slow.mkv");
     CHECK(media.inspect(slow));
+    const auto slower = named("slower.mkv"); // so long that the cancel comes first on a busy computer too
     std::stop_source enough;
     std::jthread soon([&] {
         std::this_thread::sleep_for(std::chrono::milliseconds{50});
         enough.request_stop();
     });
-    CHECK(media.inspect(slow, enough.get_token()).error() == Error::Cancelled && media.failures() == failures);
+    CHECK(refused(media.inspect(slower, enough.get_token()), Error::Cancelled) && media.failures() == failures);
     CHECK(media.inspect(slow)); // and only that one is cancelled
     alive();
 
     MediaProcess absent([&] { return startService(folder / "none.exe"); });
-    CHECK(absent.inspect(both).error() == Error::WorkerStopped && absent.inspect(both).error() == Error::WorkerStopped);
+    CHECK(refused(absent.inspect(both), Error::WorkerStopped) && refused(absent.inspect(both), Error::WorkerStopped));
 
     start = Clock::now();
     for (int i = 0; i < 10; ++i) {
