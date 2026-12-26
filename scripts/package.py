@@ -176,6 +176,8 @@ def main():
         fresh.rename(output)
     finally:
         shutil.rmtree(fresh, ignore_errors=True)
+    # A gap shows English, so it does not stop a package, but a release should have none.
+    subprocess.run([sys.executable, "-B", ROOT / "scripts" / "translations.py", "--complete", "--qt", options.qt])
     print(f"{output}\n{len(files)} files, {size / 2**20:.0f} MiB")
 
 

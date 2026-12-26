@@ -77,7 +77,7 @@ public:
     const std::shared_ptr<Files>& files() const { return files_; }
 
     // Explains why nothing changed.
-    void tell(const QString& message) { say(message, false); }
+    Q_INVOKABLE void tell(const QString& message) { say(message, false); }
     // Both refuse a folder that already has a project.
     Q_INVOKABLE bool createProject(const QUrl& folder);
     Q_INVOKABLE bool createSample(const QUrl& folder);

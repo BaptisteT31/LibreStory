@@ -8,11 +8,13 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <algorithm>
 #include <cstdio>
-#include <functional>
+#include <vector>
 
 #include "apps/desktop/exporter.hpp"
 #include "apps/desktop/histogram.hpp"
+#include "apps/desktop/languages.hpp"
 #include "apps/desktop/media_service.hpp"
 #include "apps/desktop/player.hpp"
 #include "apps/desktop/preview.hpp"
@@ -129,6 +131,59 @@ void barsAndPosters(const QDir& place) {
     CHECK(again.editor.recent().size() == 1 && QDir(place.filePath(QStringLiteral("posters"))).entryList(QDir::Files).isEmpty());
 }
 
+// Every language is shown at once, without losing a choice or the edit.
+void languages(const QDir& place) {
+    QSettings().setValue(QStringLiteral("window/language"), QStringLiteral("en"));
+    Languages::start();
+    Start start;
+    CHECK(start.editor.openProject(QUrl::fromLocalFile(place.filePath(QStringLiteral("trip")))));
+    start.timeline->pick(20, 10);
+    QTest::qWait(100);
+    start.timeline->setProperty("blend", 2);
+    auto* format = start.window->findChild<QObject*>(QStringLiteral("format"));
+    auto* blend = start.window->findChild<QObject*>(QStringLiteral("blend"));
+    auto* menu = start.window->findChild<QObject*>(QStringLiteral("languageMenu"));
+    CHECK(format && blend && menu && blend->property("currentIndex") == 2);
+    CHECK(format->setProperty("currentIndex", 3));
+    const auto length = start.item("whole")->property("text");
+    std::vector<QString> codes;
+    for (const auto& one : Languages::list()) {
+        const auto language = one.toMap();
+        codes.push_back(language[QStringLiteral("code")].toString());
+        start.click("language");
+        CHECK(QTest::qWaitFor([&] { return menu->property("opened").toBool(); }, 5000));
+        auto* entry = start.window->findChild<QQuickItem*>(QStringLiteral("language_") + codes.back());
+        CHECK(entry && entry->property("text") == language[QStringLiteral("name")]);
+        QTest::mouseClick(start.window, Qt::LeftButton, {}, entry->mapToScene({entry->width() / 2, entry->height() / 2}).toPoint());
+        CHECK(QTest::qWaitFor([&] { return Languages::chosen() == codes.back() && !menu->property("visible").toBool(); }, 5000));
+        QTest::qWait(50);
+        CHECK(start.item("language")->property("text") == language[QStringLiteral("name")]);
+        CHECK(format->property("currentIndex") == 3 && blend->property("currentIndex") == 2 && start.item("whole")->property("text") == length);
+        for (const int width : {780, 1100}) {
+            start.window->resize(width, width == 780 ? 480 : 740);
+            QTest::qWait(50);
+            start.save(qPrintable(QStringLiteral("window-%1-%2.png").arg(codes.back()).arg(width)));
+        }
+        // The bar leaves room for everything in it, also in long words.
+        const auto* last = start.item("export");
+        const auto* before = start.item("addTrack");
+        CHECK(before->mapToScene({before->width(), 0}).x() <= last->mapToScene({0, 0}).x() && last->mapToScene({last->width(), 0}).x() <= start.window->width());
+    }
+    for (const char* code : {"de", "en", "es", "fr", "it"}) CHECK(std::ranges::find(codes, QLatin1String(code)) != codes.end());
+    const auto shows = [&](const char* code, const char* undo, const char* format0, const char* one, const char* two) {
+        CHECK(QMetaObject::invokeMethod(start.window, "speak", Q_ARG(QVariant, QString::fromLatin1(code))));
+        CHECK(start.item("undo")->property("text") == QString::fromUtf8(undo) && format->property("displayText") == QString::fromUtf8(format0));
+        // Counts, of a class of the program.
+        CHECK(Editor::tr("%n media file(s) found", nullptr, 1) == QString::fromUtf8(one) && Editor::tr("%n media file(s) found", nullptr, 2) == QString::fromUtf8(two));
+    };
+    shows("fr", "Annuler", "SRT, seulement les textes", "1 fichier retrouvé", "2 fichiers retrouvés");
+    shows("de", "Rückgängig", "SRT, nur die Texte", "1 Datei gefunden", "2 Dateien gefunden");
+    shows("en", "Undo", "SRT, only the texts", "1 media file found", "2 media files found");
+    // A language that is not there any more is as if none was chosen.
+    QSettings().setValue(QStringLiteral("window/language"), QStringLiteral("xx"));
+    CHECK(Languages::chosen().isEmpty() && std::ranges::find(codes, Languages::current()) != codes.end());
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -140,13 +195,15 @@ int main(int argc, char** argv) {
     qmlRegisterType<Player>("LibreStory", 1, 0, "Player");
     qmlRegisterType<Exporter>("LibreStory", 1, 0, "Exporter");
     qmlRegisterType<Histogram>("LibreStory", 1, 0, "Histogram");
-    qmlRegisterType<Thumbnail>("LibreStory", 1, 0, "Thumbnail");
+    qmlRegisterType<Languages>("LibreStory", 1, 0, "Languages");
     qmlRegisterType<Speech>("LibreStory", 1, 0, "Speech");
+    qmlRegisterType<Thumbnail>("LibreStory", 1, 0, "Thumbnail");
     qmlRegisterUncreatableType<Editor>("LibreStory", 1, 0, "Editor", QString());
     const QTemporaryDir own, projects; // not the settings of the person who runs this
     QGuiApplication::setOrganizationName(QStringLiteral("LibreStory"));
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, own.path());
     barsAndPosters(QDir(projects.path()));
+    languages(QDir(projects.path()));
     CHECK(warnings == 0);
 }

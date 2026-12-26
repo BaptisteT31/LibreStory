@@ -26,6 +26,7 @@ Item {
         "import": "M8 2 V10 M5 7 L8 10 L11 7 M2.5 10.5 V13.5 H13.5 V10.5",
         "export": "M8 10 V2 M5 5 L8 2 L11 5 M2.5 10.5 V13.5 H13.5 V10.5",
         subtitles: "M1.5 3 H14.5 V13 H1.5 Z M4 10.5 H8 M10 10.5 H12 M4 8 H6 M8 8 H12",
+        globe: "M8 2 A6 6 0 1 0 8 14 A6 6 0 1 0 8 2 M2 8 H14 M8 2 C5 5 5 11 8 14 C11 11 11 5 8 2",
         folder: "M2 13 V3.5 H6.5 L8 5.5 H14 V13 Z",
         add: "M8 3 V13 M3 8 H13",
         less: "M3 8 H13",

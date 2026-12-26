@@ -64,7 +64,7 @@ if(LIBRESTORY_MEDIA)
 endif()
 
 if(LIBRESTORY_DESKTOP)
-    find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
+    find_package(Qt6 6.8 REQUIRED COMPONENTS LinguistTools Test)
     add_executable(test_desktop desktop/desktop.cpp workers/mark.cpp media/fixture.cpp)
     target_link_libraries(test_desktop PRIVATE librestory_desktop FFmpeg::libraries Qt6::Test)
     target_compile_definitions(test_desktop PRIVATE MAIN_QML="${CMAKE_SOURCE_DIR}/apps/desktop/Main.qml"
@@ -87,5 +87,9 @@ add_test(NAME project.kill COMMAND ${Python3_EXECUTABLE} -B
     ${CMAKE_CURRENT_SOURCE_DIR}/project/kill.py $<TARGET_FILE:store_worker>)
 add_test(NAME repository.layers COMMAND ${Python3_EXECUTABLE} -B
     ${CMAKE_SOURCE_DIR}/scripts/check_layers.py $<TARGET_FILE:librestory-headless>)
+if(LIBRESTORY_DESKTOP)
+    add_test(NAME repository.translations COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_SOURCE_DIR}/scripts/translations.py --check --qt "${QT6_INSTALL_PREFIX}")
+endif()
 add_test(NAME repository.files COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/scripts/check_repository.py)
 set_tests_properties(core.oracle project.store project.kill repository.layers repository.files PROPERTIES TIMEOUT 300)
